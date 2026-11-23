@@ -31,7 +31,7 @@ const accountingSchema = {
     location: 'string', supplier: 'string', product: 'string', confirmation: 'string', platform_order_no: 'string', rooms: 'number', nights: 'number',
     guest_names: 'string', guest_count: 'number', meal_plan: 'string', channel: 'travel_agency | booking_desk | ota | room_card | empty', upstream_name: 'string', payment_deadline: 'ISO datetime', cancel_policy: 'refundable | non_refundable | unknown', free_cancel_until: 'ISO datetime',
     tickets: 'number', gmv: 'number', cost: 'number', received: 'number', customer_received: 'number', payment_status: 'paid | partial | unpaid | refunded', customer_payment_status: 'paid | partial | unpaid | refunded | not_applicable', supplier_paid: 'number', supplier_payment_status: 'paid | partial | unpaid | unknown | not_required', payment_platform: 'string',
-    status: 'booked | confirming | confirmed | cancelled | pending | ticketed | refunded', settlement_mode: 'agency_pay | guest_pay_commission | no_funds',
+    status: 'booked | confirming | confirmed | cancelled | pending | ticketed | refunded', invoice_status: 'unissued | issued | no_invoice', settlement_mode: 'agency_pay | guest_pay_commission | no_funds',
     guest_payment_to: 'string', commission_platform: 'string', commission_status: 'pending | partial | received | none',
     commission_expected: 'number', commission_received: 'number', direct_cost: 'number',
   },
@@ -288,7 +288,7 @@ const chatTools = [
               service_date: { type: 'string' }, check_out_date: { type: 'string' }, location: { type: 'string' }, supplier: { type: 'string' }, product: { type: 'string' },
               confirmation: { type: 'string' }, platform_order_no: { type: 'string' }, guest_names: { type: 'string' }, guest_count: { type: 'number' }, meal_plan: { type: 'string' }, channel: { type: 'string' }, upstream_name: { type: 'string' }, payment_deadline: { type: 'string' }, cancel_policy: { type: 'string' }, free_cancel_until: { type: 'string' }, rooms: { type: 'number' }, nights: { type: 'number' }, tickets: { type: 'number' },
               gmv: { type: 'number' }, cost: { type: 'number' }, received: { type: 'number' }, customer_received: { type: 'number' }, payment_status: { type: 'string' }, customer_payment_status: { type: 'string' }, supplier_paid: { type: 'number' }, supplier_payment_status: { type: 'string' }, payment_platform: { type: 'string' },
-              status: { type: 'string' }, settlement_mode: { type: 'string', enum: ['agency_pay', 'guest_pay_commission', 'no_funds'] },
+              status: { type: 'string' }, invoice_status: { type: 'string', enum: ['unissued', 'issued', 'no_invoice'] }, settlement_mode: { type: 'string', enum: ['agency_pay', 'guest_pay_commission', 'no_funds'] },
               guest_payment_to: { type: 'string' }, commission_platform: { type: 'string' }, commission_status: { type: 'string', enum: ['pending', 'partial', 'received', 'none'] },
               commission_expected: { type: 'number' }, commission_received: { type: 'number' }, direct_cost: { type: 'number' },
             },
@@ -1138,8 +1138,9 @@ Deno.serve(async (request) => {
           let args: Record<string, unknown> = {};
           try { args = JSON.parse(call?.function?.arguments || '{}'); } catch { args = {}; }
           let toolResult: Record<string, unknown>;
-          try {
-            toolResult = await executeChatTool(toolName, args, userClient, today, materials.length > 0);
+            try {
+              const normalizedArgs = toolName === 'draft_accounting' ? normalizeAccountingDraftFromText(args, text) : args;
+              toolResult = await executeChatTool(toolName, normalizedArgs, userClient, today, materials.length > 0);
           } catch (error) {
             toolResult = { error: error instanceof Error ? error.message : '工具执行失败' };
           }
