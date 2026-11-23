@@ -9,6 +9,9 @@ const [html, source] = await Promise.all([
   readFile(resolve(root, 'public/app.js'), 'utf8'),
 ]);
 
+assert.match(html, /class="ledger-summary other-income-summary-bottom" id="otherIncomeSummary"/, 'other income totals must render below the filtered table');
+assert.match(source, /const visible=filteredOtherIncomes\(\),total=visible\.reduce/, 'other income totals must use filtered records');
+
 assert.match(html, /id="roomNightAvgGmv"/, 'dashboard must expose the average nightly GMV metric');
 assert.match(source, /hotelGmv\/hotelRoomNights/, 'average nightly GMV must divide hotel GMV by room nights');
 assert.match(source, /const platformName = order =>/, 'platform display must use a shared platform resolver');
