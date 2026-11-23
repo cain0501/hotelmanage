@@ -377,6 +377,25 @@ function aiInvoiceStatus(value,fallback='unissued'){
   if(/\u672a\u5f00\u7968|unissued/i.test(raw))return 'unissued';
   return fallback;
 }
+function aiCancelPolicy(value,fallback='unknown'){
+  const raw=aiValue(value).trim();
+  if(/\u4e0d\u53ef\u53d6\u6d88|\u4e0d\u53ef\u9000|non_refundable/i.test(raw))return 'non_refundable';
+  if(/\u53ef\u53d6\u6d88|\u53ef\u9000|refundable/i.test(raw))return 'refundable';
+  return fallback;
+}
+function aiChannel(value,fallback=''){
+  const raw=aiValue(value).trim();
+  if(/\u9884\u8ba2\u90e8|\u9884\u5b9a\u90e8|\u9500\u552e|\u540c\u884c|booking_desk/i.test(raw))return 'booking_desk';
+  if(/\u65c5\u884c\u793e|travel_agency/i.test(raw))return 'travel_agency';
+  if(/OTA/i.test(raw))return 'ota';
+  if(/\u623f\u5361\u623f|room_card/i.test(raw))return 'room_card';
+  return fallback;
+}
+function aiSplitMealPlan(productValue,mealValue=''){
+  const product=aiValue(productValue).trim(),meal=aiValue(mealValue).trim();
+  const match=product.match(/^(.*?)(\u65e0\u65e9|\u4e0d\u542b\u65e9|\u65e0\u65e9\u9910|\u542b\u65e9\u9910|\u542b\u65e9|\u5355\u65e9|\u53cc\u65e9|\u65e9\u9910)$/);
+  return match?.[1]?.trim()?{product:match[1].trim(),mealPlan:meal||match[2]}:{product,mealPlan:meal};
+}
 const escapeHtml=value=>aiValue(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 function aiSettlementMode(order){
   const explicit=aiValue(order?.settlement_mode).trim();
@@ -551,6 +570,11 @@ fillFromAiDraft=function(){
   byId('guestNames').value=guest;
   byId('guestNamesDifferent').checked=Boolean(customer&&guest&&customer!==guest);
   byId('booker').value=aiValue(order.booker);
+  const splitMeal=aiSplitMealPlan(order.product,order.meal_plan);
+  byId('product').value=splitMeal.product;
+  byId('mealPlan').value=splitMeal.mealPlan;
+  byId('channel').value=aiChannel(order.channel);
+  byId('cancelPolicy').value=aiCancelPolicy(order.cancel_policy);
   byId('orderStatus').value=aiOrderStatus(order.status);
   byId('invoiceStatus').value=aiInvoiceStatus(order.invoice_status);
   syncGuestNameFields();

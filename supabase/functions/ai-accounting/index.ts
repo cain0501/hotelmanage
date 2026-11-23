@@ -368,6 +368,30 @@ function labeledValue(text: string, labels: string[]) {
   return '';
 }
 
+function normalizeStructuredOrder(order: Record<string, unknown>) {
+  const normalized = { ...order };
+  const product = String(normalized.product || '').trim();
+  const meal = String(normalized.meal_plan || '').trim();
+  const mealSuffix = product.match(/^(.*?)(\u65e0\u65e9|\u4e0d\u542b\u65e9|\u65e0\u65e9\u9910|\u542b\u65e9\u9910|\u542b\u65e9|\u5355\u65e9|\u53cc\u65e9|\u65e9\u9910)$/);
+  if (mealSuffix?.[1]?.trim()) {
+    normalized.product = mealSuffix[1].trim();
+    normalized.meal_plan = meal || mealSuffix[2];
+  }
+  const cancelPolicy = String(normalized.cancel_policy || '').trim();
+  if (/\u4e0d\u53ef\u53d6\u6d88|\u4e0d\u53ef\u9000|non_refundable/i.test(cancelPolicy)) normalized.cancel_policy = 'non_refundable';
+  else if (/\u53ef\u53d6\u6d88|\u53ef\u9000|refundable/i.test(cancelPolicy)) normalized.cancel_policy = 'refundable';
+  const invoiceStatus = String(normalized.invoice_status || '').trim();
+  if (/\u65e0\u53d1\u7968|\u4e0d\u5f00\u53d1\u7968|no_invoice/i.test(invoiceStatus)) normalized.invoice_status = 'no_invoice';
+  else if (/\u5df2\u5f00\u7968|issued/i.test(invoiceStatus)) normalized.invoice_status = 'issued';
+  else if (/\u672a\u5f00\u7968|unissued/i.test(invoiceStatus)) normalized.invoice_status = 'unissued';
+  const channel = String(normalized.channel || '').trim();
+  if (/\u9884\u8ba2\u90e8|\u9884\u5b9a\u90e8|\u9500\u552e|\u540c\u884c|booking_desk/i.test(channel)) normalized.channel = 'booking_desk';
+  else if (/\u65c5\u884c\u793e|travel_agency/i.test(channel)) normalized.channel = 'travel_agency';
+  else if (/OTA/i.test(channel)) normalized.channel = 'ota';
+  else if (/\u623f\u5361\u623f|room_card/i.test(channel)) normalized.channel = 'room_card';
+  return normalized;
+}
+
 function normalizedDateValue(value: string) {
   const match = value.match(/(\d{4})[/-](\d{1,2})[/-](\d{1,2})/);
   return match ? `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}` : '';
@@ -380,7 +404,7 @@ function normalizedAmountValue(value: string) {
 
 function normalizeAccountingDraftFromText(draft: Record<string, unknown>, sourceText: string) {
   if (!draft || typeof draft.order !== 'object' || !draft.order || !sourceText.trim()) return draft;
-  const order = { ...(draft.order as Record<string, unknown>) };
+  const order = normalizeStructuredOrder(draft.order as Record<string, unknown>);
   const setText = (key: string, labels: string[]) => {
     const value = labeledValue(sourceText, labels);
     if (value) order[key] = value;
@@ -799,7 +823,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
     return { query_result: { kind: 'other_income', title: '其它收入 / 支出', start, end, matched_count: matches.length, income_total: matches.reduce((sum, income: Record<string, unknown>) => sum + numberValue(income.amount), 0), expense_total: matches.reduce((sum, income: Record<string, unknown>) => sum + numberValue(income.expense), 0), net_total: matches.reduce((sum, income: Record<string, unknown>) => sum + numberValue(income.amount) - numberValue(income.expense), 0), records, truncated: matches.length > records.length } };
   }
 
-  if (toolName === 'draft_accounting') return { draft: normalizeMaterialDraft(args, hasMaterials) };
+  if (toolName === 'draft_accounting') return { draft: normalizeMaterialDraft({ ...args, order: normalizeStructuredOrder((args.order || {}) as Record<string, unknown>) }, hasMaterials) };
   if (toolName === 'draft_data_change') {
     const target = String(args.target || '');
     const statusLabels: Record<string, string> = { booked: '预订中', confirming: '确认中', confirmed: '已确认', cancelled: '已取消', pending: '待出票', ticketed: '已出票', refunded: '已退票', '预订中': '预订中', '确认中': '确认中', '已确认': '已确认', '已取消': '已取消', '待出票': '待出票', '已出票': '已出票', '已退票': '已退票', '已退款': '已退票' };

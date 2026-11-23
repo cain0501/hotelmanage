@@ -53,6 +53,8 @@ assert.match(source, /const mealSuffix = productText\.match/, 'room type and mea
 assert.match(source, /order\.product = mealSuffix\[1\]\.trim\(\)/, 'meal suffix should be removed from room type');
 assert.match(source, /order\.cancel_policy = \/不可取消/, 'cancellation policy should normalize from Chinese labels');
 assert.match(source, /order\.customer_payment_status = 'unknown'/, 'missing customer payment status must not default to paid');
+assert.match(source, /function normalizeStructuredOrder/, 'all AI order paths must normalize structured field values');
+assert.match(source, /normalized\.invoice_status = 'no_invoice'/, 'no invoice must normalize to the no_invoice enum');
 
 const dateInRange = (value, start, end) => {
   const date = String(value || '');
