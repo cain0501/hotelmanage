@@ -12,6 +12,8 @@ import {
 import { createTravelProvider, isTravelProviderConfigured } from './travel-provider.ts';
 import type { TravelProvider, TravelSearchRequest } from './travel-provider.ts';
 import { isMaterialOrderDraftRequest, rewriteDraftSaveClaim } from './material-intent.ts';
+import { discardActiveOrderDraft, extractOrderDraftChanges, loadActiveOrderDraft, mergeOrderDraftChanges, orderDraftFieldLabel, saveActiveOrderDraft } from './order-draft.ts';
+import type { OrderDraftRow } from './order-draft.ts';
 
 const travelSearchEnabled = isTravelProviderConfigured();
 let travelProviderInstance: TravelProvider | null = null;
@@ -22,8 +24,8 @@ function getTravelProviderInstance(): TravelProvider {
 }
 
 const travelPromptRule = travelSearchEnabled
-  ? `\n  12. 已配置 RollingGo 酒店实时查询（只读）。用户询问当前酒店、房态、参考价或需要比价时，必须先调用 search_travel_hotels；需要具体房型、早餐、取消政策时，再调用 get_travel_hotel_rates。不得凭记忆或旧知识编造实时价格、库存、房型或预订结果。回答必须说明：来源为 RollingGo、查询时间、价格为参考价、最终以官方锁价/下单页为准；如结果带有 bookingUrl，可提供给用户自行预订。旅行查询结果不得当成订单、GMV、成本、收款、返佣或供应商付款，也不得用于经营统计；不得调用任何旅行工具的写操作。
-  13. 调用 search_travel_hotels 时，只有用户明确要求“换一批/下一页”才传 next_page_token，其他情况下不要重复翻页。实时结果为零时如实说明，不要用知识库中的旧内容冒充实时结果。`
+  ? `\n  13. 已配置 RollingGo 酒店实时查询（只读）。用户询问当前酒店、房态、参考价或需要比价时，必须先调用 search_travel_hotels；需要具体房型、早餐、取消政策时，再调用 get_travel_hotel_rates。不得凭记忆或旧知识编造实时价格、库存、房型或预订结果。回答必须说明：来源为 RollingGo、查询时间、价格为参考价、最终以官方锁价/下单页为准；如结果带有 bookingUrl，可提供给用户自行预订。旅行查询结果不得当成订单、GMV、成本、收款、返佣或供应商付款，也不得用于经营统计；不得调用任何旅行工具的写操作。
+  14. 调用 search_travel_hotels 时，只有用户明确要求“换一批/下一页”才传 next_page_token，其他情况下不要重复翻页。实时结果为零时如实说明，不要用知识库中的旧内容冒充实时结果。`
   : '';
 
 const corsHeaders = {
@@ -73,7 +75,8 @@ const chatPrompt = (today: string) => `你是酒店运营与旅行知识工作�
  8. 最终只输出 JSON：{"answer":"中文回答","needs_clarification":false,"unsupported":false}。统计和专项查询回答必须引用工具返回的范围、日期口径和结果，不得自行重算或编造明细。
   9. 只有用户明确说“记住、以后默认、以后都按、这是我们的规则”等内容时，才可以调用 draft_memory；它只生成待确认草稿，必须等用户点击保存后才会进入长期记忆。普通聊天、订单事实和一次性筛选条件不要写入长期记忆。
   10. 只有本次问题与材料内容相关（上传、读取、核对、识别、建单、追问材料）时，才把 materials 作为事实来源；与材料无关的问题不要引用材料内容。只能读取材料明确出现的内容，读不到就留空或要求用户补充，不要用文件名猜酒店、日期、金额或订单号。材料建单时 customer、booker、gmv、cost、customer_payment_status、supplier_payment_status、payment_platform、invoice_company 必须留空，交给销售商手动填写。材料中的 Reference Number、Order Number 或 S 开头编号写入 platform_order_no，Hotel Confirmation Code 写入 confirmation，不能把平台订单号当酒店确认号。
-  11. 生成草稿后，只能说明“已生成草稿，请核对后点击填入表单，最终由你手动保存”。不得声称你已经保存、已经提交，或将在用户确认后自动提交。只有用户明确要求只读分析、不建单、不保存时，才不生成草稿。${travelPromptRule}`;
+  11. 生成草稿后，只能说明“已生成草稿，请核对后点击填入表单，最终由你手动保存”。不得声称你已经保存、已经提交，或将在用户确认后自动提交。只有用户明确要求只读分析、不建单、不保存时，才不生成草稿。
+  12. 如果本次上下文提供了 active_order_draft（当前对话已有待确认订单草稿）：用户明确要求修改草稿字段时，调用 update_active_draft，只改允许的订单业务字段；不要改用 draft_accounting 重新生成，也不要直接修改 orders 表。客户、预订人、售价/GMV、成本、已收金额、客户/供应商付款状态、返佣、结算模式、开票等销售财务字段必须由用户在表单中手工填写；用户要求改这些字段时，说明 AI 不能代改。用户明确要求放弃草稿时，调用 discard_active_draft。用户没有修改意图时，不要主动改动当前草稿。${travelPromptRule}`;
 
 const chatToolRoutingRule = `补充规则：用户要求修改、统一、替换、批量修改已有订单字段时，必须调用 draft_data_change，先查询并返回待确认预览；如果提供了唯一订单编号、确认号或客户线索，可以省略 from_value，由工具自动读取当前值；禁止调用 draft_accounting，也禁止直接写入数据库。用户确认后才允许服务端执行修改。酒店/航司名称归入 supplier，房型/航班归入 product，城市/航线归入 location。`;
 
@@ -369,6 +372,64 @@ if (travelSearchEnabled) {
     },
   });
 }
+
+chatTools.push({
+  type: 'function',
+  function: {
+    name: 'get_active_draft',
+    description: '读取当前对话中待确认的订单草稿及字段。只读，不修改订单或草稿。',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+  },
+});
+chatTools.push({
+  type: 'function',
+  function: {
+    name: 'update_active_draft',
+    description: '修改当前对话中待确认的订单草稿，只更新用户明确要求的业务字段。不能修改客户、预订人、售价/GMV、成本、收付款状态、返佣、结算模式、开票等销售财务字段，这些字段必须由用户在表单里填写。修改后仍然只是草稿，不会自动写入订单。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['changes'],
+      properties: {
+        changes: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            type: { type: 'string', description: 'hotel 或 flight' },
+            order_date: { type: 'string', description: '下单日期 YYYY-MM-DD' },
+            service_date: { type: 'string', description: '入住/出发日期 YYYY-MM-DD' },
+            check_out_date: { type: 'string', description: '离店日期 YYYY-MM-DD' },
+            location: { type: 'string' },
+            supplier: { type: 'string', description: '酒店或航司' },
+            product: { type: 'string', description: '房型或航班' },
+            confirmation: { type: 'string', description: '酒店确认号或票号' },
+            platform_order_no: { type: 'string', description: '平台订单号，不能与确认号混淆' },
+            guest_names: { type: 'string' },
+            guest_count: { type: 'integer' },
+            meal_plan: { type: 'string' },
+            rooms: { type: 'integer' },
+            nights: { type: 'integer' },
+            tickets: { type: 'integer' },
+            channel: { type: 'string', description: 'travel_agency / booking_desk / ota / room_card' },
+            upstream_name: { type: 'string' },
+            payment_deadline: { type: 'string' },
+            cancel_policy: { type: 'string', description: 'refundable / non_refundable / unknown' },
+            free_cancel_until: { type: 'string' },
+            status: { type: 'string' },
+          },
+        },
+      },
+    },
+  },
+});
+chatTools.push({
+  type: 'function',
+  function: {
+    name: 'discard_active_draft',
+    description: '放弃当前对话中待确认的订单草稿，不删除任何订单。仅在用户明确要求放弃/不要/取消这个草稿时使用。',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+  },
+});
 
 const numberValue = (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : 0;
 
@@ -865,7 +926,51 @@ function buildTravelRateRequest(args: Record<string, unknown>): { hotelId: strin
   };
 }
 
-async function executeChatTool(toolName: string, args: Record<string, unknown>, client: any, today: string, hasMaterials = false) {
+async function executeChatTool(toolName: string, args: Record<string, unknown>, client: any, today: string, hasMaterials = false, executionContext: { conversationId?: string | null; userId?: string } = {}) {
+  if (toolName === 'get_active_draft') {
+    const active = await loadActiveOrderDraft(client, executionContext.conversationId || null);
+    if (!active) return { order_draft: null, message: '当前对话没有待确认的订单草稿' };
+    const payload = active.normalized_payload || {};
+    return {
+      order_draft: {
+        draft_id: active.id,
+        status: active.status || 'pending',
+        updated_at: active.updated_at || '',
+        intent: active.intent || 'order',
+        order: payload.order || {},
+        missing_fields: Array.isArray(payload.missing_fields) ? payload.missing_fields : [],
+        notes: Array.isArray(payload.notes) ? payload.notes : [],
+      },
+    };
+  }
+
+  if (toolName === 'update_active_draft') {
+    if (!executionContext.conversationId) throw new Error('当前对话尚未建立，无法修改订单草稿');
+    if (!executionContext.userId) throw new Error('用户身份缺失，无法修改订单草稿');
+    const changesArg = args.changes;
+    if (!changesArg || typeof changesArg !== 'object' || Array.isArray(changesArg)) throw new Error('update_active_draft 需要 changes 对象');
+    const { allowed, rejected } = extractOrderDraftChanges(changesArg);
+    if (rejected.length) throw new Error(`AI 不能修改销售/财务字段：${rejected.map(orderDraftFieldLabel).join('、')}。请在订单表单中由人工填写。`);
+    if (!Object.keys(allowed).length) throw new Error('没有提供要修改的字段');
+    const active = await loadActiveOrderDraft(client, executionContext.conversationId);
+    if (!active?.id) throw new Error('当前对话没有待修改的订单草稿');
+    const merged = mergeOrderDraftChanges(active.normalized_payload || {}, allowed);
+    merged.order = normalizeStructuredOrder((merged.order || {}) as Record<string, unknown>);
+    const saved = await saveActiveOrderDraft(client, { userId: executionContext.userId, conversationId: executionContext.conversationId, draft: merged });
+    if (!saved) throw new Error('订单草稿保存失败');
+    return { draft: saved.draft, draft_id: saved.id, updated_fields: Object.keys(allowed) };
+  }
+
+  if (toolName === 'discard_active_draft') {
+    if (!executionContext.conversationId) throw new Error('当前对话尚未建立，无法放弃订单草稿');
+    if (!executionContext.userId) throw new Error('用户身份缺失，无法放弃订单草稿');
+    const active = await loadActiveOrderDraft(client, executionContext.conversationId);
+    if (!active?.id) return { order_draft: null, message: '当前对话没有待放弃的订单草稿' };
+    const discarded = await discardActiveOrderDraft(client, executionContext.userId, executionContext.conversationId);
+    if (!discarded) throw new Error('放弃订单草稿失败');
+    return { draft_discarded: { draft_id: active.id, status: 'discarded' } };
+  }
+
   if (toolName === 'search_travel_hotels') {
     const request = buildTravelSearchRequest(args);
     const result = await getTravelProviderInstance().searchHotels(request);
@@ -1373,12 +1478,20 @@ Deno.serve(async (request) => {
 
     if (mode === 'chat') {
       const memories = await loadAssistantMemories(userClient);
+      let activeOrderDraft: OrderDraftRow | null = null;
+      try {
+        activeOrderDraft = await loadActiveOrderDraft(userClient, conversationId);
+      } catch (error) {
+        console.warn('active order draft unavailable', error instanceof Error ? error.message : error);
+      }
       const chatMessages: any[] = [
         { role: 'system', content: `${chatPrompt(today)}\n${chatToolRoutingRule}${materialMatchRoutingRule}\n${channelRoutingRule}` },
-        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, conversation_summary: String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials }) },
+        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, conversation_summary: String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials, active_order_draft: activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null }) },
       ];
       let analysis: Record<string, unknown> | null = null;
       let draft: Record<string, unknown> | null = null;
+      let persistedDraftId: string | null = null;
+      let discardedDraft: Record<string, unknown> | null = null;
       let pendingAction: Record<string, unknown> | null = null;
       let memoryDraft: Record<string, unknown> | null = null;
       const queryResults: Record<string, unknown>[] = [];
@@ -1417,6 +1530,35 @@ Deno.serve(async (request) => {
           if (draft && typeof finalData.answer === 'string') {
             finalData = { ...finalData, answer: rewriteDraftSaveClaim(finalData.answer) };
           }
+          if (discardedDraft) {
+            draft = null;
+            persistedDraftId = null;
+            if (!String(finalData.answer || '').trim()) {
+              finalData = { ...finalData, answer: '已放弃当前订单草稿，未删除任何订单。' };
+            }
+          }
+          if (draft && !persistedDraftId) {
+            try {
+              const savedDraft = await saveActiveOrderDraft(userClient, {
+                userId: user.id,
+                conversationId: conversationId || '',
+                draft,
+                materialNames: materials.map((item) => item.name),
+              });
+              if (savedDraft) {
+                persistedDraftId = savedDraft.id;
+                draft = savedDraft.draft;
+              }
+            } catch (error) {
+              console.warn('order draft persistence failed', error instanceof Error ? error.message : error);
+            }
+          }
+          if (draft && persistedDraftId) {
+            finalData = { ...finalData, draft_id: persistedDraftId };
+          }
+          if (discardedDraft) {
+            finalData = { ...finalData, draft_id: null, draft_discarded: discardedDraft };
+          }
           if (analysis) analysis = { ...analysis, question: text, answer: finalData.answer || '' };
           const conversationSummary = await refreshConversationSummary(adminClient, user.id, conversationId, baseUrl, apiKey, model, temperature, String(body?.conversation_summary || ''), Number(body?.message_count || 0), Array.isArray(body?.history) ? body.history : [], text, String(finalData.answer || ''));
           await updateAssistantRun(adminClient, runId, pendingAction
@@ -1432,12 +1574,38 @@ Deno.serve(async (request) => {
           let toolResult: Record<string, unknown>;
             try {
               const normalizedArgs = toolName === 'draft_accounting' ? normalizeAccountingDraftFromText(args, text) : args;
-              toolResult = await executeChatTool(toolName, normalizedArgs, userClient, today, materials.length > 0);
+              toolResult = await executeChatTool(toolName, normalizedArgs, userClient, today, materials.length > 0, { conversationId, userId: user.id });
           } catch (error) {
             toolResult = { error: error instanceof Error ? error.message : '工具执行失败' };
           }
           if (toolResult.analysis) analysis = toolResult.analysis as Record<string, unknown>;
-          if (toolResult.draft) draft = toolResult.draft as Record<string, unknown>;
+          if (toolResult.draft) {
+            draft = toolResult.draft as Record<string, unknown>;
+            persistedDraftId = toolResult.draft_id ? String(toolResult.draft_id) : null;
+            discardedDraft = null;
+            if (!persistedDraftId) {
+              try {
+                const savedDraft = await saveActiveOrderDraft(userClient, {
+                  userId: user.id,
+                  conversationId: conversationId || '',
+                  draft,
+                  materialNames: materials.map((item) => item.name),
+                });
+                if (savedDraft) {
+                  persistedDraftId = savedDraft.id;
+                  draft = savedDraft.draft;
+                  toolResult = { ...toolResult, draft: savedDraft.draft, draft_id: savedDraft.id };
+                }
+              } catch (error) {
+                console.warn('order draft persistence failed', error instanceof Error ? error.message : error);
+              }
+            }
+          }
+          if (toolResult.draft_discarded) {
+            draft = null;
+            persistedDraftId = null;
+            discardedDraft = toolResult.draft_discarded as Record<string, unknown>;
+          }
           if (toolResult.pending_action) {
             pendingAction = await persistPendingAction(adminClient, user.id, conversationId, runId, toolResult.pending_action as Record<string, unknown>);
             toolResult = { ...toolResult, pending_action: pendingAction };

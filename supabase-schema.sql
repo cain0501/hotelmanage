@@ -389,6 +389,34 @@ create table if not exists public.assistant_memories (
   updated_at timestamptz not null default now()
 );
 
+-- AI 工作台订单草稿：不是订单，保存仍需用户填入表单并人工确认。
+create table if not exists public.order_intake_drafts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  conversation_id uuid references public.assistant_conversations(id) on delete set null,
+  status text not null default 'pending'
+    check (status in ('pending', 'applied', 'confirmed', 'discarded', 'expired', 'failed')),
+  intent text not null default 'order',
+  normalized_payload jsonb not null default '{}'::jsonb,
+  field_sources jsonb not null default '{}'::jsonb,
+  source_fingerprint text not null default '',
+  idempotency_key text not null default '',
+  attachment_manifest jsonb not null default '[]'::jsonb,
+  attachment_status text not null default 'none'
+    check (attachment_status in ('none', 'pending', 'complete', 'failed')),
+  existing_order_id text,
+  source_material_names jsonb not null default '[]'::jsonb,
+  channel text,
+  platform_order_no text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  expires_at timestamptz not null default (now() + interval '7 days'),
+  applied_at timestamptz,
+  confirmed_at timestamptz,
+  confirmed_by uuid references auth.users(id) on delete set null,
+  discarded_at timestamptz
+);
+
 alter table public.assistant_conversations enable row level security;
 alter table public.assistant_messages enable row level security;
 alter table public.assistant_context enable row level security;
@@ -397,6 +425,7 @@ alter table public.assistant_tool_calls enable row level security;
 alter table public.assistant_pending_actions enable row level security;
 alter table public.assistant_knowledge enable row level security;
 alter table public.assistant_memories enable row level security;
+alter table public.order_intake_drafts enable row level security;
 
 drop policy if exists "assistant_conversations_own" on public.assistant_conversations;
 create policy "assistant_conversations_own" on public.assistant_conversations for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
@@ -415,6 +444,8 @@ drop policy if exists "assistant_knowledge_own" on public.assistant_knowledge;
 create policy "assistant_knowledge_own" on public.assistant_knowledge for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 drop policy if exists "assistant_memories_own" on public.assistant_memories;
 create policy "assistant_memories_own" on public.assistant_memories for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+drop policy if exists "order_intake_drafts_own" on public.order_intake_drafts;
+create policy "order_intake_drafts_own" on public.order_intake_drafts for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 create index if not exists assistant_conversations_user_updated_idx on public.assistant_conversations (user_id, updated_at desc);
 create index if not exists assistant_messages_conversation_created_idx on public.assistant_messages (conversation_id, created_at);
@@ -423,6 +454,9 @@ create index if not exists assistant_tool_calls_run_created_idx on public.assist
 create index if not exists assistant_pending_actions_user_status_idx on public.assistant_pending_actions (user_id, status, created_at desc);
 create index if not exists assistant_knowledge_user_status_idx on public.assistant_knowledge (user_id, status, updated_at desc);
 create index if not exists assistant_memories_user_status_idx on public.assistant_memories (user_id, status, updated_at desc);
+create index if not exists order_intake_drafts_conversation_status_idx on public.order_intake_drafts (user_id, conversation_id, status, updated_at desc);
+create index if not exists order_intake_drafts_user_status_expiry_idx on public.order_intake_drafts (user_id, status, expires_at);
+create unique index if not exists order_intake_drafts_active_conversation_idx on public.order_intake_drafts (user_id, conversation_id) where status = 'pending' and conversation_id is not null;
 
 drop trigger if exists assistant_conversations_set_updated_at on public.assistant_conversations;
 create trigger assistant_conversations_set_updated_at before update on public.assistant_conversations for each row execute function public.set_updated_at();
@@ -432,12 +466,15 @@ drop trigger if exists assistant_knowledge_set_updated_at on public.assistant_kn
 create trigger assistant_knowledge_set_updated_at before update on public.assistant_knowledge for each row execute function public.set_updated_at();
 drop trigger if exists assistant_memories_set_updated_at on public.assistant_memories;
 create trigger assistant_memories_set_updated_at before update on public.assistant_memories for each row execute function public.set_updated_at();
+drop trigger if exists order_intake_drafts_set_updated_at on public.order_intake_drafts;
+create trigger order_intake_drafts_set_updated_at before update on public.order_intake_drafts for each row execute function public.set_updated_at();
 
 -- Multi-user accounts, approval, feature permissions, and data isolation.
 -- After applying this base schema, run these migrations in order:
 -- supabase/migrations/20261021120000_multi_user_access_control.sql
 -- supabase/migrations/20261022100000_backfill_existing_profiles.sql
 -- supabase/migrations/20261022103000_access_control_hardening.sql
+-- supabase/migrations/20261216120000_order_intake_drafts.sql
 -- They create the access-control tables, enforce user_id = auth.uid() RLS
 -- on private business and AI data, and make published global knowledge shared.
 -- Never put a service_role key in the browser.
