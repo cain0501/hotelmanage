@@ -1,0 +1,203 @@
+/**
+ * Deterministic first-pass routing for the AI workbench chat loop.
+ *
+ * The router never grants access by itself: tool execution still runs through
+ * the existing handlers, RLS and confirmation boundaries. Its purpose is to
+ * select a small, relevant tool/prompt scope and to avoid sending stale
+ * materials or draft state into unrelated requests.
+ */
+
+export type ChatIntent =
+  | 'accounting'
+  | 'draft_edit'
+  | 'data_change'
+  | 'business_query'
+  | 'knowledge'
+  | 'memory'
+  | 'travel'
+  | 'general';
+
+export type ChatRouteInput = {
+  text: string;
+  availableToolNames?: string[];
+  hasMaterials?: boolean;
+  materialAction?: string;
+  forceMaterialDraft?: boolean;
+  travelEnabled?: boolean;
+  activeDraft?: {
+    normalized_payload?: Record<string, unknown> | null;
+    source_material_names?: unknown;
+  } | null;
+};
+
+export type ChatRoute = {
+  intents: ChatIntent[];
+  toolNames: string[];
+  includeMaterials: boolean;
+  includeActiveDraft: boolean;
+  fallbackAll: boolean;
+  activeMaterialDraft: boolean;
+};
+
+export const QUERY_TOOL_NAMES = [
+  'summarize_business',
+  'get_order_detail',
+  'find_unpaid_orders',
+  'find_supplier_payables',
+  'find_commission_outstanding',
+  'find_invoice_issues',
+  'find_duplicate_orders',
+  'search_other_income',
+];
+
+export const ACCOUNTING_TOOL_NAMES = [
+  'draft_accounting',
+  'get_order_detail',
+  'get_active_draft',
+  'update_active_draft',
+  'discard_active_draft',
+];
+
+export const DRAFT_EDIT_TOOL_NAMES = ['get_active_draft', 'update_active_draft', 'discard_active_draft'];
+export const DATA_CHANGE_TOOL_NAMES = ['draft_data_change', 'get_order_detail'];
+export const KNOWLEDGE_TOOL_NAMES = ['search_knowledge'];
+export const MEMORY_TOOL_NAMES = ['draft_memory'];
+export const TRAVEL_TOOL_NAMES = ['search_travel_hotels', 'get_travel_hotel_rates'];
+
+const ALL_KNOWN_TOOL_NAMES = Array.from(new Set([
+  ...QUERY_TOOL_NAMES,
+  ...ACCOUNTING_TOOL_NAMES,
+  ...DRAFT_EDIT_TOOL_NAMES,
+  ...DATA_CHANGE_TOOL_NAMES,
+  ...KNOWLEDGE_TOOL_NAMES,
+  ...MEMORY_TOOL_NAMES,
+  ...TRAVEL_TOOL_NAMES,
+]));
+
+const MATERIAL_RELATED = /(材料|附件|pdf|文件|上传|识别|订单草稿|根据.{0,12}材料|材料.{0,10}建单|生成.{0,10}草稿)/i;
+const ACCOUNTING_STRONG = /(记账|登记|入账|记一笔|记一下.{0,8}(?:订单|收入|支出|款|佣金|返佣|付款|收款)|录入|新增.{0,8}订单|创建.{0,8}订单|订单草稿|生成.{0,10}草稿|根据.{0,12}材料|识别.{0,8}(?:订单|材料)|填入订单|关联订单)/i;
+const ACCOUNTING_FACT = /(收到.{0,10}(?:客户|客人)?(?:款|钱|定金|尾款|人民币|美金|usd)|收款|返佣到账|收到返佣|已收款|付给.{0,10}(?:供应商|酒店|平台)|付款给.{0,10}|支付给.{0,10}|已付.{0,10}|佣金到账|收到佣金|预付.{0,8})/i;
+const DRAFT_CONTEXT = /(草稿|待确认订单)/i;
+const DRAFT_WORDS = /(草稿|待确认订单|这个订单|这笔订单|上面的订单|刚才的订单|这份订单)/i;
+const FIELD_WORDS = /(入住日期|离店日期|入住人|客人|确认号|确认码|酒店|城市|房型|房间数|晚数|价格|售价|成本|付款|渠道|取消政策|免费取消|付款截止|出发日期|票号|航班|供应商|同行|预订人)/i;
+const EDIT_WORDS = /(改|换|更新|调整|修改|删除|删|放弃|不要|取消|填入|保存|确认|变成)/i;
+const BATCH_ACTION = /(统一|批量|替换|批改)/i;
+const ORDER_SPECIFIC = /(已有订单|原有订单|台账|所有订单|全部订单)/i;
+const DATA_CHANGE_FIELD = /(订单|渠道|供应商|酒店|航司|城市|航线|预订人|客户|付款平台|确认号|票号|状态|日期|金额|房间数|晚数|备注|取消政策|付款截止)/i;
+const STRONG_QUERY = /(未付款|未收款|待收款|待付款|待返佣|待开票|重复订单|订单详情|订单列表|订单数|订单量|已收款订单|已付款订单|已开票订单|未开票订单|已确认订单|待确认订单|已取消订单|GMV|gmv|利润|毛利|营收|营业额|房晚|佣金|其它收入|其他收入|支出|应收|应付|欠款|排名|报表|流水|业绩)/i;
+const TIME_TERMS = /(本月|上月|这个月|上个月|今天|昨天|本周|上周|今年|去年|\d{4}年|\d{1,2}月|本季度|上季度|本年度|上年度)/i;
+const QUERY_ACTION = /(查|查询|看一下|看看|统计|汇总|算一下|算出|列表|明细|报表|多少|多少钱|几笔|数量|排名|情况|怎么样)/i;
+const BUSINESS_NOUN = /(订单|客户|供应商|预订人|房间|房态?|付款|收款|发票|佣金|返佣|收入|支出|成本|价格|利润|租金)/i;
+const QUESTION_WORD = /(是什么|是多少|多少|几号|哪天|什么时候|怎么样|有没有|状态|谁|吗)/i;
+const FINANCE_WORD = /(订单|客户|供应商|预订人|房晚|GMV|gmv|利润|毛利|营收|营业额|收入|支出|成本|佣金|返佣|发票|收款|付款|支付|收到|余额|流水|业绩|售价)/i;
+const ORDER_CODE = /(S\d{4,}|[A-Za-z]{1,4}-?\d{3,}|订单号|确认号|确认码|票号)/i;
+const EXPLICIT_KNOWLEDGE = /(政策|规则|流程|注意事项|要求|权益|区别|定义|标准|攻略|技巧|话术|签证|入境|行李|会员|入住.{0,6}(?:要求|规定)|取消.{0,6}(?:政策|规则)|发票.{0,4}(?:规则|要求))/i;
+const GENERAL_QUESTION = /(怎么(?!样)|如何|是什么|为什么|能不能|是否|可以吗)/i;
+const MEMORY_REQUEST = /(记住|以后默认|以后都|以后按|今后默认|今后都|这是我们的规则|长期记住|默认按)/i;
+const TRAVEL_REQUEST = /(房价|房态|空房|有没有房|有房吗|还有房|可订|房型|含早|双早|住.{0,3}晚|一晚|退房|酒店.{0,6}(?:预订|价格|多少钱|推荐|比价|房型|早餐|含早)|推荐.{0,6}酒店|找.{0,4}酒店|订.{0,6}酒店|住哪|哪些酒店|哪家酒店|酒店报价|今晚.{0,8}酒店|明天.{0,8}酒店)/i;
+const GENERAL_CHAT = /(你好|您好|嗨|hello|hi|谢谢|感谢|写一|写个|写一段|润色|翻译|改写|邮件|文案|笑话|聊天|你是谁|介绍一下你|天气|气温|下雨|台风|新闻)/i;
+const NON_KNOWLEDGE_GENERAL = /(写一|写个|写一段|润色|翻译|改写|邮件|文案|笑话|聊天|天气|气温|下雨|台风|新闻)/i;
+
+function normalizeText(value: unknown): string {
+  return String(value || '').normalize('NFKC').toLowerCase();
+}
+
+function pickAvailable(names: string[], available: Set<string>): string[] {
+  return names.filter((name) => available.has(name));
+}
+
+export function routeChatRequest(input: ChatRouteInput): ChatRoute {
+  const text = String(input.text || '');
+  const normalized = normalizeText(text);
+  const declaredNames = input.availableToolNames && input.availableToolNames.length
+    ? input.availableToolNames
+    : ALL_KNOWN_TOOL_NAMES;
+  const availableNames = input.travelEnabled === true
+    ? declaredNames
+    : declaredNames.filter((name) => !TRAVEL_TOOL_NAMES.includes(name));
+  const available = new Set(availableNames);
+  const hasMaterials = input.hasMaterials === true;
+  const activeDraft = input.activeDraft || null;
+  const activePayload = activeDraft?.normalized_payload && typeof activeDraft.normalized_payload === 'object'
+    ? activeDraft.normalized_payload
+    : {};
+  const activeMaterialDraft = activePayload.material_order === true
+    || (Array.isArray(activeDraft?.source_material_names) && activeDraft.source_material_names.length > 0);
+  const selected = new Set<string>();
+  const intents = new Set<ChatIntent>();
+
+  const materialRelated = MATERIAL_RELATED.test(normalized);
+  const forceMaterial = input.forceMaterialDraft === true || Boolean(input.materialAction);
+  const add = (intent: ChatIntent, names: string[]) => {
+    intents.add(intent);
+    for (const name of pickAvailable(names, available)) selected.add(name);
+  };
+
+  const accountingStrong = forceMaterial || ACCOUNTING_STRONG.test(normalized);
+  const accountingFact = ACCOUNTING_FACT.test(normalized);
+  const questionLike = QUERY_ACTION.test(normalized) || QUESTION_WORD.test(normalized);
+  const strongQuery = STRONG_QUERY.test(normalized);
+  const explicitKnowledge = EXPLICIT_KNOWLEDGE.test(normalized);
+  const memoryRequest = MEMORY_REQUEST.test(normalized);
+  const queryContext = questionLike || strongQuery || /(订单|列表|明细|统计|汇总|报表)/.test(normalized) || explicitKnowledge;
+  const financeContext = FINANCE_WORD.test(normalized);
+  const directQueryRequest = /(查|查询|看一下|看看|列出|显示|告诉我|多少|几笔|给我)/.test(normalized) || strongQuery || ORDER_CODE.test(normalized);
+  let businessQuery = strongQuery
+    || (TIME_TERMS.test(normalized) && (financeContext || /(赚|利润|收入|支出|业绩|流水)/.test(normalized)))
+    || ((financeContext || ORDER_CODE.test(normalized)) && questionLike)
+    || (BUSINESS_NOUN.test(normalized) && (TIME_TERMS.test(normalized) || QUERY_ACTION.test(normalized) || QUESTION_WORD.test(normalized)));
+  if ((accountingStrong || accountingFact) && !queryContext) businessQuery = false;
+  if (memoryRequest && !directQueryRequest) businessQuery = false;
+
+  if (businessQuery) add('business_query', QUERY_TOOL_NAMES);
+  if (accountingStrong || (accountingFact && !queryContext)) add('accounting', ACCOUNTING_TOOL_NAMES);
+
+  const explicitBatch = BATCH_ACTION.test(normalized) && DATA_CHANGE_FIELD.test(normalized) && !DRAFT_CONTEXT.test(normalized);
+  if (explicitBatch || ORDER_SPECIFIC.test(normalized) && EDIT_WORDS.test(normalized)) {
+    add('data_change', DATA_CHANGE_TOOL_NAMES);
+  } else if (!activeDraft && EDIT_WORDS.test(normalized) && DATA_CHANGE_FIELD.test(normalized)) {
+    add('data_change', DATA_CHANGE_TOOL_NAMES);
+  }
+
+  if (activeDraft && !explicitBatch && (DRAFT_WORDS.test(normalized) || (EDIT_WORDS.test(normalized) && (FIELD_WORDS.test(normalized) || /^(?:把|将|这个|这笔|它)/.test(normalized))))) {
+    add('draft_edit', DRAFT_EDIT_TOOL_NAMES);
+  }
+
+  if (explicitKnowledge || (!businessQuery && !NON_KNOWLEDGE_GENERAL.test(normalized) && GENERAL_QUESTION.test(normalized))) {
+    add('knowledge', KNOWLEDGE_TOOL_NAMES);
+  }
+  if (memoryRequest) add('memory', MEMORY_TOOL_NAMES);
+  if (input.travelEnabled === true && TRAVEL_REQUEST.test(normalized)) add('travel', TRAVEL_TOOL_NAMES);
+
+  let fallbackAll = false;
+  if (!intents.size) {
+    if (GENERAL_CHAT.test(normalized)) {
+      intents.add('general');
+    } else {
+      fallbackAll = true;
+      for (const name of availableNames) selected.add(name);
+    }
+  }
+
+  const toolNames = availableNames.filter((name) => selected.has(name));
+  const includeMaterials = hasMaterials && (
+    forceMaterial
+    || materialRelated
+    || fallbackAll
+    || (intents.has('draft_edit') && activeMaterialDraft)
+  );
+  const includeActiveDraft = Boolean(activeDraft) && (
+    fallbackAll
+    || intents.has('draft_edit')
+    || intents.has('accounting')
+  );
+
+  return {
+    intents: Array.from(intents),
+    toolNames,
+    includeMaterials,
+    includeActiveDraft,
+    fallbackAll,
+    activeMaterialDraft,
+  };
+}

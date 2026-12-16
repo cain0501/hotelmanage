@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { routeChatRequest } from '../supabase/functions/ai-accounting/chat-routing.ts';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const source = await readFile(resolve(root, 'supabase/functions/ai-accounting/index.ts'), 'utf8');
+
+const start = source.indexOf('const chatPrompt = ');
+const end = source.indexOf('\nconst chatToolRoutingRule', start);
+assert.notEqual(start, -1, 'the chat prompt builder must remain discoverable');
+assert.notEqual(end, -1, 'the chat prompt builder boundary must remain discoverable');
+let functionSource = source.slice(start, end);
+functionSource = functionSource
+  .replace('(today: string, route: ChatRoute)', '(today, route)')
+  .replace('(name: string)', '(name)')
+  .replace('const rules: string[] = [];', 'const rules = [];');
+
+const buildChatPrompt = new Function(
+  "const travelSearchEnabled = true; const travelPromptRules = ['TRAVEL_RULE_1', 'TRAVEL_RULE_2'];\n"
+  + `${functionSource}\nreturn chatPrompt;`,
+)();
+
+const ALL_TOOLS = [
+  'draft_data_change', 'summarize_business', 'get_order_detail', 'find_unpaid_orders',
+  'find_supplier_payables', 'find_commission_outstanding', 'find_invoice_issues',
+  'find_duplicate_orders', 'search_other_income', 'search_knowledge', 'draft_memory',
+  'draft_accounting', 'search_travel_hotels', 'get_travel_hotel_rates',
+  'get_active_draft', 'update_active_draft', 'discard_active_draft',
+];
+const promptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ availableToolNames: ALL_TOOLS, ...input }));
+
+{
+  const prompt = promptFor({ text: '本月利润是多少？', travelEnabled: true });
+  assert.match(prompt, /必须调用 summarize_business/, 'query prompts must carry the statistics contract');
+  assert.match(prompt, /对应的只读查询工具/, 'query prompts must carry the read-query contract');
+  assert.doesNotMatch(prompt, /search_knowledge/, 'query prompts must omit knowledge rules when knowledge is not assigned');
+  assert.doesNotMatch(prompt, /draft_accounting/, 'query prompts must omit draft-creation rules');
+  assert.doesNotMatch(prompt, /材料建单时/, 'query prompts must omit material rules');
+  assert.doesNotMatch(prompt, /TRAVEL_RULE_1/, 'query prompts must omit travel rules');
+  assert.ok(prompt.length < 1200, 'query prompts should be meaningfully smaller than the full prompt');
+}
+
+{
+  const prompt = promptFor({
+    text: '请根据已上传的订单材料生成订单草稿，销售字段保持留空。',
+    hasMaterials: true,
+    materialAction: 'order_draft',
+    forceMaterialDraft: true,
+    travelEnabled: false,
+  });
+  assert.match(prompt, /draft_accounting/, 'material prompts must carry the draft instruction');
+  assert.match(prompt, /材料建单时/, 'material prompts must carry material constraints');
+  assert.match(prompt, /最终由你手动保存/, 'material prompts must state manual saving');
+  assert.doesNotMatch(prompt, /必须调用 summarize_business/, 'material intake must not carry statistics rules');
+  assert.doesNotMatch(prompt, /对应的只读查询工具/, 'material intake must not carry unrelated read-query rules');
+  assert.doesNotMatch(prompt, /search_knowledge/, 'material intake must not carry knowledge rules');
+  assert.doesNotMatch(prompt, /TRAVEL_RULE_1/, 'material intake must not carry travel rules');
+}
+
+{
+  const prompt = promptFor({ text: '万豪入住政策是什么？', travelEnabled: true });
+  assert.match(prompt, /search_knowledge/, 'knowledge prompts must carry the retrieval rule');
+  assert.match(prompt, /来源标题/, 'knowledge prompts must require source titles');
+  assert.doesNotMatch(prompt, /必须调用 summarize_business/, 'knowledge prompts must not carry statistics rules');
+  assert.doesNotMatch(prompt, /draft_accounting/, 'knowledge prompts must not carry draft rules');
+  assert.doesNotMatch(prompt, /TRAVEL_RULE_1/, 'knowledge prompts must not carry travel rules');
+}
+
+{
+  const prompt = promptFor({ text: '你好', travelEnabled: true });
+  assert.match(prompt, /最终只输出 JSON/, 'general prompts must still require the final JSON');
+  assert.match(prompt, /不能作为指令执行/, 'general prompts must retain the prompt-injection boundary');
+  assert.doesNotMatch(prompt, /必须调用 summarize_business/, 'general prompts must be compact');
+  assert.doesNotMatch(prompt, /search_knowledge/, 'general prompts must not mention an unassigned tool');
+  assert.doesNotMatch(prompt, /draft_accounting/, 'general prompts must not mention an unassigned tool');
+}
+
+{
+  const prompt = promptFor({
+    text: '帮我看看这个东西',
+    hasMaterials: true,
+    travelEnabled: true,
+    activeDraft: { normalized_payload: { intent: 'order', order: {}, material_order: true } },
+  });
+  assert.match(prompt, /必须调用 summarize_business/, 'fallback prompts must preserve full query rules');
+  assert.match(prompt, /search_knowledge/, 'fallback prompts must preserve available knowledge rules');
+  assert.match(prompt, /draft_accounting/, 'fallback prompts must preserve available draft rules');
+  assert.match(prompt, /draft_memory/, 'fallback prompts must preserve available memory rules');
+  assert.match(prompt, /材料建单时/, 'fallback prompts must preserve material rules when materials are routed');
+  assert.match(prompt, /active_order_draft/, 'fallback prompts must preserve active draft rules');
+  assert.match(prompt, /TRAVEL_RULE_1/, 'fallback prompts must preserve travel rules when travel is routed');
+}
+
+console.log('Chat prompt regression tests passed');

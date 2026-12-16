@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { routeChatRequest } from '../supabase/functions/ai-accounting/chat-routing.ts';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const functionSource = await readFile(resolve(root, 'supabase/functions/ai-accounting/index.ts'), 'utf8');
+const appSource = await readFile(resolve(root, 'public/app.js'), 'utf8');
+
+const ALL_TOOLS = [
+  'draft_data_change',
+  'summarize_business',
+  'get_order_detail',
+  'find_unpaid_orders',
+  'find_supplier_payables',
+  'find_commission_outstanding',
+  'find_invoice_issues',
+  'find_duplicate_orders',
+  'search_other_income',
+  'search_knowledge',
+  'draft_memory',
+  'draft_accounting',
+  'search_travel_hotels',
+  'get_travel_hotel_rates',
+  'get_active_draft',
+  'update_active_draft',
+  'discard_active_draft',
+];
+
+function route(input) {
+  return routeChatRequest({ availableToolNames: ALL_TOOLS, ...input });
+}
+
+function assertNoTools(result, names, message) {
+  for (const name of names) assert.equal(result.toolNames.includes(name), false, message || `unexpected tool ${name}`);
+}
+
+{
+  const result = route({
+    text: '请根据已上传的订单材料生成订单草稿，销售字段保持留空。',
+    hasMaterials: true,
+    materialAction: 'order_draft',
+    forceMaterialDraft: true,
+    travelEnabled: false,
+  });
+  assert.deepEqual(result.intents, ['accounting']);
+  assert.equal(result.includeMaterials, true);
+  assert.equal(result.includeActiveDraft, false);
+  assert.ok(result.toolNames.includes('draft_accounting'));
+  assert.ok(result.toolNames.includes('get_order_detail'));
+  assert.ok(result.toolNames.includes('update_active_draft'));
+  assertNoTools(result, ['summarize_business', 'draft_data_change', 'draft_memory', 'search_knowledge', 'search_travel_hotels'], 'material intake must expose only its focused tools');
+}
+
+{
+  const result = route({ text: '材料里的订单号是什么？', hasMaterials: true, travelEnabled: false });
+  assert.deepEqual(result.intents, ['business_query']);
+  assert.equal(result.includeMaterials, true, 'a material-data question may use the material context');
+  assert.ok(result.toolNames.includes('get_order_detail'));
+  assertNoTools(result, ['draft_accounting', 'draft_memory', 'search_knowledge', 'search_travel_hotels'], 'reading a material field must not expose draft-creation tools');
+}
+
+{
+  const result = route({ text: '本月酒店业务赚了多少钱？', hasMaterials: true, travelEnabled: false });
+  assert.deepEqual(result.intents, ['business_query']);
+  assert.equal(result.includeMaterials, false, 'stale materials must not be sent to an unrelated business query');
+  assert.ok(result.toolNames.includes('summarize_business'));
+  assertNoTools(result, ['draft_accounting', 'draft_data_change', 'draft_memory', 'search_knowledge', 'search_travel_hotels'], 'business query must not expose write tools');
+}
+
+{
+  const result = route({ text: '万豪入住政策是什么？', hasMaterials: true, travelEnabled: false });
+  assert.deepEqual(result.intents, ['knowledge']);
+  assert.deepEqual(result.toolNames, ['search_knowledge']);
+  assert.equal(result.includeMaterials, false, 'knowledge-only answers should not receive unrelated materials');
+  assert.equal(result.fallbackAll, false);
+
+  const howTo = route({ text: '怎么开发票？', travelEnabled: false });
+  assert.deepEqual(howTo.intents, ['knowledge']);
+  assert.deepEqual(howTo.toolNames, ['search_knowledge']);
+
+  const greetingHowTo = route({ text: '你好，怎么开发票？', travelEnabled: false });
+  assert.deepEqual(greetingHowTo.intents, ['knowledge']);
+
+  const writing = route({ text: '如何写一封酒店邮件？', travelEnabled: false });
+  assert.deepEqual(writing.intents, ['general']);
+  assert.deepEqual(writing.toolNames, []);
+}
+
+{
+  const result = route({ text: '收到客户款1000', travelEnabled: false });
+  assert.deepEqual(result.intents, ['accounting']);
+  assert.ok(result.toolNames.includes('draft_accounting'));
+  assertNoTools(result, ['summarize_business', 'draft_data_change', 'search_knowledge', 'draft_memory']);
+}
+
+{
+  const result = route({ text: '收到客户款多少？', travelEnabled: false });
+  assert.deepEqual(result.intents, ['business_query']);
+  assertNoTools(result, ['draft_accounting', 'draft_data_change'], 'a payment question must not be treated as a capture command');
+}
+
+{
+  const result = route({ text: '把万豪酒店的渠道统一改成OTA', travelEnabled: false });
+  assert.deepEqual(result.intents, ['data_change']);
+  assert.deepEqual(result.toolNames, ['draft_data_change', 'get_order_detail']);
+}
+
+{
+  const activeDraft = { normalized_payload: { intent: 'order', order: {}, material_order: true } };
+  const result = route({ text: '把入住日期改成12月8日', hasMaterials: true, travelEnabled: false, activeDraft });
+  assert.deepEqual(result.intents, ['draft_edit']);
+  assert.deepEqual(result.toolNames, ['get_active_draft', 'update_active_draft', 'discard_active_draft']);
+  assert.equal(result.includeMaterials, true);
+  assert.equal(result.includeActiveDraft, true);
+  assertNoTools(result, ['draft_accounting', 'draft_data_change'], 'editing an active draft must use draft tools, not new-draft or order-write tools');
+}
+
+{
+  const activeDraft = { normalized_payload: { intent: 'order', order: { material_order: true } } };
+  const result = route({ text: '把万豪酒店的渠道统一改成OTA', hasMaterials: true, travelEnabled: false, activeDraft });
+  assert.deepEqual(result.intents, ['data_change']);
+  assert.equal(result.includeActiveDraft, false, 'a clear batch order update must not be routed to the active draft');
+  assertNoTools(result, ['get_active_draft', 'update_active_draft', 'discard_active_draft'], 'active draft tools must not be exposed for a clear batch order update');
+
+  const query = route({ text: '本月利润是多少？', hasMaterials: true, travelEnabled: false, activeDraft });
+  assert.equal(query.includeActiveDraft, false, 'unrelated queries must not receive the active draft');
+  assertNoTools(query, ['get_active_draft', 'update_active_draft', 'discard_active_draft']);
+
+  const fallback = route({ text: '帮我看看这个东西', hasMaterials: true, travelEnabled: false, activeDraft });
+  assert.equal(fallback.fallbackAll, true);
+  assert.equal(fallback.includeActiveDraft, true, 'the safe fallback must preserve active draft state');
+}
+
+{
+  const result = route({ text: '记住，以后默认按下单日期统计', travelEnabled: false });
+  assert.deepEqual(result.intents, ['memory']);
+  assert.deepEqual(result.toolNames, ['draft_memory']);
+}
+
+{
+  const result = route({ text: '记住，以后默认按下单日期统计，顺便查一下本月利润', travelEnabled: false });
+  assert.deepEqual(new Set(result.intents), new Set(['business_query', 'memory']));
+  assert.ok(result.toolNames.includes('summarize_business'));
+  assert.ok(result.toolNames.includes('draft_memory'));
+}
+
+{
+  const enabled = route({ text: '厦门W酒店今天多少钱？', travelEnabled: true });
+  assert.deepEqual(enabled.intents, ['travel']);
+  assert.deepEqual(enabled.toolNames.sort(), ['get_travel_hotel_rates', 'search_travel_hotels'].sort());
+  assert.equal(enabled.includeMaterials, false);
+
+  const disabled = route({ text: '厦门W酒店今天多少钱？', travelEnabled: false, availableToolNames: ALL_TOOLS });
+  assert.equal(disabled.toolNames.includes('search_travel_hotels'), false);
+  assert.equal(disabled.toolNames.includes('get_travel_hotel_rates'), false);
+}
+
+{
+  const result = route({ text: '你好', travelEnabled: true });
+  assert.deepEqual(result.intents, ['general']);
+  assert.deepEqual(result.toolNames, []);
+  assert.equal(result.fallbackAll, false);
+
+  const weather = route({ text: '今天天气怎么样？', travelEnabled: true });
+  assert.deepEqual(weather.intents, ['general']);
+  assert.deepEqual(weather.toolNames, []);
+}
+
+{
+  const result = route({ text: '帮我看看这个东西', hasMaterials: true, travelEnabled: false });
+  assert.equal(result.fallbackAll, true);
+  assert.deepEqual(result.intents, []);
+  assert.equal(result.includeMaterials, true, 'the safe fallback must preserve material context');
+  assert.ok(result.toolNames.includes('draft_accounting'));
+  assert.ok(result.toolNames.includes('summarize_business'));
+  assert.equal(result.toolNames.includes('search_travel_hotels'), false);
+}
+
+assert.match(functionSource, /from '\.\/chat-routing\.ts'/, 'the AI function must use the routing module');
+assert.match(functionSource, /routeChatRequest\(\{/, 'the chat request must compute a route');
+assert.match(functionSource, /chatPrompt\(today, route\)/, 'the chat prompt must receive the route');
+assert.match(functionSource, /const selectedTools = chatTools\.filter/, 'the chat loop must expose only routed tools');
+assert.match(functionSource, /selectedTools\.length \? \{ tools: selectedTools, tool_choice: 'auto' \}/, 'the model call must use the routed tool subset');
+assert.match(functionSource, /const effectiveMaterials = route\.includeMaterials \? materials : \[\]/, 'materials must be omitted from unrelated turns');
+assert.match(functionSource, /materials: effectiveMaterials/, 'the model must receive only the effective routed material context');
+assert.match(functionSource, /active_order_draft: route\.includeActiveDraft && activeOrderDraft/, 'active draft context must be scoped by the route');
+assert.match(functionSource, /if \(has\('summarize_business'\)\)/, 'query rules must be prompt-compressed');
+assert.match(functionSource, /if \(has\('search_knowledge'\)\)/, 'knowledge rules must be prompt-compressed');
+assert.match(functionSource, /if \(route\.includeMaterials\)/, 'material rules must be prompt-compressed');
+assert.match(functionSource, /if \(route\.includeActiveDraft\)/, 'draft rules must be prompt-compressed');
+assert.match(functionSource, /if \(!routeToolNames\.has\(toolName\)\)/, 'the server must reject tools outside the routed subset');
+assert.match(functionSource, /executeChatTool\(toolName, normalizedArgs, userClient, today, route\.includeMaterials/, 'material blanking must follow the effective routed material context');
+assert.match(functionSource, /toolFailureCounts/, 'tool failures must be tracked');
+assert.match(functionSource, /priorFailures >= 2/, 'the same failing tool call must stop after one retry');
+assert.match(functionSource, /chat_route: \{ intents: route\.intents, tools: route\.toolNames \}/, 'the response must expose the selected route for evaluation');
+assert.match(functionSource, /materialNames: effectiveMaterials\.map/, 'saved draft material-source metadata must follow the routed material context');
+assert.match(appSource, /chat_route:data\.chat_route\|\|null/, 'assistant message metadata must persist the selected route for evaluation');
+
+console.log('Chat routing regression tests passed');
