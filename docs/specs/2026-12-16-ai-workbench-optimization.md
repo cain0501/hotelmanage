@@ -100,5 +100,5 @@
 - 2026-12-16：方案确认，规格文件创建。
 - 2026-12-16：第一阶段代码完成：材料建单强制草稿兜底（`material-intent.ts`）、统一“不自动保存”话术、材料动作与生命周期、草稿面板提示、清理 legacy AI 函数；`npm test` 11/11 通过。
 - 2026-12-16：`ai-accounting` 已部署到 `hotel-operations` 生产项目，版本 27；旅行工具仍因未配置 RollingGo Key 而关闭。第一阶段后续进入真实页面验收。
-- 2026-12-16：第二阶段核心完成：新增 `order_intake_drafts` 迁移并已应用到生产（RLS 按 `ai.use` 权限隔离）；新增 `order-draft.ts`、`get_active_draft` / `update_active_draft` / `discard_active_draft` 工具，AI 只能改业务字段，不能改客户、GMV、成本、收付款/开票字段；前端可按会话恢复草稿，填入表单标记 applied，清空对话时放弃草稿。`npm test` 12/12 通过。第二阶段剩余：意图路由、提示词压缩和按页来源片段。
+- 2026-12-16：第二阶段核心完成：新增 `order_intake_drafts` 迁移并已应用到生产（RLS 按 `ai.use` 权限隔离）；新增 `order-draft.ts`、`get_active_draft` / `update_active_draft` / `discard_active_draft` 工具，AI 只能改业务字段，不能改客户、GMV、成本、收付款/开票字段；前端可按会话恢复草稿，订单表单保存成功后标记 applied，清空对话时放弃草稿。`npm test` 12/12 通过。第二阶段剩余：意图路由、提示词压缩和按页来源片段。
 - 2026-12-16：`ai-accounting` 已部署版本 29（含服务端草稿工具与材料来源标记）；前端与迁移文件同步到 GitHub Pages。草稿不保存原始材料正文，只保存来源标记和来源文件名；刷新后仍沿用已有订单匹配与销售字段留空规则。
