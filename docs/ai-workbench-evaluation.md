@@ -107,11 +107,32 @@ npm test
 
 ### 3. 字段识别与人工修改
 
-本轮没有调用真实模型（缺少可用于自动化评测的用户会话凭据），因此：
+- **字段识别正确率尚未实测**：本轮没有调用真实模型（缺少可用于自动化评测的用户会话凭据）。评估集已准备 3 条材料案例及字段期望，并提供了可直接运行的在线评估脚本（见下）。
+- **人工修改字段数已开始采集**：点击“填入表单”时记录表单快照，订单保存成功时比较变化，并写回 `order_intake_drafts.applied_field_changes` 和 `applied_changed_fields`。只保存字段 ID 和数量，不保存材料原文；未修改直接保存时计数为 0。该指标是“表单字段变化数”，不等同于字段级语义正确率。
+- 采集查询：
 
-- **字段识别正确率尚未实测**；评估集已准备 3 条材料案例及字段期望。
-- **人工修改字段数尚未实测**；当前反馈入口可以记录“需纠正”和纠正文本，但还没有在草稿填入到订单保存之间自动统计字段差异。
-- 下一步应在已登录的工作台用同一批材料运行，把 `order_intake_drafts.normalized_payload` 与保存后的订单字段对照，记录差异字段数和差异字段列表。
+```sql
+select id, applied_field_changes, applied_changed_fields, applied_at
+from public.order_intake_drafts
+where user_id = auth.uid()
+  and status = 'applied'
+order by applied_at desc;
+```
+
+#### 在线字段评估脚本
+
+```powershell
+$env:EVAL_ACCESS_TOKEN = '<当前登录用户的 Supabase access token>'
+npm run eval:material
+Remove-Item Env:EVAL_ACCESS_TOKEN
+```
+
+- 获取 token：在已登录的工作台浏览器控制台执行 `copy((await supabaseClient.auth.getSession()).data.session.access_token)`，只粘贴到本地环境变量；它是短期凭据，不要提交到仓库或聊天记录。
+- 脚本会调用部署的 `ai-accounting`，对 3 条材料案例请求 draft，并按 `draftExpectation` 计算：字段命中率、present/blank/missing 分别准确率、销售字段是否保持空白、路由是否命中 accounting、是否调用 `draft_accounting`、响应时间。
+- 评估请求使用 `conversation_id: null`，不会保存对话消息或草稿；仍会消耗当前账号的模型额度，并在 `assistant_runs`/tool calls 留下审计记录。
+- 脚本在缺少 `EVAL_ACCESS_TOKEN` 时会直接提示，不会发出请求。
+
+脚本入口：[ai-material-eval.mjs](../scripts/ai-material-eval.mjs)；计分函数：[ai-material-eval-lib.mjs](../scripts/ai-material-eval-lib.mjs)。
 
 ## 四、用户纠正与反馈入口
 
@@ -155,7 +176,6 @@ order by created_at desc;
 
 ## 六、剩余工作
 
-- 收集真实模型下的字段识别率和人工修改字段数；
-- 增加草稿填入到订单保存之间的字段差异遥测；
-- 评估材料按页来源片段与扫描版 PDF/OCR 的必要性；
+- 用在线评估脚本运行真实模型，收集字段识别正确率；人工修改字段数遥测已部署，等待实际应用草稿后产生样本；
+- 评估材料按页来源片段与扫描版 PDF/OCR 的必要性；其中按页来源片段需要先确认是否允许把材料原文或片段写入数据库；
 - 只有在真实案例显示词法检索不足时，再评估 embedding / pgvector。

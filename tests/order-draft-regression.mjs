@@ -262,7 +262,7 @@ assert.match(appSource, /markOrderDraftApplied/, 'front-end must mark the draft 
 assert.match(appSource, /data\.draft_id\|\|null/, 'front-end must keep the persisted draft id');
 assert.match(appSource, /dataset\.aiDraftId=activeDraftId/, 'filling a draft must attach it to the order form');
 assert.match(appSource, /savedAiDraftId=form\.dataset\.aiDraftId/, 'the draft is consumed only after the order form saves');
-assert.match(appSource, /markOrderDraftApplied\(savedAiDraftId\)/, 'saving an order must mark its draft applied');
+assert.match(appSource, /markOrderDraftApplied\(savedAiDraftId,aiDraftDiff\)/, 'saving an order must mark its draft applied with edit telemetry');
 assert.match(appSource, /Boolean\(data\.material_order\)/, 'front-end must remember that a restored draft came from material');
 assert.match(appSource, /source_material_names/, 'front-end must load the material source metadata');
 assert.match(appSource, /if\(data\.draft_discarded\)\{resetAiDraftUi\(\);\}/, 'front-end must clear the draft panel after discard');

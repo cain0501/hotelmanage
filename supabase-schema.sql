@@ -412,6 +412,8 @@ create table if not exists public.order_intake_drafts (
   updated_at timestamptz not null default now(),
   expires_at timestamptz not null default (now() + interval '7 days'),
   applied_at timestamptz,
+  applied_field_changes integer not null default 0,
+  applied_changed_fields jsonb not null default '[]'::jsonb,
   confirmed_at timestamptz,
   confirmed_by uuid references auth.users(id) on delete set null,
   discarded_at timestamptz
@@ -476,6 +478,7 @@ create trigger order_intake_drafts_set_updated_at before update on public.order_
 -- supabase/migrations/20261022103000_access_control_hardening.sql
 -- supabase/migrations/20261216120000_order_intake_drafts.sql
 -- supabase/migrations/20261216130000_ai_order_query_rpc.sql
+-- supabase/migrations/20261216140000_order_draft_applied_field_changes.sql
 -- They create the access-control tables, enforce user_id = auth.uid() RLS
 -- on private business and AI data, and make published global knowledge shared.
 -- Never put a service_role key in the browser.

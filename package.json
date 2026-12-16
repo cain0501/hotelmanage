@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --experimental-strip-types --test tests/*.mjs"
+    "test": "node --experimental-strip-types --test tests/*.mjs",
+    "eval:material": "node scripts/ai-material-eval.mjs"
   }
 }
