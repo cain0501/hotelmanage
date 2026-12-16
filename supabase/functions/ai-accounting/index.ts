@@ -1544,6 +1544,7 @@ Deno.serve(async (request) => {
                 conversationId: conversationId || '',
                 draft,
                 materialNames: materials.map((item) => item.name),
+                replaceMaterialSource: true,
               });
               if (savedDraft) {
                 persistedDraftId = savedDraft.id;
@@ -1590,6 +1591,7 @@ Deno.serve(async (request) => {
                   conversationId: conversationId || '',
                   draft,
                   materialNames: materials.map((item) => item.name),
+                  replaceMaterialSource: true,
                 });
                 if (savedDraft) {
                   persistedDraftId = savedDraft.id;

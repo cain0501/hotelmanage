@@ -28,6 +28,8 @@ export type SaveOrderDraftParams = {
   conversationId: string;
   draft: Record<string, unknown>;
   materialNames?: string[];
+  /** A new draft replaces the previous source; an in-place edit preserves it. */
+  replaceMaterialSource?: boolean;
 };
 
 export type SavedOrderDraft = {
@@ -183,7 +185,7 @@ export async function loadActiveOrderDraft(client: DraftClient, conversationId: 
 }
 
 export async function saveActiveOrderDraft(client: DraftClient, params: SaveOrderDraftParams): Promise<SavedOrderDraft | null> {
-  const { userId, conversationId, draft, materialNames = [] } = params;
+  const { userId, conversationId, draft, materialNames = [], replaceMaterialSource = false } = params;
   if (!conversationId || !userId) return null;
   if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return null;
   if (draft.intent && draft.intent !== 'order') return null;
@@ -192,12 +194,20 @@ export async function saveActiveOrderDraft(client: DraftClient, params: SaveOrde
     : {};
   if (!Object.keys(order).length) return null;
 
-  const payload = { ...draft, intent: draft.intent || 'order', order };
   const now = new Date();
   const expiresAt = new Date(now.getTime() + DRAFT_TTL_MS).toISOString();
   const channel = typeof order.channel === 'string' ? order.channel : null;
   const platformOrderNo = typeof order.platform_order_no === 'string' ? order.platform_order_no : null;
   const existing = await loadActiveOrderDraft(client, conversationId, now);
+  const existingPayload = existing?.normalized_payload && typeof existing.normalized_payload === 'object' && !Array.isArray(existing.normalized_payload)
+    ? existing.normalized_payload as Record<string, unknown>
+    : {};
+  const existingMaterial = existingPayload.material_order === true
+    || (Array.isArray(existing?.source_material_names) && existing.source_material_names.length > 0);
+  const isMaterialDraft = replaceMaterialSource ? materialNames.length > 0 : (materialNames.length > 0 || existingMaterial);
+  const payload: Record<string, unknown> = { ...draft, intent: draft.intent || 'order', order };
+  if (isMaterialDraft) payload.material_order = true;
+  else if (replaceMaterialSource) delete payload.material_order;
 
   const updatePayload: Record<string, unknown> = {
     normalized_payload: payload,
@@ -205,7 +215,7 @@ export async function saveActiveOrderDraft(client: DraftClient, params: SaveOrde
     platform_order_no: platformOrderNo,
     expires_at: expiresAt,
   };
-  if (materialNames.length) updatePayload.source_material_names = materialNames;
+  if (replaceMaterialSource || materialNames.length) updatePayload.source_material_names = materialNames;
 
   const updateExisting = async (id: string) => {
     const { data, error } = await client

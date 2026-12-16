@@ -167,7 +167,25 @@ function makeFakeClient(rows = [], { missingTable = false } = {}) {
   assert.equal(state.inserts, 0, 'an existing active draft must not be duplicated');
   assert.equal(state.rows.length, 1);
   assert.equal(state.rows[0].normalized_payload.order.supplier, '新酒店');
+  assert.equal(state.rows[0].normalized_payload.material_order, true, 'material drafts must remain identifiable after reload');
   assert.deepEqual(state.rows[0].source_material_names, ['材料.pdf']);
+
+  const edited = await saveActiveOrderDraft(client, {
+    userId: 'user-1',
+    conversationId: 'conv-1',
+    draft: { intent: 'order', order: { guest_names: '张三' } },
+  });
+  assert.equal(edited?.draft.material_order, true, 'in-place editing must preserve the material source');
+  assert.deepEqual(state.rows[0].source_material_names, ['材料.pdf']);
+
+  const plainText = await saveActiveOrderDraft(client, {
+    userId: 'user-1',
+    conversationId: 'conv-1',
+    draft: { intent: 'order', order: { supplier: '文本新建酒店' } },
+    replaceMaterialSource: true,
+  });
+  assert.equal(plainText?.draft.material_order, undefined, 'a new plain-text draft must not inherit the old material flag');
+  assert.deepEqual(state.rows[0].source_material_names, []);
 
   const second = await saveActiveOrderDraft(client, {
     userId: 'user-2',
@@ -236,11 +254,14 @@ assert.match(functionSource, /if \(toolName === 'update_active_draft'\)/, 'updat
 assert.match(functionSource, /AI 不能修改销售\/财务字段/, 'server must reject sales/financial edits through the AI tool');
 assert.match(functionSource, /draft_id: persistedDraftId/, 'final response must include the persisted draft id');
 assert.match(functionSource, /draft_discarded: discardedDraft/, 'final response must expose discarded drafts');
+assert.match(functionSource, /replaceMaterialSource: true/, 'new drafts must replace the previous material source');
 assert.doesNotMatch(functionSource, /\.from\('orders'\)\.insert/, 'AI draft tools must not create orders');
 
 assert.match(appSource, /loadActiveOrderDraftForConversation/, 'front-end must load the active draft on conversation open');
 assert.match(appSource, /markOrderDraftApplied/, 'front-end must mark the draft after filling the form');
 assert.match(appSource, /data\.draft_id\|\|null/, 'front-end must keep the persisted draft id');
+assert.match(appSource, /Boolean\(data\.material_order\)/, 'front-end must remember that a restored draft came from material');
+assert.match(appSource, /source_material_names/, 'front-end must load the material source metadata');
 assert.match(appSource, /if\(data\.draft_discarded\)\{resetAiDraftUi\(\);\}/, 'front-end must clear the draft panel after discard');
 assert.match(appSource, /discardPendingOrderDraftsForConversation/, 'clearing a conversation must discard its pending draft');
 

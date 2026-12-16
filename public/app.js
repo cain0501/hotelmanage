@@ -466,7 +466,7 @@ function renderAiDraftMatchTable(){
 renderAiDraftMatch=renderAiDraftMatchTable;
 const renderAiDraftBase=renderAiDraft;
 renderAiDraft=function(){
-  const data=aiDraft?.data||aiDraft||{},order=data.order||{},isMaterialOrder=data.intent==='order'&&assistantMaterialPayload().length>0;
+  const data=aiDraft?.data||aiDraft||{},order=data.order||{},isMaterialOrder=data.intent==='order'&&(assistantMaterialPayload().length>0||Boolean(data.material_order));
   const resolvedMatch=isMaterialOrder?resolveMaterialOrderMatch(order,orders):{status:'new',reason:'none',candidates:[],order:null,selectedId:''};
   const comparison=resolvedMatch.order?materialComparison(resolvedMatch.order,order):[];
   aiDraftMatch={...resolvedMatch,source:order,comparison,selectedFields:comparison.filter(item=>item.changed).map(item=>item.key)};
@@ -518,7 +518,7 @@ function fillFromAiDraft(){
 const fillFromAiDraftBase=fillFromAiDraft;
 fillFromAiDraft=function(){
   const data=aiDraft?.data||aiDraft||{},order=data.order||{},guestNames=aiValue(order.guest_names||order.guestNames);
-  const looksLikeMaterial=assistantMaterialPayload().length>0&&Boolean(guestNames&&(order.platform_order_no||order.check_out_date||order.guest_count||order.meal_plan));
+  const looksLikeMaterial=(assistantMaterialPayload().length>0&&Boolean(guestNames&&(order.platform_order_no||order.check_out_date||order.guest_count||order.meal_plan)))||Boolean(data.material_order&&guestNames);
   fillFromAiDraftBase();
   if(data.intent!=='order')return;
   byId('platformOrderNo').value=aiValue(order.platform_order_no);
@@ -544,7 +544,7 @@ const fillMatchedMaterialDraftBase=fillMatchedMaterialDraft;
 fillMatchedMaterialDraft=function(existing,source){const selected=new Set(aiDraftMatch.selectedFields||[]),filtered={...source};materialComparisonFields.forEach(([key])=>{if(!selected.has(key))delete filtered[key];});fillMatchedMaterialDraftBase(existing,filtered);};
 const fillFromAiDraftWithMatch=fillFromAiDraft;
 fillFromAiDraft=function(){
-  const data=aiDraft?.data||aiDraft||{},isMaterialOrder=data.intent==='order'&&assistantMaterialPayload().length>0;
+  const data=aiDraft?.data||aiDraft||{},isMaterialOrder=data.intent==='order'&&(assistantMaterialPayload().length>0||Boolean(data.material_order));
   if(isMaterialOrder&&aiDraftMatch.status==='matched'&&aiDraftMatch.order){fillMatchedMaterialDraft(aiDraftMatch.order,data.order||{});return;}
   fillFromAiDraftWithMatch();
 };
@@ -1796,7 +1796,7 @@ initApp();
 
 async function loadActiveOrderDraftForConversation(conversationId){
   if(!conversationId||!supabaseClient)return null;
-  const {data,error}=await supabaseClient.from('order_intake_drafts').select('id,normalized_payload,status,updated_at,expires_at').eq('conversation_id',conversationId).eq('status','pending').gt('expires_at',new Date().toISOString()).order('updated_at',{ascending:false}).limit(1).maybeSingle();
+  const {data,error}=await supabaseClient.from('order_intake_drafts').select('id,normalized_payload,status,source_material_names,updated_at,expires_at').eq('conversation_id',conversationId).eq('status','pending').gt('expires_at',new Date().toISOString()).order('updated_at',{ascending:false}).limit(1).maybeSingle();
   if(error){if(['42P01','PGRST205'].includes(error.code)||error.status===404)return null;throw error;}
   return data||null;
 }
@@ -1827,7 +1827,7 @@ async function loadAssistantConversationData(conversationId){
   if(pending?.preview){assistantPendingAction={...pending.preview,pending_action_id:pending.id,status:'pending_confirmation'};renderPendingActionPreview(assistantPendingAction);}else{clearPendingAction();}
   let activeDraft=null;
   try{activeDraft=await loadActiveOrderDraftForConversation(conversationId);}catch(error){if(!['42P01','PGRST205'].includes(error?.code)&&error?.status!==404)console.warn('AI draft load failed',error?.message);}
-  if(activeDraft?.normalized_payload){aiDraft={id:activeDraft.id,data:activeDraft.normalized_payload};renderAiDraft();}
+  if(activeDraft?.normalized_payload){const activeDraftPayload=activeDraft.normalized_payload||{};if(Array.isArray(activeDraft.source_material_names)&&activeDraft.source_material_names.length&&!activeDraftPayload.material_order)activeDraftPayload.material_order=true;aiDraft={id:activeDraft.id,data:activeDraftPayload};renderAiDraft();}
   else{aiDraft=null;const draftPanel=byId('aiDraftPanel');if(draftPanel)draftPanel.hidden=true;const matchPanel=byId('aiDraftMatch');if(matchPanel)matchPanel.hidden=true;}
   renderAssistantConversation();
   renderMemoryList();
