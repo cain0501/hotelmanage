@@ -45,3 +45,29 @@
 - 预订成功后只写入本地订单草稿，人工确认后才转为正式订单。
 
 当前决策：保留接口，暂不接入真实供应商。
+
+## 2026-12-16 更新：RollingGo 只读适配骨架
+
+已确认道旅/RollingGo 提供官方远程 MCP，与之前拿到的本地 CLI 试用包不同：
+
+- 跳转模式 API Key：`https://mcp.rollinggo.cn/mcp`（国际节点 `https://mcp.rollinggo.ai/mcp`）
+- 官方文档：`https://docs.rollinggo.store/zh/guides/redirect-mode`
+- API Key 只读工具：`searchHotels`、`getHotelDetail`、`getHotelStaticInfo`、`getHotelSearchTags`
+- 闭环模式（锁价、预订、支付、订单、取消）需要 OAuth 2.0 商务授权，当前未接
+
+代码骨架：
+
+- `supabase/functions/ai-accounting/travel-provider.ts`：中立的供应商接口与环境切换
+- `supabase/functions/ai-accounting/rollinggo-provider.ts`：RollingGo 只读适配器
+- `supabase/functions/ai-accounting/mcp-http-client.ts`：MCP Streamable HTTP 客户端
+- `supabase/functions/ai-accounting/index.ts`：AI 只读工具 `search_travel_hotels`（搜索参考价）和 `get_travel_hotel_rates`（房型参考价）
+
+启用条件（Supabase Edge Function Secrets）：
+
+- `TRAVEL_PROVIDER=rollinggo`
+- `ROLLINGGO_API_KEY=<道旅 API Key>`（不要写进前端或 Git）
+- 可选：`TRAVEL_SEARCH_ENABLED=false` 临时关闭；`ROLLINGGO_MCP_URL` 切换国际节点；`ROLLINGGO_TIMEOUT_MS` 调整超时
+
+默认仍然返回“未配置”，不会伪造价格或房态。只读适配器会返回 `referencePrice.isFinalPrice=false`；AI 回答必须带来源、查询时间和参考价说明。预订、锁价、订单和取消仍在代码中保持禁用，等 OAuth 商务授权、回调地址和结算规则确认后再逐级接入。
+
+待确认：OAuth `client_id`/`client_secret`、回调白名单、scope、企业级/服务端授权方式、测试酒店、支付与退款结算、订单同步方式。

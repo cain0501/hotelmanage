@@ -1,40 +1,104 @@
 /**
- * Internal supplier boundary for future live travel integrations.
+ * Internal supplier boundary for live travel integrations.
  *
  * The AI and ledger layers must depend on these neutral contracts, never on a
  * supplier's hotelId/ratePlanId/referenceNo field names. The default provider
  * deliberately returns "not configured" instead of fake availability, prices,
  * or booking results.
+ *
+ * Current implementation status:
+ * - RollingGo API Key mode (redirect mode) is read-only: search, static hotel
+ *   information, and live room-rate lookup.
+ * - Price lock, booking, order lookup and cancellation need the RollingGo
+ *   OAuth closed-loop agreement and are intentionally left disabled.
  */
+
+import { RollingGoTravelProvider } from './rollinggo-provider.ts';
+
 export type TravelSearchRequest = {
   destination: string;
   checkIn?: string;
   checkOut?: string;
+  /** Adults per room. RollingGo calls this field adultCount. */
   guests?: number;
   rooms?: number;
   currency?: string;
+  /** Domestic node: 城市/景点/酒店/机场/火车站/地铁站/区/县/详细地址. */
+  placeType?: string;
+  limit?: number;
+  nextPageToken?: string;
+  starRatings?: number[];
+  maxPricePerNight?: number;
+};
+
+export type TravelReferencePrice = {
+  hasPrice: boolean;
+  amount?: number;
+  currency?: string;
+  message?: string;
+  /** Search and detail prices are reference prices. They are not a locked quote. */
+  isFinalPrice: false;
+  priceType: 'nightly_reference';
+  capturedAt: string;
+};
+
+export type TravelMiniProgramInfo = {
+  type?: string;
+  url?: string;
+  appId?: string;
+  path?: string;
+  query?: string;
 };
 
 export type TravelHotel = {
   provider: string;
   providerHotelId: string;
   name: string;
+  nameEn?: string;
+  brand?: string;
   city?: string;
   country?: string;
+  countryCode?: string;
   address?: string;
   starRating?: number;
   facilities?: string[];
+  tags?: string[];
+  latitude?: number;
+  longitude?: number;
+  distanceInMeters?: number;
+  bookingUrl?: string;
+  miniProgramInfo?: TravelMiniProgramInfo;
+  imageUrl?: string;
+  description?: string;
+  phone?: string;
+  businessDistrict?: string;
+  referencePrice?: TravelReferencePrice;
+};
+
+export type TravelRoomInfo = {
+  hasWifi?: boolean;
+  hasWindow?: boolean;
+  maxOccupancy?: number;
+  size?: string;
+  smoking?: string;
+  imageUrl?: string;
 };
 
 export type TravelRate = {
   providerRateId: string;
   hotel: TravelHotel;
   roomName: string;
+  roomNameCn?: string;
+  ratePlanName?: string;
+  bedTypeDescription?: string;
   mealPlan?: string;
+  mealAmount?: number;
   cancellationPolicy?: string;
   currency: string;
   amount: number;
   isFinalPrice: boolean;
+  isOnRequest?: boolean;
+  roomInfo?: TravelRoomInfo;
   expiresAt?: string;
 };
 
@@ -56,6 +120,10 @@ export type TravelProviderResult<T> = {
   warning?: string;
   requestId?: string;
   retrievedAt: string;
+  page?: {
+    nextPageToken?: string | null;
+    size?: number;
+  };
 };
 
 export interface TravelProvider {
@@ -68,24 +136,95 @@ export interface TravelProvider {
   getOrderDetail(providerBookingId: string): Promise<TravelProviderResult<TravelBooking>>;
 }
 
-const unavailable = <T>(): TravelProviderResult<T> => ({
+export const UNCONFIGURED_TRAVEL_WARNING = '尚未配置实时旅行供应商，当前没有真实房态、价格或预订结果。';
+export const READ_ONLY_TRAVEL_WARNING = '当前 travel provider 只开放 RollingGo 跳转模式的只读查询；锁价、预订、订单和取消需要 OAuth 闭环授权，尚未启用。';
+
+const nowIso = () => new Date().toISOString();
+
+const unavailable = <T>(provider: string, warning: string): TravelProviderResult<T> => ({
   ok: false,
-  provider: 'unconfigured',
+  provider,
   live: false,
-  warning: '尚未配置实时旅行供应商，当前没有真实房态、价格或预订结果。',
-  retrievedAt: new Date().toISOString(),
+  warning,
+  retrievedAt: nowIso(),
 });
 
 export class UnavailableTravelProvider implements TravelProvider {
-  searchHotels(_request: TravelSearchRequest) { return Promise.resolve(unavailable<TravelHotel[]>()); }
-  getHotelDetail(_providerHotelId: string) { return Promise.resolve(unavailable<TravelHotel>()); }
-  checkAvailability(_providerHotelId: string, _request: TravelSearchRequest) { return Promise.resolve(unavailable<TravelRate[]>()); }
-  confirmPrice(_providerRateId: string) { return Promise.resolve(unavailable<TravelRate>()); }
-  createBooking(_providerRateId: string, _guest: Record<string, unknown>) { return Promise.resolve(unavailable<TravelBooking>()); }
-  listOrders() { return Promise.resolve(unavailable<TravelBooking[]>()); }
-  getOrderDetail(_providerBookingId: string) { return Promise.resolve(unavailable<TravelBooking>()); }
+  readonly providerName: string;
+  readonly warning: string;
+
+  constructor(providerName = 'unconfigured', warning = UNCONFIGURED_TRAVEL_WARNING) {
+    this.providerName = providerName;
+    this.warning = warning;
+  }
+
+  private failed<T>() {
+    return unavailable<T>(this.providerName, this.warning);
+  }
+
+  searchHotels(_request: TravelSearchRequest) { return Promise.resolve(this.failed<TravelHotel[]>()); }
+  getHotelDetail(_providerHotelId: string) { return Promise.resolve(this.failed<TravelHotel>()); }
+  checkAvailability(_providerHotelId: string, _request: TravelSearchRequest) { return Promise.resolve(this.failed<TravelRate[]>()); }
+  confirmPrice(_providerRateId: string) { return Promise.resolve(this.failed<TravelRate>()); }
+  createBooking(_providerRateId: string, _guest: Record<string, unknown>) { return Promise.resolve(this.failed<TravelBooking>()); }
+  listOrders() { return Promise.resolve(this.failed<TravelBooking[]>()); }
+  getOrderDetail(_providerBookingId: string) { return Promise.resolve(this.failed<TravelBooking>()); }
 }
 
-export function createTravelProvider(): TravelProvider {
-  return new UnavailableTravelProvider();
+export type EnvReader = (name: string) => string | undefined;
+
+/** Reads Supabase Edge Function / Node environment without importing either runtime. */
+export function runtimeEnv(name: string): string | undefined {
+  const deno = (globalThis as { Deno?: { env?: { get?: (key: string) => string | undefined } } }).Deno;
+  if (deno?.env?.get) return deno.env.get(name);
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return proc?.env?.[name];
+}
+
+const normalizedProvider = (env: EnvReader) => String(env('TRAVEL_PROVIDER') || '').trim().toLowerCase();
+
+const explicitlyDisabled = (env: EnvReader) => {
+  const value = String(env('TRAVEL_SEARCH_ENABLED') || '').trim().toLowerCase();
+  return value === 'false' || value === '0' || value === 'off';
+};
+
+/**
+ * True only when a provider and its runtime credential are actually present.
+ * This is what exposes the read-only travel tools to the model.
+ */
+export function isTravelProviderConfigured(env: EnvReader = runtimeEnv): boolean {
+  if (explicitlyDisabled(env)) return false;
+  const provider = normalizedProvider(env);
+  if (provider === 'rollinggo') return Boolean(String(env('ROLLINGGO_API_KEY') || '').trim());
+  return false;
+}
+
+function cleanTimeout(value: string | undefined): number | undefined {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return Math.min(60000, Math.max(2000, Math.trunc(parsed)));
+}
+
+export function createTravelProvider(env: EnvReader = runtimeEnv): TravelProvider {
+  const provider = normalizedProvider(env);
+  if (!provider || provider === 'unconfigured') return new UnavailableTravelProvider();
+
+  if (explicitlyDisabled(env)) {
+    return new UnavailableTravelProvider(provider, '实时旅行查询已被 TRAVEL_SEARCH_ENABLED 关闭。');
+  }
+
+  if (provider === 'rollinggo') {
+    const apiKey = String(env('ROLLINGGO_API_KEY') || '').trim().replace(/^Bearer\s+/i, '');
+    if (!apiKey) {
+      return new UnavailableTravelProvider('rollinggo', '已选择 RollingGo，但缺少 ROLLINGGO_API_KEY。');
+    }
+    return new RollingGoTravelProvider({
+      apiKey,
+      mcpUrl: env('ROLLINGGO_MCP_URL') || undefined,
+      timeoutMs: cleanTimeout(env('ROLLINGGO_TIMEOUT_MS')),
+      protocolVersion: env('ROLLINGGO_MCP_PROTOCOL_VERSION') || undefined,
+    });
+  }
+
+  return new UnavailableTravelProvider(provider, `不支持的旅行供应商：${provider}`);
 }

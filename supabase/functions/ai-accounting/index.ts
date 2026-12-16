@@ -9,6 +9,22 @@ import {
   orderProfit as domainOrderProfit,
   commissionOutstanding as domainCommissionOutstanding,
 } from '../_shared/domain.ts';
+import { createTravelProvider, isTravelProviderConfigured } from './travel-provider.ts';
+import type { TravelProvider, TravelSearchRequest } from './travel-provider.ts';
+import { isMaterialOrderDraftRequest, rewriteDraftSaveClaim } from './material-intent.ts';
+
+const travelSearchEnabled = isTravelProviderConfigured();
+let travelProviderInstance: TravelProvider | null = null;
+
+function getTravelProviderInstance(): TravelProvider {
+  if (!travelProviderInstance) travelProviderInstance = createTravelProvider();
+  return travelProviderInstance;
+}
+
+const travelPromptRule = travelSearchEnabled
+  ? `\n  12. 已配置 RollingGo 酒店实时查询（只读）。用户询问当前酒店、房态、参考价或需要比价时，必须先调用 search_travel_hotels；需要具体房型、早餐、取消政策时，再调用 get_travel_hotel_rates。不得凭记忆或旧知识编造实时价格、库存、房型或预订结果。回答必须说明：来源为 RollingGo、查询时间、价格为参考价、最终以官方锁价/下单页为准；如结果带有 bookingUrl，可提供给用户自行预订。旅行查询结果不得当成订单、GMV、成本、收款、返佣或供应商付款，也不得用于经营统计；不得调用任何旅行工具的写操作。
+  13. 调用 search_travel_hotels 时，只有用户明确要求“换一批/下一页”才传 next_page_token，其他情况下不要重复翻页。实时结果为零时如实说明，不要用知识库中的旧内容冒充实时结果。`
+  : '';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -39,7 +55,7 @@ const accountingSchema = {
 };
 
 const systemPrompt = (today: string) => `你是酒店和机票运营台账助手。今天是 ${today}。把用户的中文自然语言转换成可审核的结构化记账草稿。只输出一个 JSON 对象，不要 Markdown，不要解释文字。严格遵守以下结构：${JSON.stringify(accountingSchema)}。
-  规则：不要臆造金额、日期、客户、供应商、房型或确认号；缺失且会影响入账的字段放入 missing_fields。“今天、明天、后天”按今天 ${today} 计算。酒店“住2晚”填 nights=2，房晚由系统按 rooms × nights 计算。客人在前台付款、平台之后返佣属于 commission，订单成本填 0；返佣平台、预计佣金、已收佣金、直接费用分别填入对应字段。收到、收款、返佣到账优先识别为 payment 或 commission，不要新建订单。客户已收款时将 customer_payment_status 和 payment_status 设为 paid；若未明确客户已收金额但已提供 gmv，将 received 设为 gmv。供应商或平台已付款时将 supplier_payment_status 设为 paid，并在未提供 supplier_paid 时用 cost；供应商或平台未付款时设为 unpaid。供应商或平台付款状态与客户收款状态必须分别填入各自字段，不要混用。付款状态不明确时不要默认已付款，放入 missing_fields。无法判断时 intent=unknown。所有数字必须是数字，无法确定时不要猜。若 user 内容中提供 materials，材料文字已经在浏览器和服务端屏蔽电话、邮箱，按材料中明确写出的字段读取；不要把被标记为 [已屏蔽] 的内容还原或猜测。普通代付订单不从材料读取销售价、成本、客户收款状态、供应商付款状态、付款平台、预订人、客户或开票信息，这些留空由销售商手动填写。返佣订单只读取明确标注人民币的客人实付金额。材料中的 Reference Number / 订单号 / S 开头编号必须填 platform_order_no，不得填 confirmation；Hotel Confirmation Code / 酒店确认号才填 confirmation。`;
+  规则：不要臆造金额、日期、客户、供应商、房型或确认号；缺失且会影响入账的字段放入 missing_fields。“今天、明天、后天”按今天 ${today} 计算。酒店“住2晚”填 nights=2，房晚由系统按 rooms × nights 计算。客人在前台付款、平台之后返佣属于 commission，订单成本填 0；返佣平台、预计佣金、已收佣金、直接费用分别填入对应字段。收到、收款、返佣到账优先识别为 payment 或 commission，不要新建订单。客户已收款时将 customer_payment_status 和 payment_status 设为 paid；若未明确客户已收金额但已提供 gmv，将 received 设为 gmv。供应商或平台已付款时将 supplier_payment_status 设为 paid，并在未提供 supplier_paid 时用 cost；供应商或平台未付款时设为 unpaid。供应商或平台付款状态与客户收款状态必须分别填入各自字段，不要混用。付款状态不明确时不要默认已付款，放入 missing_fields。无法判断时 intent=unknown。所有数字必须是数字，无法确定时不要猜。若 user 内容中提供 materials，材料文字已经在浏览器和服务端屏蔽电话、邮箱，按材料中明确写出的字段读取；不要把被标记为 [已屏蔽] 的内容还原或猜测。普通代付订单不从材料读取销售价、成本、客户收款状态、供应商付款状态、付款平台、预订人、客户或开票信息，这些留空由销售商手动填写。返佣订单只读取明确标注人民币的客人实付金额。材料中的 Reference Number / 订单号 / S 开头编号必须填 platform_order_no，不得填 confirmation；Hotel Confirmation Code / 酒店确认号才填 confirmation。你只输出草稿，不要声称已经保存或提交。`;
 
 const analysisPrompt = `你是酒店运营分析说明助手。前端已经用确定性规则完成统计，下面只提供统计结果和口径。只根据 context 中的事实组织简洁中文回答，不要重新计算、补造数据、生成 SQL 或修改订单。必须说明统计范围、日期口径和关键金额；数据不足时直接说明“当前数据不足以判断”。只输出 JSON：{"answer":"中文回答","key_points":["要点"],"limitations":["必要时说明限制"]}。`;
 
@@ -53,10 +69,11 @@ const chatPrompt = (today: string) => `你是酒店运营与旅行知识工作�
 4. 专业酒店规则和知识问题调用 search_knowledge；没有匹配内容时说明当前知识库没有相关资料。
 5. 新增、收款、返佣和记账操作只生成 draft_accounting；修改已有订单字段使用 draft_data_change。两类操作都不直接写订单或收入表。修改已有订单时，如果用户提供了唯一订单编号、确认号或客户线索，先从真实订单读取当前值，不要要求用户手工提供原值；只有匹配多笔或无法定位时才追问。
 6. 用户查询订单详情、未付款、待返佣、未开票、重复订单或其它收入时，必须调用对应的只读查询工具；不要用对话历史或综合统计代替明细查询。
-7. 没有实时天气、库存、价格、航班或签证工具时，必须明确说明当前没有对应实时查询能力。
+7. 只使用本系统当前实际提供的工具查询实时信息；当前没有对应工具时，必须明确说明当前没有对应实时查询能力。
  8. 最终只输出 JSON：{"answer":"中文回答","needs_clarification":false,"unsupported":false}。统计和专项查询回答必须引用工具返回的范围、日期口径和结果，不得自行重算或编造明细。
   9. 只有用户明确说“记住、以后默认、以后都按、这是我们的规则”等内容时，才可以调用 draft_memory；它只生成待确认草稿，必须等用户点击保存后才会进入长期记忆。普通聊天、订单事实和一次性筛选条件不要写入长期记忆。
-  10. 如果 materials 非空，优先把材料作为本次问题的事实来源；只能读取材料明确出现的内容，读不到就留空或要求用户补充，不要用文件名猜酒店、日期、金额或订单号。材料建单时 customer、booker、gmv、cost、customer_payment_status、supplier_payment_status、payment_platform、invoice_company 必须留空，交给销售商手动填写。材料中的 Reference Number、Order Number 或 S 开头编号写入 platform_order_no，Hotel Confirmation Code 写入 confirmation，不能把平台订单号当酒店确认号。`;
+  10. 只有本次问题与材料内容相关（上传、读取、核对、识别、建单、追问材料）时，才把 materials 作为事实来源；与材料无关的问题不要引用材料内容。只能读取材料明确出现的内容，读不到就留空或要求用户补充，不要用文件名猜酒店、日期、金额或订单号。材料建单时 customer、booker、gmv、cost、customer_payment_status、supplier_payment_status、payment_platform、invoice_company 必须留空，交给销售商手动填写。材料中的 Reference Number、Order Number 或 S 开头编号写入 platform_order_no，Hotel Confirmation Code 写入 confirmation，不能把平台订单号当酒店确认号。
+  11. 生成草稿后，只能说明“已生成草稿，请核对后点击填入表单，最终由你手动保存”。不得声称你已经保存、已经提交，或将在用户确认后自动提交。只有用户明确要求只读分析、不建单、不保存时，才不生成草稿。${travelPromptRule}`;
 
 const chatToolRoutingRule = `补充规则：用户要求修改、统一、替换、批量修改已有订单字段时，必须调用 draft_data_change，先查询并返回待确认预览；如果提供了唯一订单编号、确认号或客户线索，可以省略 from_value，由工具自动读取当前值；禁止调用 draft_accounting，也禁止直接写入数据库。用户确认后才允许服务端执行修改。酒店/航司名称归入 supplier，房型/航班归入 product，城市/航线归入 location。`;
 
@@ -271,7 +288,7 @@ const chatTools = [
     type: 'function',
     function: {
       name: 'draft_accounting',
-      description: '把用户要求整理为可审核的记账草稿，不写入订单或收入表。',
+      description: '把用户要求整理为可审核的记账/订单草稿，不写入订单或收入表。草稿生成后必须由用户点击填入表单并手动保存，不得声称已保存或会自动提交。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -306,6 +323,52 @@ const chatTools = [
     },
   },
 ];
+
+if (travelSearchEnabled) {
+  chatTools.push({
+    type: 'function',
+    function: {
+      name: 'search_travel_hotels',
+      description: '使用已配置的 RollingGo 酒店供应商实时搜索酒店候选和参考起价（只读）。仅在用户明确询问当前酒店、房态、价格、比价或需要最新酒店推荐时调用。返回的 price 是参考价，不是锁定价格；booking_url 供用户自行预订。不能用返回结果创建订单，或写入 GMV、成本、收款、返佣、供应商付款状态。',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['destination', 'check_in', 'check_out'],
+        properties: {
+          destination: { type: 'string', description: '城市、景点、机场、火车站、地铁站、区县或具体酒店名称' },
+          place_type: { type: 'string', enum: ['城市', '景点', '机场', '火车站', '地铁站', '酒店', '区/县', '详细地址'], description: '地点类型，默认城市' },
+          check_in: { type: 'string', description: '入住日期，格式 YYYY-MM-DD' },
+          check_out: { type: 'string', description: '退房日期，格式 YYYY-MM-DD' },
+          guests: { type: 'integer', description: '每间房成人数，默认 2' },
+          rooms: { type: 'integer', description: '房间数，默认 1' },
+          star_ratings: { type: 'array', items: { type: 'number' }, description: '希望星级数组，例如 [4, 5]，范围 0-5' },
+          max_price_per_night: { type: 'number', description: '每间夜预算上限，人民币' },
+          limit: { type: 'integer', description: '返回酒店数量，1-10，默认 5' },
+          next_page_token: { type: 'string', description: '仅当用户要求“换一批/下一页”时，传入上一页结果中的 next_page_token' },
+        },
+      },
+    },
+  });
+  chatTools.push({
+    type: 'function',
+    function: {
+      name: 'get_travel_hotel_rates',
+      description: '使用 RollingGo 查询指定酒店在指定日期的房型套餐、参考均价、早餐和取消政策（只读）。hotel_id 必须来自 search_travel_hotels 的结果。返回的 average_price 是参考均价，不是锁定价；不能创建订单或修改账务。',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['hotel_id', 'check_in', 'check_out'],
+        properties: {
+          hotel_id: { type: 'string', description: 'search_travel_hotels 返回的 hotel_id' },
+          check_in: { type: 'string', description: '入住日期，格式 YYYY-MM-DD' },
+          check_out: { type: 'string', description: '退房日期，格式 YYYY-MM-DD' },
+          guests: { type: 'integer', description: '每间房成人数，默认 2' },
+          rooms: { type: 'integer', description: '房间数，默认 1' },
+        },
+      },
+    },
+  });
+}
 
 const numberValue = (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : 0;
 
@@ -717,7 +780,170 @@ async function persistPendingAction(adminClient: any, userId: string, conversati
   return { ...action, pending_action_id: data.id, status: 'pending_confirmation' };
 }
 
+const travelPlaceTypes = new Set(['城市', '景点', '机场', '火车站', '地铁站', '酒店', '区/县', '详细地址']);
+const travelDatePattern = /^\d{4}-\d{2}-\d{2}$/;
+
+function travelUtcDay(value: string): number | null {
+  if (!travelDatePattern.test(value)) return null;
+  const [year, month, day] = value.split('-').map(Number);
+  const time = Date.UTC(year, month - 1, day);
+  if (!Number.isFinite(time)) return null;
+  const check = new Date(time);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+  return Math.round(time / 86400000);
+}
+
+function travelStayFromArgs(args: Record<string, unknown>) {
+  const checkIn = String(args.check_in || '').trim();
+  const checkOut = String(args.check_out || '').trim();
+  const start = travelUtcDay(checkIn);
+  const end = travelUtcDay(checkOut);
+  if (start === null || end === null) throw new Error('请提供有效的入住和退房日期（YYYY-MM-DD）');
+  const nights = end - start;
+  if (nights < 1) throw new Error('退房日期必须晚于入住日期');
+  return { checkIn, checkOut, nights };
+}
+
+function travelInteger(value: unknown, fallback: number, min: number, max: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(parsed)));
+}
+
+function travelNumber(value: unknown): number | undefined {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function buildTravelSearchRequest(args: Record<string, unknown>): TravelSearchRequest {
+  const destination = String(args.destination || '').trim().slice(0, 120);
+  if (!destination) throw new Error('请提供酒店目的地');
+  const stay = travelStayFromArgs(args);
+  if (stay.nights > 28) throw new Error('RollingGo 搜索一次最多查询 28 晚');
+  const placeType = String(args.place_type || '城市').trim();
+  if (!travelPlaceTypes.has(placeType)) throw new Error('不支持的地点类型');
+  const request: TravelSearchRequest = {
+    destination,
+    checkIn: stay.checkIn,
+    checkOut: stay.checkOut,
+    guests: travelInteger(args.guests, 2, 1, 10),
+    rooms: travelInteger(args.rooms, 1, 1, 10),
+    placeType,
+    limit: travelInteger(args.limit, 5, 1, 10),
+  };
+  if (args.star_ratings !== undefined && args.star_ratings !== null) {
+    if (!Array.isArray(args.star_ratings)) throw new Error('star_ratings 必须是数字数组');
+    const stars = args.star_ratings.map(travelNumber).filter((item): item is number => item !== undefined && item >= 0 && item <= 5);
+    if (stars.length) request.starRatings = stars;
+  }
+  if (args.max_price_per_night !== undefined && args.max_price_per_night !== null) {
+    const maxPrice = travelNumber(args.max_price_per_night);
+    if (maxPrice === undefined || maxPrice <= 0) throw new Error('max_price_per_night 必须是大于 0 的数字');
+    request.maxPricePerNight = maxPrice;
+  }
+  if (args.next_page_token !== undefined && args.next_page_token !== null) {
+    const token = String(args.next_page_token).trim();
+    if (token) request.nextPageToken = token.slice(0, 2000);
+  }
+  return request;
+}
+
+function buildTravelRateRequest(args: Record<string, unknown>): { hotelId: string; request: TravelSearchRequest } {
+  const hotelId = String(args.hotel_id || '').trim();
+  if (!hotelId) throw new Error('请提供酒店 ID');
+  const stay = travelStayFromArgs(args);
+  if (stay.nights > 30) throw new Error('RollingGo 房型查询一次最多查询 30 晚');
+  return {
+    hotelId,
+    request: {
+      destination: hotelId,
+      checkIn: stay.checkIn,
+      checkOut: stay.checkOut,
+      guests: travelInteger(args.guests, 2, 1, 10),
+      rooms: travelInteger(args.rooms, 1, 1, 10),
+    },
+  };
+}
+
 async function executeChatTool(toolName: string, args: Record<string, unknown>, client: any, today: string, hasMaterials = false) {
+  if (toolName === 'search_travel_hotels') {
+    const request = buildTravelSearchRequest(args);
+    const result = await getTravelProviderInstance().searchHotels(request);
+    if (!result.ok) throw new Error(result.warning || 'RollingGo 酒店查询失败');
+    return {
+      travel_reference: {
+        kind: 'hotel_reference_search',
+        provider: result.provider,
+        live: result.live,
+        retrieved_at: result.retrievedAt,
+        query: {
+          destination: request.destination,
+          place_type: request.placeType,
+          check_in: request.checkIn,
+          check_out: request.checkOut,
+          guests: request.guests,
+          rooms: request.rooms,
+        },
+        hotels: (result.data || []).map((hotel) => ({
+          hotel_id: hotel.providerHotelId,
+          name: hotel.name,
+          name_en: hotel.nameEn,
+          brand: hotel.brand,
+          star_rating: hotel.starRating,
+          address: hotel.address,
+          country_code: hotel.countryCode,
+          latitude: hotel.latitude,
+          longitude: hotel.longitude,
+          distance_meters: hotel.distanceInMeters,
+          tags: hotel.tags,
+          reference_price: hotel.referencePrice,
+          booking_url: hotel.bookingUrl,
+          mini_program: hotel.miniProgramInfo,
+        })),
+        next_page_token: result.page?.nextPageToken ?? null,
+        warning: result.warning || '',
+        price_note: '以上为 RollingGo 实时搜索返回的参考价，不是锁定价；最终以官方锁价和下单页为准。不得写入订单、GMV、成本或收款。',
+      },
+    };
+  }
+
+  if (toolName === 'get_travel_hotel_rates') {
+    const { hotelId, request } = buildTravelRateRequest(args);
+    const result = await getTravelProviderInstance().checkAvailability(hotelId, request);
+    if (!result.ok) throw new Error(result.warning || 'RollingGo 房型查询失败');
+    const rates = result.data || [];
+    const shown = rates.slice(0, 20);
+    return {
+      travel_reference: {
+        kind: 'hotel_rate_plans',
+        provider: result.provider,
+        live: result.live,
+        retrieved_at: result.retrievedAt,
+        hotel_id: hotelId,
+        hotel_name: rates[0]?.hotel?.name,
+        booking_url: rates[0]?.hotel?.bookingUrl,
+        check_in: request.checkIn,
+        check_out: request.checkOut,
+        rates: shown.map((rate) => ({
+          rate_plan_id: rate.providerRateId,
+          room_name: rate.roomName,
+          rate_plan_name: rate.ratePlanName,
+          bed_type: rate.bedTypeDescription,
+          average_price: rate.amount,
+          currency: rate.currency,
+          meal_plan: rate.mealPlan,
+          meal_amount: rate.mealAmount,
+          cancel_policy: rate.cancellationPolicy,
+          is_on_request: rate.isOnRequest,
+          room_info: rate.roomInfo,
+        })),
+        truncated: rates.length > shown.length,
+        warning: result.warning || '',
+        price_note: 'average_price 是房型查询返回的每间夜折后含税均价参考值，不是锁定价或最终总价；最终以锁价和下单页为准。不得写入订单、GMV、成本或收款。',
+      },
+    };
+  }
+
   if (toolName === 'search_knowledge') {
     const query = String(args.query || '').toLowerCase();
     const { data, error } = await client
@@ -1033,6 +1259,47 @@ async function callModel(baseUrl: string, apiKey: string, payload: Record<string
   return result;
 }
 
+const materialDraftFallbackRule = `材料建单强制规则：本次必须输出一条新增订单草稿，intent 必须是 "order"，并填写 order 对象。只从 materials 原文中读取字段，不得根据文件名、常识或旧知识补字段，读不到就留空。customer、booker、gmv、cost、received、customer_payment_status、supplier_payment_status、payment_platform、invoice_company 必须留空或省略。平台订单号必须填 platform_order_no，酒店确认号必须填 confirmation，两者不得混用。最多输出一个订单草稿，不要输出其它记录。`;
+
+async function extractMaterialOrderDraft(
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+  temperature: number,
+  text: string,
+  materials: Array<{ name: string; pages: number; text: string; redactions: number }>,
+  today: string,
+): Promise<Record<string, unknown> | null> {
+  try {
+    const result = await callModel(baseUrl, apiKey, {
+      model,
+      temperature: Math.min(0.2, temperature),
+      response_format: { type: 'json_object' },
+      messages: [
+        {
+          role: 'system',
+          content: `${systemPrompt(today)}\n${accountingFieldRoutingRule}\n${materialDraftFallbackRule}`,
+        },
+        { role: 'user', content: JSON.stringify({ text, materials }) },
+      ],
+    });
+    const content = result?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string') return null;
+    const parsed = parseModelJson(content);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const normalized = normalizeAccountingDraftFromText(
+      normalizeMaterialDraft(parsed as Record<string, unknown>, materials.length > 0),
+      text,
+    ) as Record<string, unknown>;
+    if (!normalized.intent) normalized.intent = 'order';
+    if (normalized.intent !== 'order' || !normalized.order || typeof normalized.order !== 'object') return null;
+    return normalized;
+  } catch (error) {
+    console.warn('material order draft fallback failed', error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (request.method !== 'POST') return json({ error: '只支持 POST' }, 405);
@@ -1064,6 +1331,8 @@ Deno.serve(async (request) => {
     const mode = String(body?.mode || 'accounting');
     const text = String(body?.text || '').trim();
     const materials = materialContext(body as Record<string, unknown>);
+    const materialAction = String(body?.material_action || '').trim();
+    const forceMaterialDraft = isMaterialOrderDraftRequest(text, materials.length, materialAction);
     if (mode === 'confirm_action' || mode === 'cancel_action') {
       const actionId = String(body?.action_id || '').trim();
       if (!actionId) return json({ error: '缺少待确认任务编号' }, 400);
@@ -1124,6 +1393,29 @@ Deno.serve(async (request) => {
             finalData = typeof message.content === 'string' ? parseModelJson(message.content) : { answer: '当前没有可回答的内容。' };
           } catch {
             finalData = { answer: String(message.content || '当前没有可回答的内容。') };
+          }
+          if (!draft && forceMaterialDraft) {
+            const fallbackDraft = await extractMaterialOrderDraft(baseUrl, apiKey, model, temperature, text, materials, today);
+            if (fallbackDraft) {
+              draft = fallbackDraft;
+              finalData = {
+                ...finalData,
+                answer: '已根据材料生成订单草稿，销售字段保持留空。请核对下方识别结果，点击“填入对应表单”，最终由你手动保存。',
+                draft_source: 'material_fallback',
+              };
+            } else {
+              finalData = {
+                ...finalData,
+                answer: '未能从材料中生成结构化订单草稿。请确认材料是可复制的文字型 PDF，或补充关键信息后重试。',
+                needs_clarification: true,
+              };
+            }
+          }
+          if (draft && !String(finalData.answer || '').trim()) {
+            finalData = { ...finalData, answer: '已生成草稿。请核对下方识别结果，点击“填入对应表单”，最终由你手动保存。' };
+          }
+          if (draft && typeof finalData.answer === 'string') {
+            finalData = { ...finalData, answer: rewriteDraftSaveClaim(finalData.answer) };
           }
           if (analysis) analysis = { ...analysis, question: text, answer: finalData.answer || '' };
           const conversationSummary = await refreshConversationSummary(adminClient, user.id, conversationId, baseUrl, apiKey, model, temperature, String(body?.conversation_summary || ''), Number(body?.message_count || 0), Array.isArray(body?.history) ? body.history : [], text, String(finalData.answer || ''));

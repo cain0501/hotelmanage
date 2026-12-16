@@ -502,16 +502,17 @@
                <div id="assistantConversation" class="assistant-conversation" aria-live="polite"><div class="assistant-message empty">当前会话会记住日期口径、筛选条件和已确认的业务规则。</div></div>
                <div class="ai-entry-body">
                   <textarea id="aiAccountingText" class="ai-textarea" rows="7" placeholder="例如：今天给王先生订广州瑰丽豪华大床房1间住2晚，售价3600，成本3200，已付款；也可以问：本月酒店业务赚了多少钱？"></textarea>
-                  <div class="assistant-material-box"><div class="assistant-material-head"><div><strong>订单材料</strong><small>PDF 会在浏览器本地提取文字并自动屏蔽电话、邮箱</small></div><button class="button quiet" id="clearAssistantMaterials" type="button" hidden>清除材料</button></div><label class="assistant-material-picker"><span>选择 PDF 材料，可多选</span><input id="assistantMaterialFiles" type="file" accept="application/pdf,.pdf" multiple /></label><div id="assistantMaterialList" class="assistant-material-list"><span class="ai-status">尚未添加材料，图片涂抹和读图将在下一切片加入。</span></div></div>
+                  <div class="assistant-material-box"><div class="assistant-material-head"><div><strong>订单材料</strong><small>PDF 会在浏览器本地提取文字并自动屏蔽电话、邮箱</small></div><button class="button quiet" id="clearAssistantMaterials" type="button" hidden>清除材料</button></div><label class="assistant-material-picker"><span>选择 PDF 材料，可多选</span><input id="assistantMaterialFiles" type="file" accept="application/pdf,.pdf" multiple /></label><div id="assistantMaterialList" class="assistant-material-list"><span class="ai-status">尚未添加材料，图片涂抹和读图将在下一切片加入。</span></div><div id="assistantMaterialActions" class="ai-entry-actions" hidden><span class="ai-status">材料已就绪，可生成结构化订单草稿；不会自动保存。</span><button class="button primary" id="generateMaterialDraft" type="button">生成订单草稿</button></div></div>
                  <div class="ai-examples"><button type="button" class="text-button" data-ai-example="今天收到携程返佣500元，关联确认号9716634">登记返佣</button><button type="button" class="text-button" data-ai-example="10月20日李先生广州飞东京，2张票，售价12800，成本11900，已出票">新增机票</button><button type="button" class="text-button" data-ai-example="10月18日付给小王佣金300元，备注广州瑰丽订单">登记支出</button><button type="button" class="text-button" data-ai-example="本月酒店业务赚了多少钱？">查本月利润</button><button type="button" class="text-button" data-ai-example="哪个预订人的利润率最高？">看预订人排行</button></div>
                  <div class="ai-entry-actions"><span id="aiAccountingStatus" class="ai-status" role="status">AI 会自动判断任务类型，涉及保存时仍会先给你确认。</span><button class="button primary" id="aiParseButton" type="button">交给 AI 处理</button></div>
               </div>
               <div id="aiDraftPanel" class="ai-draft-panel" hidden>
                 <div class="ai-draft-head"><div><p class="eyebrow">DRAFT PREVIEW</p><h3>识别结果，请确认</h3></div><span id="aiDraftIntent" class="status pending"></span></div>
+                <p class="ai-status">草稿不会自动写入或保存；请核对后点击“填入对应表单”，最终由你手动保存。</p>
                 <div id="aiDraftSummary" class="ai-draft-summary"></div>
                 <div id="aiDraftMatch" class="ai-draft-match" hidden></div>
                 <pre id="aiDraftJson" class="ai-draft-json"></pre>
-                <div class="ai-entry-actions"><span class="ai-status">AI只负责识别，金额和利润仍由系统计算</span><button class="button primary" id="aiFillButton" type="button">填入对应表单</button></div>
+                <div class="ai-entry-actions"><span class="ai-status">AI只生成草稿，不会自动保存；客户、预订人、GMV、成本、付款状态等销售字段仍需你手工核对</span><button class="button primary" id="aiFillButton" type="button">填入对应表单</button></div>
               </div>
               <div id="aiPendingActionPanel" class="ai-draft-panel ai-pending-action-panel" hidden></div>
               <div id="aiMemoryDraftPanel" class="ai-draft-panel memory-draft-panel" hidden></div>
