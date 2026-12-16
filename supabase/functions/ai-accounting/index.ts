@@ -3,9 +3,6 @@ import {
   customerPaymentStatus as domainCustomerPaymentStatus,
   dateKeyInChina,
   isCommissionOrder as domainIsCommissionOrder,
-  isFailedOrder as domainIsFailedOrder,
-  isPayable as domainIsPayable,
-  isReceivable as domainIsReceivable,
   orderProfit as domainOrderProfit,
   commissionOutstanding as domainCommissionOutstanding,
 } from '../_shared/domain.ts';
@@ -16,6 +13,7 @@ import { discardActiveOrderDraft, extractOrderDraftChanges, loadActiveOrderDraft
 import type { OrderDraftRow } from './order-draft.ts';
 import { KNOWLEDGE_SELECT_FIELDS, rankKnowledgeRows } from './knowledge-retrieval.ts';
 import type { KnowledgeMatch, KnowledgeRow } from './knowledge-retrieval.ts';
+import { callBusinessSummary, callIncomeQuery, callOrderQuery, normalizeQueryDate } from './order-query.ts';
 
 const travelSearchEnabled = isTravelProviderConfigured();
 let travelProviderInstance: TravelProvider | null = null;
@@ -444,14 +442,6 @@ function orderProfit(order: Record<string, unknown>) {
   return domainOrderProfit(order);
 }
 
-function dateInRange(value: unknown, start: string, end: string) {
-  const date = String(value || '');
-  if (!start && !end) return true;
-  return Boolean(date) && (!start || date >= start) && (!end || date <= end);
-}
-
-const orderQueryFields = 'id,order_code,type,customer,booker,location,supplier,product,confirmation,platform_order_no,guest_names,order_date,service_date,rooms,nights,tickets,gmv,cost,received,payment_status,customer_payment_status,supplier_paid,supplier_payment_status,payment_platform,settlement_mode,guest_payment_to,commission_platform,commission_expected,commission_received,commission_status,direct_cost,commission_received_date,invoice_status,invoice_company,status,profit_override';
-const incomeQueryFields = 'id,income_date,name,payer,payee,order_id,amount,expense';
 const statusLabelMap: Record<string, string> = { booked: '预订中', confirming: '确认中', confirmed: '已确认', cancelled: '已取消', pending: '待出票', ticketed: '已出票', refunded: '已退票' };
 const paymentLabelMap: Record<string, string> = { paid: '已收款', partial: '部分付款', unpaid: '未付款', refunded: '已退款', unknown: '待核对' };
 
@@ -636,17 +626,8 @@ function materialContext(body: Record<string, unknown>) {
   }).filter(item => item.text.trim());
 }
 
-function isFailedOrder(order: Record<string, unknown>) {
-  return domainIsFailedOrder(order);
-}
-
 function isCommissionOrderRecord(order: Record<string, unknown>) {
   return domainIsCommissionOrder(order);
-}
-
-function paymentPlatformRecord(order: Record<string, unknown>) {
-  const value = isCommissionOrderRecord(order) ? order.commission_platform : order.payment_platform;
-  return String(value || '未填写平台').trim() || '未填写平台';
 }
 
 function commissionOutstandingRecord(order: Record<string, unknown>) {
@@ -665,36 +646,6 @@ function supplierPaidRecord(order: Record<string, unknown>) {
 function supplierPaymentStatusRecord(order: Record<string, unknown>) {
   if (isCommissionOrderRecord(order) || String(order.settlement_mode || '') === 'no_funds') return 'not_required';
   return String(order.supplier_payment_status || 'unknown');
-}
-
-function supplierPayableRecord(order: Record<string, unknown>) {
-  return domainIsPayable(order);
-}
-
-function customerReceivableRecord(order: Record<string, unknown>) {
-  return domainIsReceivable(order);
-}
-
-function invoiceIssueRecord(order: Record<string, unknown>, includeNoInvoice = false) {
-  const status = String(order.invoice_status || 'unissued');
-  const noInvoice = status === 'no_invoice' || /无发票/i.test(String(order.invoice_company || ''));
-  return !isFailedOrder(order) && status !== 'issued' && (includeNoInvoice || !noInvoice);
-}
-
-function matchesOrderQuery(order: Record<string, unknown>, args: Record<string, unknown>, options: { includeSearch?: boolean; includeFailed?: boolean } = {}) {
-  const dateField = args.date_field === 'service_date' ? 'service_date' : 'order_date';
-  const type = ['hotel', 'flight'].includes(String(args.type || '')) ? String(args.type) : 'all';
-  if (!options.includeFailed && isFailedOrder(order)) return false;
-  if (!dateInRange(order[dateField], String(args.start || ''), String(args.end || ''))) return false;
-  if (type !== 'all' && order.type !== type) return false;
-  for (const key of ['location', 'supplier', 'booker']) {
-    if (args[key] && !normalizedText(order[key]).includes(normalizedText(args[key]))) return false;
-  }
-  if (options.includeSearch && args.search_text) {
-    const haystack = `${order.id || ''} ${order.order_code || ''} ${order.confirmation || ''} ${order.customer || ''} ${order.booker || ''} ${order.location || ''} ${order.supplier || ''} ${order.product || ''}`.toLocaleLowerCase();
-    if (!haystack.includes(normalizedText(args.search_text))) return false;
-  }
-  return true;
 }
 
 function formatOrderQueryRow(order: Record<string, unknown>) {
@@ -741,12 +692,6 @@ function formatOrderQueryRow(order: Record<string, unknown>) {
     status_label: statusLabelMap[String(order.status || '')] || order.status || '',
     profit: orderProfit(order),
   };
-}
-
-async function loadOrderQueryRows(client: any) {
-  const { data, error } = await client.from('orders').select(orderQueryFields).limit(10000);
-  if (error) throw error;
-  return (data || []) as Record<string, unknown>[];
 }
 
 function queryLimit(args: Record<string, unknown>, fallback = 20) {
@@ -1085,48 +1030,46 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
   if (toolName === 'get_order_detail') {
     const searchText = String(args.search_text || '').trim();
     if (!searchText) throw new Error('请提供订单编号、确认号、客户或酒店线索');
-    const rows = await loadOrderQueryRows(client);
-    const needle = normalizedText(searchText);
-    const matches = rows.filter((order) => `${order.id || ''} ${order.order_code || ''} ${order.confirmation || ''} ${order.platform_order_no || ''} ${order.customer || ''} ${order.booker || ''} ${order.location || ''} ${order.supplier || ''} ${order.product || ''}`.toLocaleLowerCase().includes(needle));
+    const result = await callOrderQuery(client, 'detail', { search_text: searchText }, queryLimit(args));
+    const rows = result.rows as Record<string, unknown>[];
     let relatedIncome: Record<string, unknown>[] = [];
-    if (args.include_related_income === true && matches.length) {
-      const { data, error } = await client.from('other_income').select(incomeQueryFields).limit(10000);
-      if (error) throw error;
-      const ids = new Set(matches.flatMap((order) => [String(order.id || ''), String(order.order_code || '')]));
-      relatedIncome = (data || []).filter((income: Record<string, unknown>) => String(income.order_id || '').split(',').map((id) => id.trim()).some((id) => ids.has(id))).map((income: Record<string, unknown>) => ({
+    let relatedIncomeTruncated = false;
+    if (args.include_related_income === true && rows.length) {
+      const ids = Array.from(new Set(rows.flatMap((order) => [String(order.id || ''), String(order.order_code || '')]).filter(Boolean)));
+      const incomeResult = await callIncomeQuery(client, { start: '', end: '', search_text: '', kind: 'all', related_ids: ids }, 500);
+      const incomeRows = incomeResult.rows as Record<string, unknown>[];
+      relatedIncomeTruncated = incomeResult.truncated === true;
+      relatedIncome = incomeRows.map((income) => ({
         id: income.id, date: income.income_date || '', name: income.name || '', payer: income.payer || '', payee: income.payee || '', order_id: income.order_id || '', amount: numberValue(income.amount), expense: numberValue(income.expense), net: numberValue(income.amount) - numberValue(income.expense),
       }));
     }
-    return { query_result: { kind: 'order_detail', title: '订单详情', search_text: searchText, matched_count: matches.length, orders: matches.slice(0, queryLimit(args)).map(formatOrderQueryRow), related_income: relatedIncome, truncated: matches.length > queryLimit(args) } };
+    return { query_result: { kind: 'order_detail', title: '订单详情', search_text: searchText, matched_count: Number(result.matched_count || 0), orders: rows.map(formatOrderQueryRow), related_income: relatedIncome, related_income_truncated: relatedIncomeTruncated, truncated: result.truncated === true } };
   }
 
   if (toolName === 'find_unpaid_orders') {
-    const rows = (await loadOrderQueryRows(client)).filter((order) => matchesOrderQuery(order, args, { includeSearch: true }) && customerReceivableRecord(order));
-    const orders = rows.slice(0, queryLimit(args)).map(formatOrderQueryRow);
-    return { query_result: { kind: 'unpaid_orders', title: '未付款订单', date_field: args.date_field === 'service_date' ? '入住/出发日期' : '下单日期', start: String(args.start || ''), end: String(args.end || ''), matched_count: rows.length, outstanding_total: rows.reduce((sum, order) => sum + Math.max(0, numberValue(order.gmv) - numberValue(order.received)), 0), orders, truncated: rows.length > orders.length } };
+    const result = await callOrderQuery(client, 'unpaid_orders', args, queryLimit(args));
+    return { query_result: { kind: 'unpaid_orders', title: '未付款订单', date_field: args.date_field === 'service_date' ? '入住/出发日期' : '下单日期', start: String(args.start || ''), end: String(args.end || ''), matched_count: Number(result.matched_count || 0), outstanding_total: numberValue(result.customer_outstanding_total), orders: result.rows.map(formatOrderQueryRow), truncated: result.truncated === true } };
   }
 
   if (toolName === 'find_supplier_payables') {
-    const rows = (await loadOrderQueryRows(client)).filter((order) => matchesOrderQuery(order, args, { includeSearch: true }) && supplierPayableRecord(order));
-    const orders = rows.slice(0, queryLimit(args)).map(formatOrderQueryRow);
-    return { query_result: { kind: 'supplier_payables', title: '\u4f9b\u5e94\u5546 / \u5e73\u53f0\u5f85\u4ed8\u6b3e', date_field: args.date_field === 'service_date' ? '\u5165\u4f4f/\u51fa\u53d1\u65e5\u671f' : '\u4e0b\u5355\u65e5\u671f', start: String(args.start || ''), end: String(args.end || ''), matched_count: rows.length, payable_total: rows.reduce((sum, order) => sum + Math.max(0, numberValue(order.cost) - supplierPaidRecord(order)), 0), orders, truncated: rows.length > orders.length } };
+    const result = await callOrderQuery(client, 'supplier_payables', args, queryLimit(args));
+    return { query_result: { kind: 'supplier_payables', title: '供应商 / 平台待付款', date_field: args.date_field === 'service_date' ? '入住/出发日期' : '下单日期', start: String(args.start || ''), end: String(args.end || ''), matched_count: Number(result.matched_count || 0), payable_total: numberValue(result.supplier_outstanding_total), orders: result.rows.map(formatOrderQueryRow), truncated: result.truncated === true } };
   }
 
   if (toolName === 'find_commission_outstanding') {
-    const rows = (await loadOrderQueryRows(client)).filter((order) => matchesOrderQuery(order, args, { includeSearch: true }) && isCommissionOrderRecord(order) && commissionOutstandingRecord(order) > 0);
-    const orders = rows.slice(0, queryLimit(args)).map(formatOrderQueryRow);
-    return { query_result: { kind: 'commission_outstanding', title: '待返佣订单', date_field: args.date_field === 'service_date' ? '入住/出发日期' : '下单日期', start: String(args.start || ''), end: String(args.end || ''), matched_count: rows.length, outstanding_total: rows.reduce((sum, order) => sum + commissionOutstandingRecord(order), 0), orders, truncated: rows.length > orders.length } };
+    const result = await callOrderQuery(client, 'commission_outstanding', args, queryLimit(args));
+    return { query_result: { kind: 'commission_outstanding', title: '待返佣订单', date_field: args.date_field === 'service_date' ? '入住/出发日期' : '下单日期', start: String(args.start || ''), end: String(args.end || ''), matched_count: Number(result.matched_count || 0), outstanding_total: numberValue(result.commission_outstanding_total), orders: result.rows.map(formatOrderQueryRow), truncated: result.truncated === true } };
   }
 
   if (toolName === 'find_invoice_issues') {
-    const rows = (await loadOrderQueryRows(client)).filter((order) => matchesOrderQuery(order, args, { includeSearch: true }) && invoiceIssueRecord(order, args.include_no_invoice === true));
-    const orders = rows.slice(0, queryLimit(args)).map(formatOrderQueryRow);
-    return { query_result: { kind: 'invoice_issues', title: '待开票订单', date_field: args.date_field === 'service_date' ? '入住/出发日期' : '下单日期', start: String(args.start || ''), end: String(args.end || ''), matched_count: rows.length, orders, truncated: rows.length > orders.length } };
+    const result = await callOrderQuery(client, 'invoice_issues', args, queryLimit(args));
+    return { query_result: { kind: 'invoice_issues', title: '待开票订单', date_field: args.date_field === 'service_date' ? '入住/出发日期' : '下单日期', start: String(args.start || ''), end: String(args.end || ''), matched_count: Number(result.matched_count || 0), orders: result.rows.map(formatOrderQueryRow), truncated: result.truncated === true } };
   }
 
   if (toolName === 'find_duplicate_orders') {
     const matchMode = ['confirmation', 'same_customer_supplier_date'].includes(String(args.match_mode)) ? String(args.match_mode) : 'all';
-    const rows = (await loadOrderQueryRows(client)).filter((order) => matchesOrderQuery(order, args));
+    const result = await callOrderQuery(client, 'duplicates', args, 10000);
+    const rows = result.rows as Record<string, unknown>[];
     const groups = new Map<string, { reason: string; orders: Record<string, unknown>[] }>();
     const addGroup = (key: string, reason: string, order: Record<string, unknown>) => {
       if (!key) return;
@@ -1143,22 +1086,14 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
       }
     }
     const duplicateGroups = [...groups.values()].filter((group) => group.orders.length > 1).slice(0, queryLimit(args, 20)).map((group) => ({ reason: group.reason, orders: group.orders.map(formatOrderQueryRow) }));
-    return { query_result: { kind: 'duplicate_orders', title: '疑似重复订单', date_field: args.date_field === 'service_date' ? '入住/出发日期' : '下单日期', start: String(args.start || ''), end: String(args.end || ''), matched_count: duplicateGroups.length, groups: duplicateGroups } };
+    return { query_result: { kind: 'duplicate_orders', title: '疑似重复订单', date_field: args.date_field === 'service_date' ? '入住/出发日期' : '下单日期', start: String(args.start || ''), end: String(args.end || ''), matched_count: duplicateGroups.length, candidate_count: Number(result.matched_count || 0), groups: duplicateGroups, truncated: result.truncated === true } };
   }
 
   if (toolName === 'search_other_income') {
-    const start = String(args.start || ''), end = String(args.end || ''), searchText = normalizedText(args.search_text), kind = ['income', 'expense'].includes(String(args.kind)) ? String(args.kind) : 'all';
-    const { data, error } = await client.from('other_income').select(incomeQueryFields).limit(10000);
-    if (error) throw error;
-    const matches = (data || []).filter((income: Record<string, unknown>) => {
-      if (!dateInRange(income.income_date, start, end)) return false;
-      if (kind === 'income' && numberValue(income.amount) <= 0) return false;
-      if (kind === 'expense' && numberValue(income.expense) <= 0) return false;
-      if (searchText && !`${income.id || ''} ${income.income_date || ''} ${income.name || ''} ${income.payer || ''} ${income.payee || ''} ${income.order_id || ''}`.toLocaleLowerCase().includes(searchText)) return false;
-      return true;
-    });
-    const records = matches.slice(0, queryLimit(args)).map((income: Record<string, unknown>) => ({ id: income.id, date: income.income_date || '', name: income.name || '', payer: income.payer || '', payee: income.payee || '', order_id: income.order_id || '', amount: numberValue(income.amount), expense: numberValue(income.expense), net: numberValue(income.amount) - numberValue(income.expense) }));
-    return { query_result: { kind: 'other_income', title: '其它收入 / 支出', start, end, matched_count: matches.length, income_total: matches.reduce((sum, income: Record<string, unknown>) => sum + numberValue(income.amount), 0), expense_total: matches.reduce((sum, income: Record<string, unknown>) => sum + numberValue(income.expense), 0), net_total: matches.reduce((sum, income: Record<string, unknown>) => sum + numberValue(income.amount) - numberValue(income.expense), 0), records, truncated: matches.length > records.length } };
+    const start = String(args.start || ''), end = String(args.end || '');
+    const result = await callIncomeQuery(client, args, queryLimit(args));
+    const records = (result.rows as Record<string, unknown>[]).map((income) => ({ id: income.id, date: income.income_date || '', name: income.name || '', payer: income.payer || '', payee: income.payee || '', order_id: income.order_id || '', amount: numberValue(income.amount), expense: numberValue(income.expense), net: numberValue(income.amount) - numberValue(income.expense) }));
+    return { query_result: { kind: 'other_income', title: '其它收入 / 支出', start, end, matched_count: Number(result.matched_count || 0), income_total: numberValue(result.income_total), expense_total: numberValue(result.expense_total), net_total: numberValue(result.net_total), records, truncated: result.truncated === true } };
   }
 
   if (toolName === 'draft_accounting') return { draft: normalizeMaterialDraft({ ...args, order: normalizeStructuredOrder((args.order || {}) as Record<string, unknown>) }, hasMaterials) };
@@ -1254,53 +1189,15 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
   if (toolName !== 'summarize_business') throw new Error(`未知工具：${toolName}`);
 
   const dateField = args.date_field === 'service_date' ? 'service_date' : 'order_date';
-  const start = String(args.start || '');
-  const end = String(args.end || '');
+  const start = normalizeQueryDate(args.start, 'start');
+  const end = normalizeQueryDate(args.end, 'end');
   const type = ['hotel', 'flight'].includes(String(args.type)) ? String(args.type) : 'all';
   const includeFailed = args.include_failed === true;
-  const [ordersResult, incomeResult] = await Promise.all([
-    client.from('orders').select('id,order_code,type,customer,booker,location,supplier,payment_platform,commission_platform,service_date,order_date,rooms,nights,tickets,gmv,cost,received,status,settlement_mode,commission_expected,commission_received,direct_cost,profit_override,customer_payment_status,payment_status,supplier_paid,supplier_payment_status').limit(10000),
-    client.from('other_income').select('income_date,amount,expense').limit(10000),
-  ]);
-  if (ordersResult.error) throw ordersResult.error;
-  if (incomeResult.error) throw incomeResult.error;
-
-  const rows = (ordersResult.data || []).filter((order: Record<string, unknown>) => {
-    if (!dateInRange(order[dateField], start, end)) return false;
-    if (type !== 'all' && order.type !== type) return false;
-    if (args.location && String(order.location || '') !== String(args.location)) return false;
-    if (args.supplier && String(order.supplier || '') !== String(args.supplier)) return false;
-    if (args.booker && String(order.booker || '') !== String(args.booker)) return false;
-    if (!includeFailed && ['cancelled', 'refunded'].includes(String(order.status))) return false;
-    return true;
-  });
-  const incomes = (incomeResult.data || []).filter((income: Record<string, unknown>) => dateInRange(income.income_date, start, end));
+  const result = await callBusinessSummary(client, args);
   const summary = {
-    orders: rows.length,
-    gmv: rows.reduce((sum, order) => sum + numberValue(order.gmv), 0),
-    profit: rows.reduce((sum, order) => sum + orderProfit(order), 0),
-     roomNights: rows.reduce((sum, order) => sum + (order.type === 'hotel' ? numberValue(order.rooms || 1) * numberValue(order.nights) : 0), 0),
-    tickets: rows.reduce((sum, order) => sum + numberValue(order.tickets), 0),
-    received: rows.reduce((sum, order) => sum + numberValue(order.received), 0),
-    customerReceivable: rows.reduce((sum, order) => sum + (customerReceivableRecord(order) ? Math.max(0, numberValue(order.gmv) - numberValue(order.received)) : 0), 0),
-    supplierPayable: rows.reduce((sum, order) => sum + (supplierPayableRecord(order) ? Math.max(0, numberValue(order.cost) - supplierPaidRecord(order)) : 0), 0),
-    supplierPaid: rows.reduce((sum, order) => sum + supplierPaidRecord(order), 0),
-    expectedCommission: rows.reduce((sum, order) => sum + numberValue(order.commission_expected), 0),
-    receivedCommission: rows.reduce((sum, order) => sum + numberValue(order.commission_received), 0),
-    otherIncome: incomes.reduce((sum, income) => sum + numberValue(income.amount), 0),
-    otherExpense: incomes.reduce((sum, income) => sum + numberValue(income.expense), 0),
-    otherNet: incomes.reduce((sum, income) => sum + numberValue(income.amount) - numberValue(income.expense), 0),
+    ...result.summary,
+    margin: numberValue(result.summary.gmv) ? numberValue(result.summary.profit) / numberValue(result.summary.gmv) * 100 : 0,
   };
-  const groupBy = String(args.group_by || 'none');
-  const ranking = groupBy === 'none' ? [] : Object.values(rows.reduce((groups: Record<string, any>, order: Record<string, unknown>) => {
-    const name = groupBy === 'payment_platform' ? paymentPlatformRecord(order) : String(order[groupBy] || '未填写');
-    const current = groups[name] || { name, orders: 0, gmv: 0, profit: 0 };
-    current.orders += 1;
-    current.gmv += numberValue(order.gmv);
-    current.profit += orderProfit(order);
-    groups[name] = current;
-    return groups;
-  }, {})).sort((a: any, b: any) => b.profit - a.profit).slice(0, 10);
   const scopeLabel = start && end ? `${start} 至 ${end}` : '全部数据';
   return {
     analysis: {
@@ -1309,16 +1206,9 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
       dateFieldLabel: dateField === 'service_date' ? '入住/出发日期' : '下单日期',
       type,
       condition: includeFailed ? '包含取消/退款' : '排除取消/退款',
-      summary: { ...summary, margin: summary.gmv ? summary.profit / summary.gmv * 100 : 0 },
-      ranking,
-      topOrders: rows.slice(0, 10).map((order: Record<string, unknown>) => ({
-        code: order.order_code || order.id,
-        customer: order.customer || '未填写',
-        supplier: order.supplier || '未填写',
-        date: order[dateField] || '',
-        gmv: numberValue(order.gmv),
-        profit: orderProfit(order),
-      })),
+      summary,
+      ranking: result.ranking,
+      topOrders: result.topOrders,
     },
   };
 }

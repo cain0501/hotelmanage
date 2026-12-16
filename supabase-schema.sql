@@ -475,6 +475,7 @@ create trigger order_intake_drafts_set_updated_at before update on public.order_
 -- supabase/migrations/20261022100000_backfill_existing_profiles.sql
 -- supabase/migrations/20261022103000_access_control_hardening.sql
 -- supabase/migrations/20261216120000_order_intake_drafts.sql
+-- supabase/migrations/20261216130000_ai_order_query_rpc.sql
 -- They create the access-control tables, enforce user_id = auth.uid() RLS
 -- on private business and AI data, and make published global knowledge shared.
 -- Never put a service_role key in the browser.

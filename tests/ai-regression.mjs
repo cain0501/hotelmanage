@@ -5,11 +5,15 @@ import { dirname, resolve } from 'node:path';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const source = await readFile(resolve(root, 'supabase/functions/ai-accounting/index.ts'), 'utf8');
+const orderQueryMigration = await readFile(resolve(root, 'supabase/migrations/20261216130000_ai_order_query_rpc.sql'), 'utf8');
+const orderQueryModule = await readFile(resolve(root, 'supabase/functions/ai-accounting/order-query.ts'), 'utf8');
 
 // These checks protect the routing and trust-boundary contracts that cannot be
 // safely tested by asking a live model to produce a particular answer.
 assert.match(source, /date_field === 'service_date' \? 'service_date' : 'order_date'/, 'date queries must select one explicit date field');
-assert.match(source, /\['cancelled', 'refunded'\]/, 'failed orders must be excluded by default');
+assert.match(orderQueryModule, /client\.rpc\('ai_order_query'/, 'order queries must use the server-side RPC');
+assert.match(orderQueryMigration, /o\.status in \('cancelled', 'refunded'\)/, 'failed orders must be excluded by default in the RPC view');
+assert.match(orderQueryMigration, /not o\.ai_is_failed/, 'RPC queries must exclude failed orders by default');
 assert.match(source, /includeFailed/, 'queries must have an explicit include-failed override');
 assert.match(source, /draft_data_change/, 'existing-order changes must use a preview tool');
 assert.match(source, /target: \{ type: 'string', enum: \['channel'/, 'batch change tool must support channel');
@@ -28,14 +32,16 @@ assert.match(source, /user_id: userId/, 'server-side AI records must use the aut
 assert.match(source, /settlement_mode: 'agency_pay \| guest_pay_commission \| no_funds'/, 'accounting drafts must expose settlement mode');
 assert.match(source, /settlement_mode: \{ type: 'string', enum: \['agency_pay', 'guest_pay_commission', 'no_funds'\] \}/, 'draft tool must accept commission settlement mode');
 assert.match(source, /commission_status: \{ type: 'string', enum: \['pending', 'partial', 'received', 'none'\] \}/, 'draft tool must expose commission status');
-assert.match(source, /commission_platform,service_date/, 'business summaries must load commission platforms');
-assert.match(source, /function paymentPlatformRecord\(order: Record<string, unknown>\)/, 'AI summaries must resolve the platform by settlement mode');
-assert.match(source, /groupBy === 'payment_platform' \? paymentPlatformRecord\(order\)/, 'AI platform grouping must include commission platforms');
+assert.match(orderQueryMigration, /function public\.ai_business_summary/, 'AI summaries must run in Postgres');
+assert.match(orderQueryMigration, /o\.commission_platform/, 'AI summaries must resolve commission platforms');
+assert.match(orderQueryMigration, /when 'payment_platform' then coalesce\(/, 'AI platform grouping must resolve the platform by settlement mode');
+assert.match(orderQueryMigration, /case when o\.ai_is_commission then o\.commission_platform else o\.payment_platform end/, 'AI platform grouping must include commission platforms');
 assert.match(source, /received: 'number', customer_received: 'number'/, 'accounting drafts must expose customer receipt amounts');
 assert.match(source, /customer_payment_status 和 payment_status 设为 paid/, 'accounting prompt must keep customer and supplier payment facts separate');
 assert.match(source, /platform_order_no/, 'accounting drafts must expose platform order number separately from hotel confirmation');
-assert.match(source, /platform_order_no,guest_names/, 'AI order detail rows must return platform order number and guest names');
-assert.match(source, /order\.platform_order_no \|\| ''/, 'order detail search must include platform order number');
+assert.match(source, /guest_names: order\.guest_names \|\| ''/, 'AI order detail rows must return guest names');
+assert.match(orderQueryMigration, /b\.platform_order_no/, 'order detail search must include platform order number');
+assert.match(orderQueryMigration, /ai_search_text_detail/, 'order detail search must use the platform-order-aware search text');
 assert.match(source, /materials are present and the user asks to match/, 'material matching chat must extract a draft before claiming a match');
 assert.match(source, /check_out_date/, 'material drafts must expose checkout date');
 assert.match(source, /guest_count.*meal_plan/, 'material drafts must expose guest count and meal plan');
