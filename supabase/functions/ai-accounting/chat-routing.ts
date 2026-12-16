@@ -80,7 +80,7 @@ const ACCOUNTING_FACT = /(收到.{0,10}(?:客户|客人)?(?:款|钱|定金|尾�
 const DRAFT_CONTEXT = /(草稿|待确认订单)/i;
 const DRAFT_WORDS = /(草稿|待确认订单|这个订单|这笔订单|上面的订单|刚才的订单|这份订单)/i;
 const FIELD_WORDS = /(入住日期|离店日期|入住人|客人|确认号|确认码|酒店|城市|房型|房间数|晚数|价格|售价|成本|付款|渠道|取消政策|免费取消|付款截止|出发日期|票号|航班|供应商|同行|预订人)/i;
-const EDIT_WORDS = /(改|换|更新|调整|修改|删除|删|放弃|不要|取消|填入|保存|确认|变成)/i;
+const EDIT_WORDS = /(改|换|更新|调整|修改|删除|删|放弃|不要|取消|填入|保存|确认(?!号|码)|变成)/i;
 const BATCH_ACTION = /(统一|批量|替换|批改)/i;
 const ORDER_SPECIFIC = /(已有订单|原有订单|台账|所有订单|全部订单)/i;
 const DATA_CHANGE_FIELD = /(订单|渠道|供应商|酒店|航司|城市|航线|预订人|客户|付款平台|确认号|票号|状态|日期|金额|房间数|晚数|备注|取消政策|付款截止)/i;
@@ -88,11 +88,11 @@ const STRONG_QUERY = /(未付款|未收款|待收款|待付款|待返佣|待开�
 const TIME_TERMS = /(本月|上月|这个月|上个月|今天|昨天|本周|上周|今年|去年|\d{4}年|\d{1,2}月|本季度|上季度|本年度|上年度)/i;
 const QUERY_ACTION = /(查|查询|看一下|看看|统计|汇总|算一下|算出|列表|明细|报表|多少|多少钱|几笔|数量|排名|情况|怎么样)/i;
 const BUSINESS_NOUN = /(订单|客户|供应商|预订人|房间|房态?|付款|收款|发票|佣金|返佣|收入|支出|成本|价格|利润|租金)/i;
-const QUESTION_WORD = /(是什么|是多少|多少|几号|哪天|什么时候|怎么样|有没有|状态|谁|吗)/i;
+const QUESTION_WORD = /(是什么|是多少|多少|几号|哪天|什么时候|怎么样|有没有|哪些|有什么|状态|谁|吗)/i;
 const FINANCE_WORD = /(订单|客户|供应商|预订人|房晚|GMV|gmv|利润|毛利|营收|营业额|收入|支出|成本|佣金|返佣|发票|收款|付款|支付|收到|余额|流水|业绩|售价)/i;
 const ORDER_CODE = /(S\d{4,}|[A-Za-z]{1,4}-?\d{3,}|订单号|确认号|确认码|票号)/i;
 const EXPLICIT_KNOWLEDGE = /(政策|规则|流程|注意事项|要求|权益|区别|定义|标准|攻略|技巧|话术|签证|入境|行李|会员|入住.{0,6}(?:要求|规定)|取消.{0,6}(?:政策|规则)|发票.{0,4}(?:规则|要求))/i;
-const GENERAL_QUESTION = /(怎么(?!样)|如何|是什么|为什么|能不能|是否|可以吗)/i;
+const GENERAL_QUESTION = /(怎么(?!样)|如何|是什么|为什么|能不能|是否|可以吗|哪些|有什么)/i;
 const MEMORY_REQUEST = /(记住|以后默认|以后都|以后按|今后默认|今后都|这是我们的规则|长期记住|默认按)/i;
 const TRAVEL_REQUEST = /(房价|房态|空房|有没有房|有房吗|还有房|可订|房型|含早|双早|住.{0,3}晚|一晚|退房|酒店.{0,6}(?:预订|价格|多少钱|推荐|比价|房型|早餐|含早)|推荐.{0,6}酒店|找.{0,4}酒店|订.{0,6}酒店|住哪|哪些酒店|哪家酒店|酒店报价|今晚.{0,8}酒店|明天.{0,8}酒店)/i;
 const GENERAL_CHAT = /(你好|您好|嗨|hello|hi|谢谢|感谢|写一|写个|写一段|润色|翻译|改写|邮件|文案|笑话|聊天|你是谁|介绍一下你|天气|气温|下雨|台风|新闻)/i;
@@ -142,20 +142,23 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   const queryContext = questionLike || strongQuery || /(订单|列表|明细|统计|汇总|报表)/.test(normalized) || explicitKnowledge;
   const financeContext = FINANCE_WORD.test(normalized);
   const directQueryRequest = /(查|查询|看一下|看看|列出|显示|告诉我|多少|几笔|给我)/.test(normalized) || strongQuery || ORDER_CODE.test(normalized);
+  const dataChangeText = normalized.replace(/取消政策|取消规则|取消条款/g, '');
+  const explicitBatch = BATCH_ACTION.test(normalized) && DATA_CHANGE_FIELD.test(normalized) && !DRAFT_CONTEXT.test(normalized);
+  const dataChangeCommand = explicitBatch
+    || (ORDER_SPECIFIC.test(normalized) && EDIT_WORDS.test(dataChangeText))
+    || (!activeDraft && EDIT_WORDS.test(dataChangeText) && DATA_CHANGE_FIELD.test(normalized));
   let businessQuery = strongQuery
     || (TIME_TERMS.test(normalized) && (financeContext || /(赚|利润|收入|支出|业绩|流水)/.test(normalized)))
     || ((financeContext || ORDER_CODE.test(normalized)) && questionLike)
     || (BUSINESS_NOUN.test(normalized) && (TIME_TERMS.test(normalized) || QUERY_ACTION.test(normalized) || QUESTION_WORD.test(normalized)));
   if ((accountingStrong || accountingFact) && !queryContext) businessQuery = false;
   if (memoryRequest && !directQueryRequest) businessQuery = false;
+  if (dataChangeCommand && !directQueryRequest) businessQuery = false;
 
   if (businessQuery) add('business_query', QUERY_TOOL_NAMES);
   if (accountingStrong || (accountingFact && !queryContext)) add('accounting', ACCOUNTING_TOOL_NAMES);
 
-  const explicitBatch = BATCH_ACTION.test(normalized) && DATA_CHANGE_FIELD.test(normalized) && !DRAFT_CONTEXT.test(normalized);
-  if (explicitBatch || ORDER_SPECIFIC.test(normalized) && EDIT_WORDS.test(normalized)) {
-    add('data_change', DATA_CHANGE_TOOL_NAMES);
-  } else if (!activeDraft && EDIT_WORDS.test(normalized) && DATA_CHANGE_FIELD.test(normalized)) {
+  if (dataChangeCommand) {
     add('data_change', DATA_CHANGE_TOOL_NAMES);
   }
 

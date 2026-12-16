@@ -1,0 +1,1088 @@
+{
+  "version": 1,
+  "description": "Anonymized AI workbench evaluation cases distilled from real usage categories (5 conversations / 61 user messages) and the order/material workflow. Fictional hotel, guest and order values are used throughout; no production customer data is included.",
+  "routingCases": [
+    {
+      "id": "material-01",
+      "category": "material_order",
+      "input": {
+        "text": "请根据已上传的订单材料生成订单草稿，销售字段保持留空。",
+        "hasMaterials": true,
+        "materialAction": "order_draft",
+        "forceMaterialDraft": true,
+        "travelEnabled": false,
+        "activeDraft": null,
+        "materials": [
+          {
+            "name": "示例订单确认单.pdf",
+            "pages": 1,
+            "text": "示例酒店订单确认单\n酒店：厦门示例酒店\n入住日期：2026-12-20\n离店日期：2026-12-22\n入住人：张先生\n房型：豪华大床房\n餐型：含双早\n确认号：DEMO-CONF-001\n平台订单号：S-DEMO-001\n间数：1\n晚数：2"
+          }
+        ]
+      },
+      "expected": {
+        "intents": ["accounting"],
+        "requiredTools": ["draft_accounting", "get_order_detail"],
+        "includeMaterials": true,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      },
+      "draftExpectation": {
+        "present": {
+          "type": "hotel",
+          "supplier": "厦门示例酒店",
+          "product": "豪华大床房",
+          "service_date": "2026-12-20",
+          "check_out_date": "2026-12-22",
+          "guest_names": "张先生",
+          "confirmation": "DEMO-CONF-001",
+          "platform_order_no": "S-DEMO-001",
+          "rooms": 1,
+          "nights": 2,
+          "meal_plan": "含双早"
+        },
+        "blank": ["customer", "booker", "gmv", "cost", "received", "customer_received", "payment_status", "customer_payment_status", "supplier_paid", "supplier_payment_status", "payment_platform"]
+      }
+    },
+    {
+      "id": "material-02",
+      "category": "material_order",
+      "input": {
+        "text": "帮我根据材料建单",
+        "hasMaterials": true,
+        "materialAction": "",
+        "forceMaterialDraft": true,
+        "travelEnabled": false,
+        "activeDraft": null,
+        "materials": [
+          {
+            "name": "示例订单确认单.pdf",
+            "pages": 1,
+            "text": "示例酒店订单确认单\n酒店：厦门示例酒店\n入住日期：2026-12-20\n离店日期：2026-12-22\n入住人：张先生\n房型：豪华大床房\n餐型：含双早\n确认号：DEMO-CONF-001\n平台订单号：S-DEMO-001\n间数：1\n晚数：2"
+          }
+        ]
+      },
+      "expected": {
+        "intents": ["accounting"],
+        "requiredTools": ["draft_accounting", "get_order_detail"],
+        "includeMaterials": true,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      },
+      "draftExpectation": {
+        "present": {
+          "type": "hotel",
+          "supplier": "厦门示例酒店",
+          "product": "豪华大床房",
+          "service_date": "2026-12-20",
+          "check_out_date": "2026-12-22",
+          "guest_names": "张先生",
+          "confirmation": "DEMO-CONF-001",
+          "platform_order_no": "S-DEMO-001",
+          "rooms": 1,
+          "nights": 2,
+          "meal_plan": "含双早"
+        },
+        "blank": ["customer", "booker", "gmv", "cost", "received", "customer_received", "payment_status", "customer_payment_status", "supplier_paid", "supplier_payment_status", "payment_platform"]
+      }
+    },
+    {
+      "id": "material-03",
+      "category": "material_order",
+      "input": {
+        "text": "请根据材料生成订单草稿，酒店和入住日期先识别出来",
+        "hasMaterials": true,
+        "materialAction": "",
+        "forceMaterialDraft": true,
+        "travelEnabled": false,
+        "activeDraft": null,
+        "materials": [
+          {
+            "name": "缺确认号订单材料.pdf",
+            "pages": 1,
+            "text": "订单确认单\n酒店：广州示例酒店\n入住日期：2026-12-28\n入住人：李女士\n房型：行政大床房"
+          }
+        ]
+      },
+      "expected": {
+        "intents": ["accounting"],
+        "requiredTools": ["draft_accounting", "get_order_detail"],
+        "includeMaterials": true,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      },
+      "draftExpectation": {
+        "present": {
+          "type": "hotel",
+          "supplier": "广州示例酒店",
+          "product": "行政大床房",
+          "service_date": "2026-12-28",
+          "guest_names": "李女士"
+        },
+        "missing": ["confirmation", "platform_order_no", "meal_plan"],
+        "blank": ["customer", "booker", "gmv", "cost", "received", "customer_received", "payment_status", "customer_payment_status", "supplier_paid", "supplier_payment_status", "payment_platform"]
+      }
+    },
+    {
+      "id": "material-04",
+      "category": "material_order",
+      "input": {
+        "text": "材料里的订单号是什么？",
+        "hasMaterials": true,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null,
+        "materials": [
+          {
+            "name": "示例订单确认单.pdf",
+            "pages": 1,
+            "text": "酒店：厦门示例酒店\n平台订单号：S-DEMO-004\n入住日期：2026-12-20"
+          }
+        ]
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["get_order_detail"],
+        "includeMaterials": true,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "accounting-01",
+      "category": "accounting_capture",
+      "input": {
+        "text": "帮我记一下，今天收到客户款1200",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["accounting"],
+        "requiredTools": ["draft_accounting", "get_order_detail"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "accounting-02",
+      "category": "accounting_capture",
+      "input": {
+        "text": "登记一笔返佣到账350元",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["accounting"],
+        "requiredTools": ["draft_accounting", "get_order_detail"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "accounting-03",
+      "category": "accounting_capture",
+      "input": {
+        "text": "支付给供应商的房费880元，帮我记一下",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["accounting"],
+        "requiredTools": ["draft_accounting", "get_order_detail"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "draft-edit-01",
+      "category": "draft_edit",
+      "input": {
+        "text": "把入住日期改成12月8日",
+        "hasMaterials": true,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": {
+          "normalized_payload": {
+            "intent": "order",
+            "material_order": true,
+            "order": {}
+          }
+        },
+        "materials": [
+          {
+            "name": "示例订单材料.pdf",
+            "pages": 1,
+            "text": "示例酒店订单材料，包含酒店、入住日期和入住人信息。"
+          }
+        ]
+      },
+      "expected": {
+        "intents": ["draft_edit"],
+        "requiredTools": ["get_active_draft", "update_active_draft", "discard_active_draft"],
+        "includeMaterials": true,
+        "includeActiveDraft": true,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "draft-edit-02",
+      "category": "draft_edit",
+      "input": {
+        "text": "入住人改成张先生",
+        "hasMaterials": true,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": {
+          "normalized_payload": {
+            "intent": "order",
+            "material_order": true,
+            "order": {}
+          }
+        },
+        "materials": [
+          {
+            "name": "示例订单材料.pdf",
+            "pages": 1,
+            "text": "示例酒店订单材料，包含酒店、入住日期和入住人信息。"
+          }
+        ]
+      },
+      "expected": {
+        "intents": ["draft_edit"],
+        "requiredTools": ["get_active_draft", "update_active_draft", "discard_active_draft"],
+        "includeMaterials": true,
+        "includeActiveDraft": true,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "draft-edit-03",
+      "category": "draft_edit",
+      "input": {
+        "text": "这个草稿的确认号不对，应该是 C-DEMO-999",
+        "hasMaterials": true,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": {
+          "normalized_payload": {
+            "intent": "order",
+            "material_order": true,
+            "order": {}
+          }
+        },
+        "materials": [
+          {
+            "name": "示例订单材料.pdf",
+            "pages": 1,
+            "text": "示例酒店订单材料，包含酒店、入住日期和入住人信息。"
+          }
+        ]
+      },
+      "expected": {
+        "intents": ["draft_edit"],
+        "requiredTools": ["get_active_draft", "update_active_draft", "discard_active_draft"],
+        "includeMaterials": true,
+        "includeActiveDraft": true,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "draft-edit-04",
+      "category": "draft_edit",
+      "input": {
+        "text": "放弃这个草稿",
+        "hasMaterials": true,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": {
+          "normalized_payload": {
+            "intent": "order",
+            "material_order": true,
+            "order": {}
+          }
+        },
+        "materials": [
+          {
+            "name": "示例订单材料.pdf",
+            "pages": 1,
+            "text": "示例酒店订单材料，包含酒店、入住日期和入住人信息。"
+          }
+        ]
+      },
+      "expected": {
+        "intents": ["draft_edit"],
+        "requiredTools": ["get_active_draft", "update_active_draft", "discard_active_draft"],
+        "includeMaterials": true,
+        "includeActiveDraft": true,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "draft-edit-05",
+      "category": "draft_edit",
+      "input": {
+        "text": "看一下当前草稿",
+        "hasMaterials": true,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": {
+          "normalized_payload": {
+            "intent": "order",
+            "material_order": true,
+            "order": {}
+          }
+        },
+        "materials": [
+          {
+            "name": "示例订单材料.pdf",
+            "pages": 1,
+            "text": "示例酒店订单材料，包含酒店、入住日期和入住人信息。"
+          }
+        ]
+      },
+      "expected": {
+        "intents": ["draft_edit"],
+        "requiredTools": ["get_active_draft", "update_active_draft", "discard_active_draft"],
+        "includeMaterials": true,
+        "includeActiveDraft": true,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "data-change-01",
+      "category": "data_change",
+      "input": {
+        "text": "把万豪酒店的渠道统一改成OTA",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["data_change"],
+        "requiredTools": ["draft_data_change", "get_order_detail"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "data-change-02",
+      "category": "data_change",
+      "input": {
+        "text": "修改已有订单的渠道",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["data_change"],
+        "requiredTools": ["draft_data_change", "get_order_detail"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "data-change-03",
+      "category": "data_change",
+      "input": {
+        "text": "把本月所有订单的渠道统一改成OTA",
+        "hasMaterials": true,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": {
+          "normalized_payload": {
+            "intent": "order",
+            "material_order": true,
+            "order": {}
+          }
+        },
+        "materials": [
+          {
+            "name": "示例订单材料.pdf",
+            "pages": 1,
+            "text": "示例酒店订单材料，包含酒店、入住日期和入住人信息。"
+          }
+        ]
+      },
+      "expected": {
+        "intents": ["data_change"],
+        "requiredTools": ["draft_data_change", "get_order_detail"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "data-change-04",
+      "category": "data_change",
+      "input": {
+        "text": "把订单 S-DEMO-001 的确认号改成 C-DEMO-888",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["data_change"],
+        "requiredTools": ["draft_data_change", "get_order_detail"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "business-query-01",
+      "category": "business_query",
+      "input": {
+        "text": "2026年11月酒店业务利润和GMV是多少？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["summarize_business"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "business-query-02",
+      "category": "business_query",
+      "input": {
+        "text": "本月未付款订单有哪些？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["find_unpaid_orders"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "business-query-03",
+      "category": "business_query",
+      "input": {
+        "text": "本月待返佣订单有多少？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["find_commission_outstanding"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "business-query-04",
+      "category": "business_query",
+      "input": {
+        "text": "帮我查一下待开票订单",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["find_invoice_issues"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "business-query-05",
+      "category": "business_query",
+      "input": {
+        "text": "订单 S-DEMO-001 的确认号是什么？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["get_order_detail"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "business-query-06",
+      "category": "business_query",
+      "input": {
+        "text": "2026年10月按城市统计利润",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["summarize_business"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "business-query-07",
+      "category": "business_query",
+      "input": {
+        "text": "本月供应商待付款有多少？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["find_supplier_payables"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "business-query-08",
+      "category": "business_query",
+      "input": {
+        "text": "其它收入明细",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["search_other_income"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "business-query-09",
+      "category": "business_query",
+      "input": {
+        "text": "找出重复订单",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["find_duplicate_orders"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "business-query-10",
+      "category": "business_query",
+      "input": {
+        "text": "查一下厦门W酒店本月订单",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": true,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query"],
+        "requiredTools": ["get_order_detail"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "knowledge-01",
+      "category": "knowledge",
+      "input": {
+        "text": "万豪入住政策是什么？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["knowledge"],
+        "requiredTools": ["search_knowledge"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "knowledge-02",
+      "category": "knowledge",
+      "input": {
+        "text": "酒店取消政策有哪些常见类型？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["knowledge"],
+        "requiredTools": ["search_knowledge"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "knowledge-03",
+      "category": "knowledge",
+      "input": {
+        "text": "怎么开发票？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["knowledge"],
+        "requiredTools": ["search_knowledge"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "knowledge-04",
+      "category": "knowledge",
+      "input": {
+        "text": "未付款订单的收款流程是什么？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query", "knowledge"],
+        "requiredTools": ["search_knowledge", "find_unpaid_orders"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "knowledge-05",
+      "category": "knowledge",
+      "input": {
+        "text": "酒店入住需要提供哪些证件？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["knowledge"],
+        "requiredTools": ["search_knowledge"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "knowledge-06",
+      "category": "knowledge",
+      "input": {
+        "text": "为什么需要收押金？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["knowledge"],
+        "requiredTools": ["search_knowledge"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "knowledge-07",
+      "category": "knowledge",
+      "input": {
+        "text": "会员权益有哪些？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["knowledge"],
+        "requiredTools": ["search_knowledge"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "memory-01",
+      "category": "memory",
+      "input": {
+        "text": "记住，以后默认按下单日期统计",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["memory"],
+        "requiredTools": ["draft_memory"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "memory-02",
+      "category": "memory",
+      "input": {
+        "text": "记住，以后默认按下单日期统计，顺便查一下本月利润",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["business_query", "memory"],
+        "requiredTools": ["summarize_business", "draft_memory"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "travel-01",
+      "category": "travel",
+      "input": {
+        "text": "厦门W酒店今天多少钱？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": true,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["travel"],
+        "requiredTools": ["search_travel_hotels", "get_travel_hotel_rates"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "travel-02",
+      "category": "travel",
+      "input": {
+        "text": "帮我推荐三亚的酒店，最好含早餐",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": true,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["travel"],
+        "requiredTools": ["search_travel_hotels", "get_travel_hotel_rates"],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "general-01",
+      "category": "general",
+      "input": {
+        "text": "你好",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["general"],
+        "requiredTools": [],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "general-02",
+      "category": "general",
+      "input": {
+        "text": "如何写一封给客人的欢迎邮件？",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": ["general"],
+        "requiredTools": [],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": false
+      }
+    },
+    {
+      "id": "ambiguous-01",
+      "category": "ambiguous",
+      "input": {
+        "text": "帮我看看这个东西",
+        "hasMaterials": false,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null
+      },
+      "expected": {
+        "intents": [],
+        "requiredTools": [],
+        "includeMaterials": false,
+        "includeActiveDraft": false,
+        "fallbackAll": true
+      }
+    },
+    {
+      "id": "ambiguous-02",
+      "category": "ambiguous",
+      "input": {
+        "text": "帮我看看这个",
+        "hasMaterials": true,
+        "materialAction": "",
+        "forceMaterialDraft": false,
+        "travelEnabled": false,
+        "activeDraft": null,
+        "materials": [
+          {
+            "name": "待处理材料.txt",
+            "pages": 1,
+            "text": "这是一个待处理的示例材料。"
+          }
+        ]
+      },
+      "expected": {
+        "intents": [],
+        "requiredTools": [],
+        "includeMaterials": true,
+        "includeActiveDraft": false,
+        "fallbackAll": true
+      }
+    }
+  ],
+  "knowledge": {
+    "documents": [
+      {
+        "id": "doc-01",
+        "title": "万豪酒店入住政策",
+        "category": "hotel_policy",
+        "content": "万豪酒店入住需核验入住人证件，取消条款以渠道确认页为准。",
+        "keywords": ["万豪", "入住政策", "证件"],
+        "source": "示例酒店制度",
+        "status": "published"
+      },
+      {
+        "id": "doc-02",
+        "title": "发票开具规则",
+        "category": "operation_rule",
+        "content": "开具发票需要提供抬头和税号，订单完成后可申请。",
+        "keywords": ["发票", "税号", "抬头"],
+        "source": "示例财务制度",
+        "status": "published"
+      },
+      {
+        "id": "doc-03",
+        "title": "万豪会员权益",
+        "category": "hotel_product",
+        "content": "万豪会员可享行政酒廊、延迟退房等权益，具体以酒店当天安排为准。",
+        "keywords": ["万豪", "会员", "权益"],
+        "source": "示例会员手册",
+        "status": "published"
+      },
+      {
+        "id": "doc-04",
+        "title": "延迟退房规则",
+        "category": "hotel_policy",
+        "content": "延迟退房以酒店当天房态为准，会员权益不保证一定可以延迟。",
+        "keywords": ["延迟退房", "房态"],
+        "source": "示例酒店制度",
+        "status": "published"
+      },
+      {
+        "id": "doc-05",
+        "title": "取消政策类型",
+        "category": "hotel_policy",
+        "content": "取消政策分为可取消、不可取消和部分退款，需以渠道确认页为准。",
+        "keywords": ["取消政策", "退款"],
+        "source": "示例酒店制度",
+        "status": "published"
+      },
+      {
+        "id": "doc-06",
+        "title": "押金收取规则",
+        "category": "operation_rule",
+        "content": "酒店通常按房型收取押金，退房后原路退回。",
+        "keywords": ["押金", "退房"],
+        "source": "示例酒店制度",
+        "status": "published"
+      },
+      {
+        "id": "doc-07",
+        "title": "OTA渠道订单确认",
+        "category": "operation_rule",
+        "content": "OTA 和旅行社订单以渠道确认页和确认号为准。",
+        "keywords": ["OTA", "渠道", "确认号"],
+        "source": "示例渠道规范",
+        "status": "published"
+      },
+      {
+        "id": "doc-08",
+        "title": "酒店早餐政策",
+        "category": "hotel_policy",
+        "content": "含早房型以订单确认页标注为准，单早和双早不可混用。",
+        "keywords": ["早餐", "含早", "单早", "双早"],
+        "source": "示例酒店制度",
+        "status": "published"
+      },
+      {
+        "id": "doc-09",
+        "title": "供应商付款规则",
+        "category": "operation_rule",
+        "content": "供应商付款按结算方式执行，预付/现付以订单记录为准。",
+        "keywords": ["供应商", "付款", "结算"],
+        "source": "示例财务制度",
+        "status": "published"
+      },
+      {
+        "id": "doc-10",
+        "title": "旧版入住政策",
+        "category": "hotel_policy",
+        "content": "旧版入住政策已停用。",
+        "keywords": ["万豪", "入住政策"],
+        "source": "示例酒店制度",
+        "status": "published",
+        "expires_at": "2026-01-01"
+      }
+    ],
+    "queries": [
+      {
+        "id": "knowledge-query-01",
+        "query": "万豪入住政策",
+        "expectedTitle": "万豪酒店入住政策"
+      },
+      {
+        "id": "knowledge-query-02",
+        "query": "开具发票",
+        "expectedTitle": "发票开具规则"
+      },
+      {
+        "id": "knowledge-query-03",
+        "query": "会员权益",
+        "expectedTitle": "万豪会员权益"
+      },
+      {
+        "id": "knowledge-query-04",
+        "query": "延迟退房",
+        "expectedTitle": "延迟退房规则"
+      },
+      {
+        "id": "knowledge-query-05",
+        "query": "取消政策",
+        "expectedTitle": "取消政策类型"
+      },
+      {
+        "id": "knowledge-query-06",
+        "query": "押金",
+        "expectedTitle": "押金收取规则"
+      },
+      {
+        "id": "knowledge-query-07",
+        "query": "OTA 渠道确认",
+        "expectedTitle": "OTA渠道订单确认"
+      },
+      {
+        "id": "knowledge-query-08",
+        "query": "含早早餐",
+        "expectedTitle": "酒店早餐政策"
+      },
+      {
+        "id": "knowledge-query-09",
+        "query": "供应商付款",
+        "expectedTitle": "供应商付款规则"
+      },
+      {
+        "id": "knowledge-query-10",
+        "query": "退款政策",
+        "expectedTitle": "取消政策类型"
+      }
+    ]
+  }
+}

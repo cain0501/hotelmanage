@@ -1714,6 +1714,13 @@ function renderAssistantQueryResults(results){
   }).join('');
 }
 
+function renderAssistantFeedback(message){
+  if(!message||message.role!=='assistant'||!message.id)return '';
+  const metadata=assistantMessageMetadata(message),feedback=metadata.feedback&&typeof metadata.feedback==='object'?metadata.feedback:{};
+  const rating=String(feedback.rating||''),correction=String(feedback.correction||'').trim();
+  const status=rating==='helpful'?'已标记准确':rating==='incorrect'?`已记录需纠正${correction?`：${correction.slice(0,80)}`:''}`:'';
+  return `<div class="assistant-feedback" data-feedback-message="${escapeHtml(String(message.id))}"><button type="button" class="ai-feedback-btn${rating==='helpful'?' active':''}" data-ai-feedback="helpful" aria-pressed="${rating==='helpful'}">准确</button><button type="button" class="ai-feedback-btn${rating==='incorrect'?' active':''}" data-ai-feedback="incorrect" aria-pressed="${rating==='incorrect'}">需纠正</button>${status?`<span class="ai-feedback-status">${escapeHtml(status)}</span>`:''}</div>`;
+}
 function renderAssistantConversation(){
   const panel=byId('assistantConversation');if(!panel)return;
   const messages=assistantMessages.slice(-12);
@@ -1724,11 +1731,11 @@ function renderAssistantConversation(){
       const summary=analysis.summary||{};
       const typeText=analysis.type==='hotel'?'酒店':analysis.type==='flight'?'机票':'酒店 + 机票';
       const scope=`${analysis.scopeLabel||'全部数据'} · ${analysis.dateFieldLabel||'下单日期'} · ${typeText}${analysis.condition?` · ${analysis.condition}`:''}`;
-      return `<article class="assistant-message assistant assistant-analysis"><small>AI · ${created} · 确定性工具</small><p>${escapeHtml(message.content||analysis.answer||'统计已完成。')}</p><div class="assistant-analysis-metrics"><div><span>订单数</span><b>${Number(summary.orders||0)}</b></div><div><span>GMV</span><b>${compactCurrency(summary.gmv||0)}</b></div><div><span>房晚</span><b>${Number(summary.roomNights||0)}</b></div><div><span>订单利润</span><b>${compactCurrency(summary.profit||0)}</b></div></div><div class="assistant-analysis-scope">统计口径：${escapeHtml(scope)}</div></article>`;
+      return `<article class="assistant-message assistant assistant-analysis"><small>AI · ${created} · 确定性工具</small><p>${escapeHtml(message.content||analysis.answer||'统计已完成。')}</p><div class="assistant-analysis-metrics"><div><span>订单数</span><b>${Number(summary.orders||0)}</b></div><div><span>GMV</span><b>${compactCurrency(summary.gmv||0)}</b></div><div><span>房晚</span><b>${Number(summary.roomNights||0)}</b></div><div><span>订单利润</span><b>${compactCurrency(summary.profit||0)}</b></div></div><div class="assistant-analysis-scope">统计口径：${escapeHtml(scope)}</div>${renderAssistantFeedback(message)}</article>`;
     }
     const sources=Array.isArray(metadata.knowledge_sources)?metadata.knowledge_sources:[];
     const queryResults=message.role==='assistant'?renderAssistantQueryResults(metadata.query_results):'';
-    return `<article class="assistant-message ${message.role==='user'?'user':'assistant'}"><small>${message.role==='user'?'你':'AI'} · ${created}</small><p>${escapeHtml(message.content||'')}</p>${queryResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}</article>`;
+    return `<article class="assistant-message ${message.role==='user'?'user':'assistant'}"><small>${message.role==='user'?'你':'AI'} · ${created}</small><p>${escapeHtml(message.content||'')}</p>${queryResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
   }).join(''):'<div class="assistant-message empty">当前会话会记住日期口径、筛选条件和已确认的业务规则。</div>';
   panel.scrollTop=panel.scrollHeight;
 }
@@ -1790,7 +1797,18 @@ async function createAssistantConversation(){if(!currentUser||!supabaseClient||!
 async function clearAssistantConversation(){if(!assistantConversationId)return;if(!window.confirm('确认清空当前对话吗？\n\n只会删除聊天消息、当前对话摘要、筛选口径和当前 AI 草稿，不会删除订单、其它收入、专业知识或已确认记忆。'))return;const [messagesResult,contextResult,conversationResult]=await Promise.all([supabaseClient.from('assistant_messages').delete().eq('conversation_id',assistantConversationId).eq('user_id',currentUser.id),supabaseClient.from('assistant_context').delete().eq('conversation_id',assistantConversationId).eq('user_id',currentUser.id),supabaseClient.from('assistant_conversations').update({summary:''}).eq('id',assistantConversationId).eq('user_id',currentUser.id)]);if(messagesResult.error||contextResult.error||conversationResult.error){window.alert(`清空失败：${messagesResult.error?.message||contextResult.error?.message||conversationResult.error?.message}`);return;}assistantMessages=[];assistantContext={};assistantMemoryDraft=null;assistantMaterials=[];renderAssistantMaterials();assistantConversations=assistantConversations.map(item=>item.id===assistantConversationId?{...item,summary:''}:item);assistantPendingAction=null;resetAiDraftUi();byId('analysisResult').hidden=true;clearPendingAction();renderAssistantMemoryDraft(null);renderAssistantConversation();renderMemoryList();updateAssistantConversationHeader();await discardPendingOrderDraftsForConversation(assistantConversationId);byId('aiAccountingStatus').textContent='当前对话已清空，AI 草稿已放弃；订单、记忆和知识库未受影响';byId('aiAccountingStatus').className='ai-status success';}
 async function archiveAssistantConversation(){if(!assistantConversationId)return;if(!assistantConversationStatusSupported){window.alert('请先在 Supabase 执行 supabase/assistant-conversations-migration.sql，再使用归档功能。');return;}if(!window.confirm('确认归档当前对话吗？归档后会自动新建一个空白对话。'))return;const archivedAt=new Date().toISOString();const {error}=await supabaseClient.from('assistant_conversations').update({status:'archived',archived_at:archivedAt}).eq('id',assistantConversationId).eq('user_id',currentUser.id);if(error){window.alert(`归档失败：${error.message}`);return;}assistantConversations=assistantConversations.map(item=>item.id===assistantConversationId?{...item,status:'archived',archived_at:archivedAt}:item);await createAssistantConversation();}
 async function restoreAssistantConversation(id){if(!assistantConversationStatusSupported)return;const {error}=await supabaseClient.from('assistant_conversations').update({status:'active',archived_at:null}).eq('id',id).eq('user_id',currentUser.id);if(error){window.alert(`恢复失败：${error.message}`);return;}assistantConversations=assistantConversations.map(item=>item.id===id?{...item,status:'active',archived_at:null}:item);await switchAssistantConversation(id);}
-async function saveAssistantMessage(role,content,metadata={}){if(!content)return;const record={role,content:String(content),metadata,created_at:new Date().toISOString()};assistantMessages=[...assistantMessages.slice(-99),record];renderAssistantConversation();if(!assistantWorkspaceAvailable||!assistantConversationId||!currentUser||!supabaseClient)return;const {error}=await supabaseClient.from('assistant_messages').insert({user_id:currentUser.id,conversation_id:assistantConversationId,role,content:String(content),metadata});if(error){console.warn('AI message save failed',error.message);return;}const {data:oldMessages}=await supabaseClient.from('assistant_messages').select('id').eq('conversation_id',assistantConversationId).order('created_at',{ascending:false}).range(100,1000);if(oldMessages?.length)await supabaseClient.from('assistant_messages').delete().in('id',oldMessages.map(item=>item.id)).eq('user_id',currentUser.id);}
+async function saveAssistantFeedback(messageId,rating,correction=''){
+  if(!messageId||!currentUser||!supabaseClient)throw new Error('当前未登录云端账户');
+  const local=assistantMessages.find(message=>message.id===messageId);
+  if(!local)throw new Error('找不到对应的 AI 回复');
+  const metadata={...assistantMessageMetadata(local),feedback:{rating,correction:String(correction||'').trim().slice(0,2000),created_at:new Date().toISOString()}};
+  const {data,error}=await supabaseClient.from('assistant_messages').update({metadata}).eq('id',messageId).eq('user_id',currentUser.id).select('id').maybeSingle();
+  if(error)throw error;
+  if(!data)throw new Error('反馈未保存，请刷新后重试');
+  local.metadata=metadata;
+  renderAssistantConversation();
+}
+async function saveAssistantMessage(role,content,metadata={}){if(!content)return;const messageId=globalThis.crypto?.randomUUID?.()||'';const record={...(messageId?{id:messageId}:{}),role,content:String(content),metadata,created_at:new Date().toISOString()};assistantMessages=[...assistantMessages.slice(-99),record];renderAssistantConversation();if(!assistantWorkspaceAvailable||!assistantConversationId||!currentUser||!supabaseClient)return;const {error}=await supabaseClient.from('assistant_messages').insert({...(messageId?{id:messageId}:{}),user_id:currentUser.id,conversation_id:assistantConversationId,role,content:String(content),metadata});if(error){console.warn('AI message save failed',error.message);return;}const {data:oldMessages}=await supabaseClient.from('assistant_messages').select('id').eq('conversation_id',assistantConversationId).order('created_at',{ascending:false}).range(100,1000);if(oldMessages?.length)await supabaseClient.from('assistant_messages').delete().in('id',oldMessages.map(item=>item.id)).eq('user_id',currentUser.id);}
 mountWorkspacePages();
 initApp();
 
@@ -2198,4 +2216,23 @@ function handleDocumentClick(event){
 }
 
 document.addEventListener('click',handleDocumentClick);
+document.addEventListener('click',async event=>{
+  const button=event.target instanceof Element?event.target.closest('[data-ai-feedback]'):null;
+  if(!button)return;
+  const holder=button.closest('[data-feedback-message]'),messageId=holder?.dataset.feedbackMessage||'';
+  if(!messageId)return;
+  const rating=String(button.dataset.aiFeedback||'');
+  if(!['helpful','incorrect'].includes(rating))return;
+  event.preventDefault();
+  const local=assistantMessages.find(message=>message.id===messageId);
+  if(!local)return;
+  let correction='';
+  if(rating==='incorrect'){
+    const existing=assistantMessageMetadata(local).feedback?.correction||'';
+    const value=window.prompt('请写下需要纠正的地方（可留空）：',String(existing||''));
+    if(value===null)return;
+    correction=value;
+  }
+  try{await saveAssistantFeedback(messageId,rating,correction);byId('aiAccountingStatus').textContent=rating==='helpful'?'已记录：回答准确':'已记录纠正反馈，谢谢';byId('aiAccountingStatus').className='ai-status success';}catch(error){window.alert(`反馈保存失败：${error instanceof Error?error.message:'未知错误'}`);}
+});
 byId('clearFilters').addEventListener('click',clearDashboardDrill);

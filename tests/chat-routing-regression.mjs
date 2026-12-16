@@ -118,7 +118,7 @@ function assertNoTools(result, names, message) {
 }
 
 {
-  const activeDraft = { normalized_payload: { intent: 'order', order: { material_order: true } } };
+  const activeDraft = { normalized_payload: { intent: 'order', material_order: true, order: {} } };
   const result = route({ text: '把万豪酒店的渠道统一改成OTA', hasMaterials: true, travelEnabled: false, activeDraft });
   assert.deepEqual(result.intents, ['data_change']);
   assert.equal(result.includeActiveDraft, false, 'a clear batch order update must not be routed to the active draft');
@@ -176,6 +176,24 @@ function assertNoTools(result, names, message) {
   assert.ok(result.toolNames.includes('draft_accounting'));
   assert.ok(result.toolNames.includes('summarize_business'));
   assert.equal(result.toolNames.includes('search_travel_hotels'), false);
+}
+
+{
+  const orderDetail = route({ text: '订单 S-DEMO-001 的确认号是什么？', travelEnabled: false });
+  assert.deepEqual(orderDetail.intents, ['business_query'], '确认号 is a field name, not an edit command');
+  assertNoTools(orderDetail, ['draft_data_change'], 'order-detail questions must not be mistaken for order writes');
+
+  const policy = route({ text: '酒店取消政策有哪些常见类型？', travelEnabled: false });
+  assert.deepEqual(policy.intents, ['knowledge'], '取消政策 is a knowledge topic, not an order edit');
+  assertNoTools(policy, ['draft_data_change'], 'policy questions must not expose order-write tools');
+
+  const batch = route({ text: '把本月所有订单的渠道统一改成OTA', hasMaterials: true, activeDraft: { normalized_payload: { material_order: true } }, travelEnabled: false });
+  assert.deepEqual(batch.intents, ['data_change'], 'a clear batch command must not also open query tools because it mentions this month');
+  assertNoTools(batch, ['summarize_business'], 'a batch command must not carry unrelated query tools');
+
+  const policyQuestion = route({ text: '酒店入住需要提供哪些证件？', travelEnabled: false });
+  assert.deepEqual(policyQuestion.intents, ['knowledge']);
+  assert.deepEqual(policyQuestion.toolNames, ['search_knowledge']);
 }
 
 assert.match(functionSource, /from '\.\/chat-routing\.ts'/, 'the AI function must use the routing module');
