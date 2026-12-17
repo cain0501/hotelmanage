@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Noto+Serif+SC:wght@500;600;700;900&family=Source+Han+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=20261217-97" />
+    <link rel="stylesheet" href="styles.css?v=20261217-98" />
     <style>
       #orderTable tr.unpaid-order td { background: #fff0ed; border-top-color: #f3cbc2; }
       #orderTable tr.unpaid-order:hover td { background: #ffe3dd; }
@@ -173,7 +173,44 @@
       .assistant-message small{display:block;margin-bottom:4px;color:#9a9287;font-size:10px}
       .assistant-message p{margin:0;white-space:pre-wrap}
       .assistant-message p a{color:#0d6e63;text-decoration:underline;word-break:break-all}
-      .assistant-message.assistant.assistant-has-travel{width:min(96%,820px);max-width:min(96%,820px)}
+      .assistant-message.assistant.assistant-has-travel,.assistant-message.assistant.assistant-has-process{width:min(96%,820px);max-width:min(96%,820px)}
+      .assistant-process{margin:2px 0 9px;border:1px solid #e8dcc8;border-radius:8px;background:#f8f2e8;color:#6f6658;white-space:normal;overflow:hidden}
+      .assistant-process>summary{display:grid;gap:4px;padding:8px 10px;cursor:pointer;list-style:none}
+      .assistant-process>summary::-webkit-details-marker{display:none}
+      .assistant-process>summary:hover{background:#f4ecdf}
+      .assistant-process-summary-top{display:flex;align-items:center;gap:8px;min-width:0}
+      .assistant-process-status{display:inline-flex;align-items:center;gap:6px;font-size:11px;line-height:1.5;font-weight:600;color:#514b43;white-space:nowrap}
+      .assistant-process-dot{width:9px;height:9px;flex:0 0 9px;border-radius:50%;background:#c5b79f}
+      .assistant-process-running .assistant-process-dot{width:11px;height:11px;flex-basis:11px;border:2px solid #d8c6a8;border-top-color:#a86b22;background:transparent;animation:assistant-process-spin .8s linear infinite}
+      .assistant-process-done .assistant-process-dot{background:#27795d}
+      .assistant-process-failed .assistant-process-dot{background:#a84d3e}
+      .assistant-process-cancelled .assistant-process-dot{background:#a39a8c}
+      .assistant-process-elapsed{margin-left:auto;color:#948a7b;font:10px "DM Mono",monospace;white-space:nowrap}
+      .assistant-process-chevron{color:#9b8f7d;font-size:12px;line-height:1;transition:transform .18s ease}
+      .assistant-process[open] .assistant-process-chevron{transform:rotate(180deg)}
+      .assistant-process-actions{display:block;overflow:hidden;color:#8b8172;font-size:10px;line-height:1.5;white-space:nowrap;text-overflow:ellipsis}
+      .assistant-process-body{padding:2px 11px 11px;border-top:1px solid #e8dcc8}
+      .assistant-process-steps{display:grid;gap:7px;margin:0;padding:8px 0 0;list-style:none}
+      .assistant-process-step{display:flex;align-items:flex-start;gap:7px;color:#6f6658;font-size:10px;line-height:1.5}
+      .assistant-process-step-mark{display:grid;place-items:center;width:14px;height:14px;flex:0 0 14px;border-radius:50%;background:#eee5d6;color:#928675;font-size:9px;line-height:1}
+      .assistant-process-step.done .assistant-process-step-mark{background:#27795d;color:#fff}
+      .assistant-process-step.done .assistant-process-step-mark:after{content:"✓"}
+      .assistant-process-step.failed .assistant-process-step-mark{background:#a84d3e;color:#fff}
+      .assistant-process-step.failed .assistant-process-step-mark:after{content:"!"}
+      .assistant-process-step.running .assistant-process-step-mark{border:2px solid #d8c6a8;border-top-color:#a86b22;background:transparent;animation:assistant-process-spin .8s linear infinite}
+      .assistant-process-error{margin:9px 0 0;color:#a6503f;font-size:10px;line-height:1.5}
+      @keyframes assistant-process-spin{to{transform:rotate(360deg)}}
+      @media(prefers-reduced-motion:reduce){.assistant-process-running .assistant-process-dot,.assistant-process-step.running .assistant-process-step-mark{animation:none;border-color:#d8c6a8;border-top-color:#d8c6a8}}
+      .assistant-analysis .assistant-process{background:#214d45;border-color:#3b6a5f;color:#e7f1eb}
+      .assistant-analysis .assistant-process>summary:hover{background:#28584f}
+      .assistant-analysis .assistant-process-status{color:#f1f8f3}
+      .assistant-analysis .assistant-process-elapsed{color:#bfd7c9}
+      .assistant-analysis .assistant-process-chevron{color:#c5d9cd}
+      .assistant-analysis .assistant-process-actions{color:#c6dccf}
+      .assistant-analysis .assistant-process-body{border-color:#3b6a5f}
+      .assistant-analysis .assistant-process-step{color:#dbeae1}
+      .assistant-analysis .assistant-process-step.pending .assistant-process-step-mark{background:#35665b;color:#dbeae1}
+      .assistant-analysis .assistant-process-error{color:#f3c1b5}
       .assistant-travel{display:grid;gap:14px;width:100%;margin-top:13px;white-space:normal}
       .travel-board{display:grid;gap:9px;min-width:0}
       .travel-board-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
@@ -416,7 +453,7 @@
           <p>本地原型</p>
           <small id="cloudStatus">云端同步准备中</small>
           <small id="currentUserEmail"></small>
-          <small class="app-version">版本 20261217-97</small>
+          <small class="app-version">版本 20261217-98</small>
           <button class="text-button sidebar-action" id="migrateLocalData" type="button">上传本地数据</button>
           <button class="text-button sidebar-action" id="signOut" type="button">退出登录</button>
         </div>
@@ -834,8 +871,8 @@
     <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-    <script src="shared/domain.js?v=20261217-97"></script>
-    <script src="shared/calculator.js?v=20261217-97"></script>
-    <script src="app.js?v=20261217-97"></script>
+    <script src="shared/domain.js?v=20261217-98"></script>
+    <script src="shared/calculator.js?v=20261217-98"></script>
+    <script src="app.js?v=20261217-98"></script>
   </body>
 </html>

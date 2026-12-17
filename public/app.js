@@ -67,6 +67,8 @@ let assistantConversations = [];
 let assistantHistoryOpen = false;
 let assistantConversationStatusSupported = true;
 let assistantMessages = [];
+let assistantActiveProcess = null;
+let assistantProcessPoll = null;
 let assistantContext = {};
 let assistantKnowledge = [];
 let assistantMemories = [];
@@ -1901,24 +1903,128 @@ function renderAssistantFeedback(message){
   const status=rating==='helpful'?'已标记准确':rating==='incorrect'?`已记录需纠正${correction?`：${correction.slice(0,80)}`:''}`:'';
   return `<div class="assistant-feedback" data-feedback-message="${escapeHtml(String(message.id))}"><button type="button" class="ai-feedback-btn${rating==='helpful'?' active':''}" data-ai-feedback="helpful" aria-pressed="${rating==='helpful'}">准确</button><button type="button" class="ai-feedback-btn${rating==='incorrect'?' active':''}" data-ai-feedback="incorrect" aria-pressed="${rating==='incorrect'}">需纠正</button>${status?`<span class="ai-feedback-status">${escapeHtml(status)}</span>`:''}</div>`;
 }
+function assistantFormatProcessTime(ms){
+  const seconds=Math.max(0,Math.round(Number(ms||0)/1000));
+  if(seconds<60)return `${seconds} 秒`;
+  return `${Math.floor(seconds/60)} 分 ${seconds%60} 秒`;
+}
+function assistantProcessToolLabel(name){
+  const labels={
+    summarize_business:'汇总经营数据',get_order_detail:'查询订单',find_unpaid_orders:'查询待收订单',find_supplier_payables:'查询待付供应商款',
+    find_commission_outstanding:'查询待返佣',find_invoice_issues:'查询开票问题',find_duplicate_orders:'检查重复订单',search_other_income:'查询其它收入',
+    draft_accounting:'生成订单草稿',get_active_draft:'读取当前草稿',update_active_draft:'更新当前草稿',discard_active_draft:'放弃当前草稿',
+    draft_data_change:'生成修改预览',search_knowledge:'检索知识库',draft_memory:'整理待确认记忆',
+    get_travel_hotel_tags:'读取酒店标签',search_travel_hotels:'查询酒店',get_travel_hotel_info:'读取酒店资料',get_travel_hotel_rates:'查询房型报价'
+  };
+  return labels[String(name||'')]||'处理数据';
+}
+function assistantProcessToolSteps(toolCalls){
+  const steps=[];const seen=new Set();
+  for(const call of Array.isArray(toolCalls)?toolCalls:[]){
+    const name=String(call?.name||call?.tool_name||'');if(!name)continue;
+    const label=assistantProcessToolLabel(name);if(seen.has(label))continue;
+    seen.add(label);
+    steps.push({label,status:call?.status==='failed'?'failed':'done'});
+  }
+  return steps;
+}
+function assistantBuildFinalProcess(toolCalls,elapsedMs,visible){
+  if(!visible)return null;
+  const steps=[{label:'理解问题',status:'done'},...assistantProcessToolSteps(toolCalls),{label:'整理结果',status:'done'}];
+  return {status:'done',elapsed_ms:Math.max(0,Number(elapsedMs)||0),steps};
+}
+function assistantBuildActiveProcess(run,toolCalls,elapsedMs){
+  const currentStep=String(run?.current_step||'');
+  const steps=[{label:'理解问题',status:run&&currentStep!=='routing'?'done':'running'},...assistantProcessToolSteps(toolCalls)];
+  let currentLabel='理解问题';
+  if(currentStep==='thinking'){currentLabel='梳理信息';steps.push({label:currentLabel,status:'running'});}
+  else if(currentStep.startsWith('tool:')){currentLabel=assistantProcessToolLabel(currentStep.slice(5));steps.push({label:currentLabel,status:'running'});}
+  else if(currentStep==='finalizing'){currentLabel='整理结果';steps.push({label:currentLabel,status:'running'});}
+  else if(currentStep==='waiting_confirmation'){currentLabel='等待确认';}
+  else if(currentStep==='completed'){currentLabel='整理结果';}
+  else if(currentStep==='failed'){currentLabel='处理失败';}
+  return {status:run?.status==='failed'?'failed':run?.status==='cancelled'?'cancelled':'running',elapsed_ms:Math.max(0,Number(elapsedMs)||0),steps,current_label:currentLabel,error:run?.status==='failed'?'处理失败，请稍后重试。':''};
+}
+function assistantProcessSafeError(){
+  return '处理失败，请稍后重试。';
+}
+function renderAssistantProcess(process,open=false){
+  if(!process||typeof process!=='object')return '';
+  const status=['running','done','failed','cancelled'].includes(process.status)?process.status:'done';
+  const statusText={running:'处理中',done:'已完成',failed:'失败',cancelled:'已停止'}[status]||'已完成';
+  const elapsed=assistantFormatProcessTime(process.elapsed_ms);
+  const timeText=status==='running'?`已用时 ${elapsed}`:`用时 ${elapsed}`;
+  const steps=Array.isArray(process.steps)?process.steps.filter(step=>step&&step.label):[];
+  const actionLabels=steps.filter(step=>!['理解问题','梳理信息','整理结果','等待确认','处理失败'].includes(step.label)).map(step=>String(step.label));
+  const summary=status==='running'?(process.current_label||'处理中'):status==='failed'?'处理失败':(actionLabels.length?`${actionLabels.slice(0,3).join('、')}${actionLabels.length>3?' 等':''}`:'整理结果');
+  const stepHtml=steps.map(step=>{
+    const stepStatus=['running','done','failed'].includes(step.status)?step.status:'pending';
+    return `<li class="assistant-process-step ${stepStatus}"><span class="assistant-process-step-mark" aria-hidden="true"></span><span>${escapeHtml(String(step.label))}</span></li>`;
+  }).join('');
+  return `<details class="assistant-process assistant-process-${status}"${open?' open':''} data-process-status="${status}"><summary class="assistant-process-summary"><span class="assistant-process-summary-top"><span class="assistant-process-status"><i class="assistant-process-dot" aria-hidden="true"></i>${escapeHtml(statusText)}</span><span class="assistant-process-elapsed">${escapeHtml(timeText)}</span><span class="assistant-process-chevron" aria-hidden="true">⌄</span></span><span class="assistant-process-actions">${escapeHtml(summary)}</span></summary><div class="assistant-process-body"><ol class="assistant-process-steps">${stepHtml}</ol>${process.error?`<p class="assistant-process-error">${escapeHtml(String(process.error))}</p>`:''}</div></details>`;
+}
+function renderActiveAssistantProcess(){
+  const host=byId('assistantActiveProcess');
+  if(!host){renderAssistantConversation();return;}
+  if(!assistantActiveProcess){host.remove();return;}
+  const failed=assistantActiveProcess.status==='failed';
+  host.innerHTML=`<small>AI · ${failed?'处理失败':'正在处理'}</small>${renderAssistantProcess(assistantActiveProcess,assistantActiveProcess.status==='running')}`;
+}
+async function refreshAssistantProcess(poll){
+  let run=null;let toolCalls=[];
+  if(supabaseClient&&currentUser){
+    try{
+      const [runResult,callsResult]=await Promise.all([
+        supabaseClient.from('assistant_runs').select('status,current_step,error_message,completed_at').eq('id',poll.runId).maybeSingle(),
+        supabaseClient.from('assistant_tool_calls').select('id,tool_name,status,created_at').eq('run_id',poll.runId).order('created_at',{ascending:true}).limit(200),
+      ]);
+      if(!runResult.error)run=runResult.data;
+      if(!callsResult.error)toolCalls=callsResult.data||[];
+    }catch{}
+  }
+  if(assistantProcessPoll!==poll)return;
+  assistantActiveProcess=assistantBuildActiveProcess(run,toolCalls,Date.now()-poll.startedAt);
+  renderActiveAssistantProcess();
+}
+function startAssistantProcess(runId,startedAt){
+  stopAssistantProcess();
+  assistantActiveProcess=null;
+  if(!runId){renderAssistantConversation();return;}
+  const poll={runId,startedAt};
+  assistantProcessPoll=poll;
+  assistantActiveProcess={status:'running',elapsed_ms:0,steps:[{label:'理解问题',status:'running'}],current_label:'理解问题'};
+  renderAssistantConversation();
+  const loop=async()=>{
+    while(assistantProcessPoll===poll){
+      await refreshAssistantProcess(poll);
+      if(assistantProcessPoll!==poll)break;
+      await new Promise(resolve=>setTimeout(resolve,1000));
+    }
+  };
+  loop();
+}
+function stopAssistantProcess(){assistantProcessPoll=null;}
 function renderAssistantConversation(){
   const panel=byId('assistantConversation');if(!panel)return;
   const messages=assistantMessages.slice(-12);
-  panel.innerHTML=messages.length?messages.map(message=>{
+  const messageHtml=messages.length?messages.map(message=>{
     const metadata=assistantMessageMetadata(message),analysis=metadata.analysis;
     const created=escapeHtml(String(message.created_at||'').slice(0,16).replace('T',' '));
+    const process=message.role==='assistant'?renderAssistantProcess(metadata.process,false):'';
     if(analysis){
       const summary=analysis.summary||{};
       const typeText=analysis.type==='hotel'?'酒店':analysis.type==='flight'?'机票':'酒店 + 机票';
       const scope=`${analysis.scopeLabel||'全部数据'} · ${analysis.dateFieldLabel||'下单日期'} · ${typeText}${analysis.condition?` · ${analysis.condition}`:''}`;
-      return `<article class="assistant-message assistant assistant-analysis"><small>AI · ${created} · 确定性工具</small><p>${linkifyAssistantText(message.content||analysis.answer||'统计已完成。')}</p><div class="assistant-analysis-metrics"><div><span>订单数</span><b>${Number(summary.orders||0)}</b></div><div><span>GMV</span><b>${compactCurrency(summary.gmv||0)}</b></div><div><span>房晚</span><b>${Number(summary.roomNights||0)}</b></div><div><span>订单利润</span><b>${compactCurrency(summary.profit||0)}</b></div></div><div class="assistant-analysis-scope">统计口径：${escapeHtml(scope)}</div>${renderAssistantFeedback(message)}</article>`;
+      return `<article class="assistant-message assistant assistant-analysis${process?' assistant-has-process':''}"><small>AI · ${created} · 确定性工具</small>${process}<p>${linkifyAssistantText(message.content||analysis.answer||'统计已完成。')}</p><div class="assistant-analysis-metrics"><div><span>订单数</span><b>${Number(summary.orders||0)}</b></div><div><span>GMV</span><b>${compactCurrency(summary.gmv||0)}</b></div><div><span>房晚</span><b>${Number(summary.roomNights||0)}</b></div><div><span>订单利润</span><b>${compactCurrency(summary.profit||0)}</b></div></div><div class="assistant-analysis-scope">统计口径：${escapeHtml(scope)}</div>${renderAssistantFeedback(message)}</article>`;
     }
     const sources=Array.isArray(metadata.knowledge_sources)?metadata.knowledge_sources:[];
     const queryResults=message.role==='assistant'?renderAssistantQueryResults(metadata.query_results):'';
     const travelResults=message.role==='assistant'?renderAssistantTravelResults(metadata.travel_results):'';
-    const messageClass=message.role==='user'?'user':`assistant${travelResults?' assistant-has-travel':''}`;
-    return `<article class="assistant-message ${messageClass}"><small>${message.role==='user'?'你':'AI'} · ${created}</small><p>${linkifyAssistantText(message.content||'')}</p>${queryResults}${travelResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
-  }).join(''):'<div class="assistant-message empty">当前会话会记住日期口径、筛选条件和已确认的业务规则。</div>';
+    const messageClass=message.role==='user'?'user':`assistant${travelResults?' assistant-has-travel':''}${process?' assistant-has-process':''}`;
+    return `<article class="assistant-message ${messageClass}"><small>${message.role==='user'?'你':'AI'} · ${created}</small>${process}<p>${linkifyAssistantText(message.content||'')}</p>${queryResults}${travelResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
+  }).join(''):'';
+  const activeHtml=assistantActiveProcess?`<article class="assistant-message assistant assistant-has-process assistant-process-active" id="assistantActiveProcess"><small>AI · ${assistantActiveProcess.status==='failed'?'处理失败':'正在处理'}</small>${renderAssistantProcess(assistantActiveProcess,assistantActiveProcess.status==='running')}</article>`:'';
+  panel.innerHTML=(messageHtml||activeHtml)?messageHtml+activeHtml:'<div class="assistant-message empty">当前会话会记住日期口径、筛选条件和已确认的业务规则。</div>';
   bindAssistantTravelImages(panel);
   panel.scrollTop=panel.scrollHeight;
 }
@@ -1926,10 +2032,13 @@ function renderAssistantConversation(){
 async function runAssistantChat(question,materialAction=''){
   const button=byId('aiParseButton'),status=byId('aiAccountingStatus'),input=byId('aiAccountingText');input.value='';
   if(!aiSettings.enabled){status.textContent='请先在右侧启用模型配置';status.className='ai-status error';return;}
-  button.disabled=true;button.textContent='处理中…';status.textContent='AI 正在理解你的问题…';status.className='ai-status';
+  const startedAt=Date.now();
+  const runId=globalThis.crypto?.randomUUID?.()||'';
+  button.disabled=true;button.textContent='处理中…';status.textContent='AI 正在处理…';status.className='ai-status';
+  startAssistantProcess(runId,startedAt);
   try{
     const {data:sessionData}=await supabaseClient.auth.getSession();
-    const response=await fetch(`${SUPABASE_URL}/functions/v1/ai-accounting`,{method:'POST',headers:{Authorization:`Bearer ${sessionData.session?.access_token||''}`,'Content-Type':'application/json'},body:JSON.stringify({mode:'chat',text:question,conversation_id:assistantConversationId,materials:assistantMaterialPayload(),material_action:materialAction||undefined,...assistantModelContext()})});
+    const response=await fetch(`${SUPABASE_URL}/functions/v1/ai-accounting`,{method:'POST',headers:{Authorization:`Bearer ${sessionData.session?.access_token||''}`,'Content-Type':'application/json'},body:JSON.stringify({mode:'chat',text:question,conversation_id:assistantConversationId,materials:assistantMaterialPayload(),material_action:materialAction||undefined,client_run_id:runId||undefined,...assistantModelContext()})});
     const result=await response.json();if(!response.ok)throw new Error(result.error||'AI处理失败');
     const data=result.data||{};
     clearPendingAction();renderAssistantMemoryDraft(data.memory_draft||null);
@@ -1944,10 +2053,19 @@ async function runAssistantChat(question,materialAction=''){
     }
     if(data.conversation_summary){assistantConversations=assistantConversations.map(item=>item.id===assistantConversationId?{...item,summary:data.conversation_summary}:item);renderMemoryList();updateAssistantConversationHeader();}
     const answer=data.analysis?.answer||data.answer||(data.pending_action?`已生成批量修改预览，请确认影响范围后执行。`:data.draft&&aiDraftIntents.has(data.draft.intent)?`已生成${aiIntentText(data.draft.intent)}草稿，请核对后点击填入表单，最终由你手动保存。`:Array.isArray(data.travel_results)&&data.travel_results.length?'已查询到酒店参考结果，请查看下方卡片。':'当前没有可回答的内容。');
-    await saveAssistantMessage('assistant',answer,{intent:data.analysis?'business_query':data.pending_action?'data_change':data.memory_draft?'memory_draft':data.draft&&aiDraftIntents.has(data.draft.intent)?'accounting_draft':Array.isArray(data.query_results)&&data.query_results.length?'business_query':Array.isArray(data.travel_results)&&data.travel_results.length?'travel':'general_assistance',analysis:data.analysis||null,query_results:data.query_results||[],travel_results:data.travel_results||[],memory_draft:data.memory_draft||null,knowledge_sources:data.knowledge_sources||[],unsupported:Boolean(data.unsupported),chat_route:data.chat_route||null,tool_calls:result.tool_calls||[]});
+    const elapsedMs=Date.now()-startedAt;
+    const processWork=(Array.isArray(result.tool_calls)&&result.tool_calls.length>0)||Boolean(data.analysis)||Boolean(data.draft)||Boolean(data.pending_action)||Boolean(data.memory_draft)||(Array.isArray(data.query_results)&&data.query_results.length>0)||(Array.isArray(data.travel_results)&&data.travel_results.length>0);
+    const finalProcess=assistantBuildFinalProcess(result.tool_calls,elapsedMs,Boolean(processWork||elapsedMs>=2000));
+    stopAssistantProcess();
+    assistantActiveProcess=null;
+    await saveAssistantMessage('assistant',answer,{intent:data.analysis?'business_query':data.pending_action?'data_change':data.memory_draft?'memory_draft':data.draft&&aiDraftIntents.has(data.draft.intent)?'accounting_draft':Array.isArray(data.query_results)&&data.query_results.length?'business_query':Array.isArray(data.travel_results)&&data.travel_results.length?'travel':'general_assistance',analysis:data.analysis||null,query_results:data.query_results||[],travel_results:data.travel_results||[],memory_draft:data.memory_draft||null,knowledge_sources:data.knowledge_sources||[],unsupported:Boolean(data.unsupported),chat_route:data.chat_route||null,tool_calls:result.tool_calls||[],process:finalProcess});
     status.textContent=data.analysis?'统计完成，结果已加入对话。':Array.isArray(data.query_results)&&data.query_results.length?'查询完成，明细已加入对话。':Array.isArray(data.travel_results)&&data.travel_results.length?'酒店查询完成，卡片已加入对话。':data.pending_action?'已生成批量修改预览，请确认后执行。':data.memory_draft?'已生成记忆草稿，请确认是否保存。':data.draft&&aiDraftIntents.has(data.draft.intent)?'已生成草稿，不会自动保存；请核对后填入表单并手动保存。':'回答完成。';status.className='ai-status success';
-  }catch(error){status.textContent=error.message;status.className='ai-status error';}
-  finally{button.disabled=false;button.textContent='交给 AI 处理';}
+  }catch(error){
+    stopAssistantProcess();
+    if(assistantActiveProcess){assistantActiveProcess={...assistantActiveProcess,status:'failed',elapsed_ms:Date.now()-startedAt,error:assistantProcessSafeError()};renderAssistantConversation();}
+    status.textContent=error.message;status.className='ai-status error';
+  }
+  finally{stopAssistantProcess();button.disabled=false;button.textContent='交给 AI 处理';}
 }
 
 async function initApp(){

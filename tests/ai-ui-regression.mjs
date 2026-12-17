@@ -16,7 +16,7 @@ assert.match(source, /function renderAssistantTravelResults\(/, 'the workbench m
 assert.match(source, /function bindAssistantTravelImages\(/, 'travel card images must degrade to a fallback on load errors');
 assert.match(source, /assistant-has-travel/, 'messages with travel cards need the wide card layout');
 assert.match(indexSource, /\.travel-card\{/, 'travel card styling must exist');
-assert.match(indexSource, /\.assistant-message\.assistant\.assistant-has-travel\{/, 'messages with travel cards need the wide layout rule');
+assert.match(indexSource, /\.assistant-message\.assistant\.assistant-has-travel(?:,|{)/, 'messages with travel cards need the wide layout rule');
 assert.match(indexSource, /\.ai-entry-panel>\.assistant-toolbar,\.ai-entry-panel>\.assistant-history\{order:1\}/, 'the conversation toolbar must sit below the workspace title');
 assert.match(source, /aiChangeTargetFields=\{channel:'channel'/, 'AI change targets must expose order channel');
 assert.doesNotMatch(source, /道旅|RollingGo/, 'user-facing frontend code must not expose the upstream travel brand');

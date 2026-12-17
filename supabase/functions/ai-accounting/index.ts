@@ -839,11 +839,13 @@ async function refreshConversationSummary(adminClient: any, userId: string, conv
   }
 }
 
-async function createAssistantRun(adminClient: any, userId: string, conversationId: string | null, userMessage: string) {
+async function createAssistantRun(adminClient: any, userId: string, conversationId: string | null, userMessage: string, requestedId?: string) {
   if (!adminClient) return null;
+  const payload: Record<string, unknown> = { user_id: userId, conversation_id: conversationId, user_message: userMessage, status: 'running', current_step: 'routing' };
+  if (requestedId) payload.id = requestedId;
   const { data, error } = await adminClient
     .from('assistant_runs')
-    .insert({ user_id: userId, conversation_id: conversationId, user_message: userMessage, status: 'running', current_step: 'routing' })
+    .insert(payload)
     .select('id')
     .single();
   if (error) {
@@ -1601,7 +1603,10 @@ Deno.serve(async (request) => {
     const temperature = Math.min(0.5, Math.max(0, Number(settings?.temperature ?? 0.1)));
      const today = dateKeyInChina();
     const conversationId = typeof body?.conversation_id === 'string' ? body.conversation_id : null;
-    runId = mode === 'chat' ? await createAssistantRun(adminClient, user.id, conversationId, text) : null;
+    const clientRunId = typeof body?.client_run_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.client_run_id)
+      ? body.client_run_id
+      : undefined;
+    runId = mode === 'chat' ? await createAssistantRun(adminClient, user.id, conversationId, text, clientRunId) : null;
 
     if (mode === 'chat') {
       const memories = await loadAssistantMemories(userClient);
@@ -1651,6 +1656,7 @@ Deno.serve(async (request) => {
       const toolCalls: Array<Record<string, unknown>> = [];
       const toolFailureCounts = new Map<string, number>();
       for (let step = 0; step < 6; step += 1) {
+        await updateAssistantRun(adminClient, runId, { current_step: 'thinking' });
         const modelResult = await callModel(baseUrl, apiKey, {
           model,
           temperature,
@@ -1660,6 +1666,7 @@ Deno.serve(async (request) => {
         const message = modelResult?.choices?.[0]?.message;
         if (!message) throw new Error('模型没有返回有效对话结果');
         if (!Array.isArray(message.tool_calls) || !message.tool_calls.length) {
+          await updateAssistantRun(adminClient, runId, { current_step: 'finalizing' });
           let finalData: Record<string, unknown>;
           try {
             finalData = typeof message.content === 'string' ? parseModelJson(message.content) : { answer: '当前没有可回答的内容。' };
@@ -1785,6 +1792,7 @@ Deno.serve(async (request) => {
             toolResult = { error: '同一工具和参数已失败两次，已停止重试；请改变参数或直接向用户说明无法完成。' };
           } else {
             try {
+              await updateAssistantRun(adminClient, runId, { current_step: `tool:${toolName}` });
               toolResult = await executeChatTool(toolName, normalizedArgs, userClient, today, route.includeMaterials, { conversationId, userId: user.id });
             } catch (error) {
               toolResult = { error: error instanceof Error ? error.message : '工具执行失败' };
