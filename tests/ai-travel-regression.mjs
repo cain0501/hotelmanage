@@ -37,6 +37,7 @@ assert.match(source, /来源为奢隐、查询时间、价格为参考价/, 'ass
 assert.doesNotMatch(source, /道旅|RollingGo/, 'AI prompts and tool results must not expose the upstream brand');
 assert.doesNotMatch(source, /provider: result\.provider/, 'supplier provider identifiers must not be exposed to the model');
 assert.match(source, /回答不要输出原始 URL、域名或 Markdown 链接/, 'assistant answers must not expose raw booking URLs');
+assert.match(source, /travelToolResultForModel\(toolResult\)/, 'the model must not receive supplier booking or image fields');
 assert.match(source, /日期可以省略.*默认明天入住 1 晚/, 'assistant prompt must explain the optional-date default behavior');
 assert.match(source, /调用 get_travel_hotel_info/, 'assistant prompt must route no-date hotel questions to static info');
 assert.match(source, /required_tags \/ preferred_brands/, 'search tags and brand preferences must be part of the prompt contract');

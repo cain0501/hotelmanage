@@ -10,6 +10,7 @@ import { createTravelProvider, isTravelProviderConfigured } from './travel-provi
 import type { TravelProvider, TravelSearchRequest } from './travel-provider.ts';
 import { loadRecentTravelSearch } from './travel-state.ts';
 import type { RecentTravelSearchState } from './travel-state.ts';
+import { travelToolResultForModel } from './travel-public.ts';
 import { isMaterialOrderDraftRequest, rewriteDraftSaveClaim } from './material-intent.ts';
 import { discardActiveOrderDraft, extractOrderDraftChanges, loadActiveOrderDraft, mergeOrderDraftChanges, orderDraftFieldLabel, saveActiveOrderDraft } from './order-draft.ts';
 import type { OrderDraftRow } from './order-draft.ts';
@@ -1732,7 +1733,8 @@ Deno.serve(async (request) => {
           if (toolResult.travel_reference) travelResults.push(toolResult.travel_reference as Record<string, unknown>);
           await recordAssistantToolCall(adminClient, user.id, conversationId, runId, toolName, args, toolResult);
           toolCalls.push({ name: toolName, arguments: args, status: toolResult.error ? 'failed' : 'completed' });
-          chatMessages.push({ role: 'tool', tool_call_id: call.id, name: toolName, content: JSON.stringify(toolResult) });
+          const modelToolResult = toolResult.travel_reference ? travelToolResultForModel(toolResult) : toolResult;
+          chatMessages.push({ role: 'tool', tool_call_id: call.id, name: toolName, content: JSON.stringify(modelToolResult) });
         }
       }
       return json({ error: 'AI 工具调用超过最大步数，请缩小问题范围后重试' }, 502);

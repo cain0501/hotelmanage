@@ -77,7 +77,8 @@ ROLLINGGO_QPS=5
 - 图片只允许供应商图片 CDN，加载失败会移除图片并显示渐变占位；按钮只允许 https 的供应商/aigohotel 链接，空链接时隐藏。
 - 所有卡片按钮使用 `target="_blank"` 和 `rel="noopener noreferrer"`，在供应商 H5 新标签页打开。
 - 回答文字会提示“结果以卡片展示”，模型以简短总结为主，不重复罗列全部卡片内容；参考价声明仍保留。
-- 相关测试：[ai-travel-cards-regression.mjs](../tests/ai-travel-cards-regression.mjs) 覆盖搜索卡、房型卡、静态资料卡、标签筛选、同类型去重、链接/图片白名单和空链接隐藏。
+- 模型收到的工具结果会剔除 `booking_url`、图片字段、`provider` 和 `mini_program` 等供应商信息；预订链接只保留给前端卡片按钮。
+- 相关测试：[ai-travel-cards-regression.mjs](../tests/ai-travel-cards-regression.mjs) 覆盖搜索卡、房型卡、静态资料卡、标签筛选、同类型去重、链接/图片白名单和空链接隐藏；[travel-model-view-regression.mjs](../tests/travel-model-view-regression.mjs) 覆盖模型视图脱敏。
 
 ## 五、代码与回归
 
