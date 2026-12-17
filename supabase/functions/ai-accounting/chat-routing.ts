@@ -156,7 +156,9 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   if (dataChangeCommand && !directQueryRequest) businessQuery = false;
 
   if (businessQuery) add('business_query', QUERY_TOOL_NAMES);
-  if (accountingStrong || (accountingFact && !queryContext)) add('accounting', ACCOUNTING_TOOL_NAMES);
+  if (accountingStrong || (accountingFact && !queryContext)) {
+    add('accounting', activeDraft ? ACCOUNTING_TOOL_NAMES : ACCOUNTING_TOOL_NAMES.filter((name) => !DRAFT_EDIT_TOOL_NAMES.includes(name)));
+  }
 
   if (dataChangeCommand) {
     add('data_change', DATA_CHANGE_TOOL_NAMES);

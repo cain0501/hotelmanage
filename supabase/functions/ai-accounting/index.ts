@@ -558,7 +558,7 @@ function normalizeAccountingDraftFromText(draft: Record<string, unknown>, source
   const guestNames = labeledValue(sourceText, ['入住人', '乘机人']);
   const booker = labeledValue(sourceText, ['预定人', '预订人']);
   order.customer = customer;
-  order.guest_names = guestNames;
+  if (guestNames) order.guest_names = guestNames;
   order.booker = booker;
   setText('supplier', ['酒店名称', '酒店']);
   setText('product', ['房型', '房间类型']);

@@ -49,7 +49,7 @@ function assertNoTools(result, names, message) {
   assert.equal(result.includeActiveDraft, false);
   assert.ok(result.toolNames.includes('draft_accounting'));
   assert.ok(result.toolNames.includes('get_order_detail'));
-  assert.ok(result.toolNames.includes('update_active_draft'));
+  assertNoTools(result, ['get_active_draft', 'update_active_draft', 'discard_active_draft'], 'material intake without an active draft must not expose active-draft tools');
   assertNoTools(result, ['summarize_business', 'draft_data_change', 'draft_memory', 'search_knowledge', 'search_travel_hotels'], 'material intake must expose only its focused tools');
 }
 
@@ -92,7 +92,18 @@ function assertNoTools(result, names, message) {
   const result = route({ text: '收到客户款1000', travelEnabled: false });
   assert.deepEqual(result.intents, ['accounting']);
   assert.ok(result.toolNames.includes('draft_accounting'));
+  assertNoTools(result, ['get_active_draft', 'update_active_draft', 'discard_active_draft'], 'accounting without an active draft must not expose active-draft tools');
   assertNoTools(result, ['summarize_business', 'draft_data_change', 'search_knowledge', 'draft_memory']);
+}
+
+{
+  const activeDraft = { normalized_payload: { intent: 'order', material_order: true, order: {} } };
+  const result = route({ text: '收到客户款1000', travelEnabled: false, activeDraft });
+  assert.deepEqual(result.intents, ['accounting']);
+  assert.equal(result.includeActiveDraft, true);
+  assert.ok(result.toolNames.includes('get_active_draft'));
+  assert.ok(result.toolNames.includes('update_active_draft'));
+  assert.ok(result.toolNames.includes('discard_active_draft'));
 }
 
 {

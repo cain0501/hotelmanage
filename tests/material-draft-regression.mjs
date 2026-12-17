@@ -32,6 +32,7 @@ assert.match(functionSource, /const forceMaterialDraft = isMaterialOrderDraftReq
 assert.match(functionSource, /if \(!draft && forceMaterialDraft\)/, 'chat must backfill a missing material draft');
 assert.match(functionSource, /extractMaterialOrderDraft\(/, 'a dedicated fallback extractor must exist');
 assert.match(functionSource, /draft_source: 'material_fallback'/, 'fallback drafts must identify their source');
+assert.match(functionSource, /if \(guestNames\) order\.guest_names = guestNames;/, 'labelled-text normalization must not wipe a guest name extracted from a material');
 assert.match(functionSource, /最终由你手动保存/, 'assistant instructions must state that saving is manual');
 assert.match(functionSource, /材料建单强制规则/, 'fallback extraction must carry a focused material-order instruction');
 assert.doesNotMatch(functionSource, /function parseAiAccounting\(/, 'legacy AI entry points must be removed');
