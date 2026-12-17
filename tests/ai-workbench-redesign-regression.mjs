@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const html = await readFile(resolve(root, 'public/index.html'), 'utf8');
+const app = await readFile(resolve(root, 'public/app.js'), 'utf8');
+const css = await readFile(resolve(root, 'public/ai-workbench.css'), 'utf8');
+
+const count = (id) => (html.match(new RegExp(`id="${id}"`, 'g')) || []).length;
+for (const id of [
+  'aiView', 'aiWorkbench', 'aiInspector', 'aiDraftPanel', 'aiDraftSummary', 'aiDraftChips',
+  'aiEntryBody', 'aiParseButton', 'aiFillButton', 'aiPendingActionPanel', 'aiMemoryDraftPanel',
+  'assistantConversation', 'assistantConversationHistory', 'newAssistantConversation',
+  'toggleAssistantHistory', 'archiveAssistantConversation', 'clearAssistantConversation',
+]) {
+  assert.equal(count(id), 1, `#${id} must appear exactly once`);
+}
+
+assert.match(html, /<link rel="stylesheet" href="ai-workbench\.css\?v=20261217-100" \/>/, 'the AI workbench stylesheet must load after legacy styles');
+assert.match(html, /class="ai-workbench"/, 'the workbench shell must exist');
+assert.match(html, /class="ai-chat-pane"/, 'the chat pane must exist');
+assert.match(html, /class="ai-inspector"/, 'the draft inspector must exist');
+assert.match(html, /id="assistantConversationHistory" class="assistant-history"/, 'conversation history must be mounted in the sidebar');
+assert.match(html, /id="assistantConversation" class="assistant-conversation"/, 'the thread must be mounted in the chat pane');
+assert.doesNotMatch(html, /class="assistant-toolbar"/, 'the old AI toolbar must be removed');
+assert.doesNotMatch(html, /class="ai-hero"/, 'the old AI gradient hero must be removed');
+assert.doesNotMatch(html, /class="ai-layout"/, 'the old AI layout wrapper must be removed');
+assert.ok(html.indexOf('id="qualityView"') < html.indexOf('id="scanDataQuality"'), 'data cleanup must live under data quality');
+assert.ok(html.indexOf('id="assistantConversationHistory"') < html.indexOf('id="aiView"'), 'conversation history must live in the shell sidebar');
+assert.match(html, /id="viewEyebrow"/, 'the topbar eyebrow must be addressable for AI session titles');
+
+assert.match(app, /function renderAiDraftInspectorSummary\(/, 'draft fields must be grouped for the inspector');
+assert.match(app, /function renderAssistantDraftArtifact\(/, 'chat must render a draft artifact card');
+assert.match(app, /function assistantDraftArtifact\(/, 'draft artifact metadata must be built');
+assert.match(app, /draft_artifact:draftArtifact/, 'draft artifact metadata must be persisted');
+assert.match(app, /function openAiInspector\(/, 'the inspector must open on demand');
+assert.match(app, /function discardActiveOrderDraft\(/, 'the inspector must allow discarding a draft');
+assert.match(app, /function toggleAssistantMaterialTray\(/, 'materials must be behind an attachment toggle');
+assert.match(app, /function autoTitleAssistantConversation\(/, 'the first answer should title the session');
+assert.match(app, /data-open-ai-inspector/, 'the artifact card must open the inspector');
+assert.match(app, /ai-topbar-only/, 'the AI topbar controls must be scoped to the AI view');
+assert.match(app, /byId\('viewEyebrow'\)\.textContent=view==='ai'/, 'the topbar eyebrow must switch for the AI session');
+assert.match(css, /body:has\(#aiView\.active\)\{overflow:hidden\}/, 'the AI workbench must own the viewport height');
+assert.match(css, /\.ai-inspector:not\(:has\(#aiDraftPanel:not\(\[hidden\]\)\)\)\{display:none\}/, 'the inspector must hide when no draft exists');
+assert.match(css, /width:calc\(100% - 64px\)/, 'the composer must be centered inside the chat pane');
+assert.match(css, /#aiView:has\(#assistantConversation \.assistant-message:not\(\.empty\)\) \.ai-examples\{display:none\}/, 'quick prompts must only remain on an empty conversation');
+assert.doesNotMatch(css, /gradient/i, 'the approved redesign uses flat color, not gradients');
+
+console.log('AI workbench redesign regression tests passed');
