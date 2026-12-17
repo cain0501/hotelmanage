@@ -11,6 +11,7 @@ import type { TravelProvider, TravelSearchRequest } from './travel-provider.ts';
 import { loadRecentTravelSearch } from './travel-state.ts';
 import type { RecentTravelSearchState } from './travel-state.ts';
 import { travelToolResultForModel } from './travel-public.ts';
+import { buildDraftAnswer, visibleQueryResultsForDraft } from './draft-summary.ts';
 import { isMaterialOrderDraftRequest, rewriteDraftSaveClaim } from './material-intent.ts';
 import { discardActiveOrderDraft, extractOrderDraftChanges, loadActiveOrderDraft, mergeOrderDraftChanges, orderDraftFieldLabel, saveActiveOrderDraft } from './order-draft.ts';
 import type { OrderDraftRow } from './order-draft.ts';
@@ -89,6 +90,7 @@ const chatPrompt = (today: string, route: ChatRoute) => {
   if (has('draft_data_change')) rules.push('修改已有订单字段使用 draft_data_change，先查询并返回待确认预览；如果用户提供了唯一订单编号、确认号或客户线索，可以省略 from_value，由工具自动读取当前值；只有匹配多笔或无法定位时才追问。');
   if (hasReadQueryTools || route.intents.includes('business_query')) rules.push('用户查询订单详情、未付款、待返佣、未开票、重复订单或其它收入时，必须调用对应的只读查询工具；不要用对话历史或综合统计代替明细查询。');
   rules.push('只使用本系统当前实际提供的工具查询实时信息；当前没有对应工具时，必须明确说明当前没有对应实时查询能力。');
+  rules.push('最终回答要短，先说结论和下一步。界面已经有草稿面板、查询卡片或旅行卡片时，不要在文字里逐项复述字段、列表或结果，不要输出工具名、内部字段名、执行过程或思考步骤。');
   rules.push('最终只输出 JSON：{"answer":"中文回答","needs_clarification":false,"unsupported":false}。统计和专项查询回答必须引用工具返回的范围、日期口径和结果，不得自行重算或编造明细。');
   if (has('draft_memory')) rules.push('只有用户明确说“记住、以后默认、以后都按、这是我们的规则”等内容时，才可以调用 draft_memory；它只生成待确认草稿，必须等用户点击保存后才会进入长期记忆。普通聊天、订单事实和一次性筛选条件不要写入长期记忆。');
   if (route.includeMaterials) rules.push('只有本次问题与材料内容相关（上传、读取、核对、识别、建单、追问材料）时，才把 materials 作为事实来源；与材料无关的问题不要引用材料内容。只能读取材料明确出现的内容，读不到就留空或要求用户补充，不要用文件名猜酒店、日期、金额或订单号。材料建单时 customer、booker、gmv、cost、customer_payment_status、supplier_payment_status、payment_platform、invoice_company 必须留空，交给销售商手动填写。材料中的 Reference Number、Order Number 或 S 开头编号写入 platform_order_no，Hotel Confirmation Code 写入 confirmation，不能把平台订单号当酒店确认号。');
@@ -1765,12 +1767,15 @@ Deno.serve(async (request) => {
           if (discardedDraft) {
             finalData = { ...finalData, draft_id: null, draft_discarded: discardedDraft };
           }
+          const draftAnswer = draft ? buildDraftAnswer(draft, queryResults) : '';
+          if (draftAnswer) finalData = { ...finalData, answer: draftAnswer };
+          const visibleQueryResults = visibleQueryResultsForDraft(draft, queryResults);
           if (analysis) analysis = { ...analysis, question: text, answer: finalData.answer || '' };
           const conversationSummary = await refreshConversationSummary(adminClient, user.id, conversationId, baseUrl, apiKey, model, temperature, String(body?.conversation_summary || ''), Number(body?.message_count || 0), Array.isArray(body?.history) ? body.history : [], text, String(finalData.answer || ''));
           await updateAssistantRun(adminClient, runId, pendingAction
             ? { status: 'waiting_confirmation', current_step: 'waiting_confirmation' }
             : { status: 'completed', current_step: 'completed', completed_at: new Date().toISOString() });
-          return json({ data: { ...finalData, analysis, draft, memory_draft: memoryDraft, pending_action: pendingAction, query_results: queryResults, travel_results: travelResults, conversation_summary: conversationSummary, chat_route: { intents: route.intents, tools: route.toolNames } }, model, mode, tool_calls: toolCalls });
+          return json({ data: { ...finalData, analysis, draft, memory_draft: memoryDraft, pending_action: pendingAction, query_results: visibleQueryResults, travel_results: travelResults, conversation_summary: conversationSummary, chat_route: { intents: route.intents, tools: route.toolNames } }, model, mode, tool_calls: toolCalls });
         }
         chatMessages.push({ role: 'assistant', content: message.content || null, tool_calls: message.tool_calls });
         for (const call of message.tool_calls) {

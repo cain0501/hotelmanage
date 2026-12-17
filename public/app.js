@@ -2004,11 +2004,28 @@ function startAssistantProcess(runId,startedAt){
   loop();
 }
 function stopAssistantProcess(){assistantProcessPoll=null;}
+function assistantVisibleQueryResults(metadata){
+  const results=Array.isArray(metadata?.query_results)?metadata.query_results:[];
+  if(metadata?.intent!=='accounting_draft')return results;
+  return results.filter(item=>!(String(item?.kind||'')==='order_detail'&&Number(item?.matched_count||0)===0));
+}
+function assistantDisplayContent(message,metadata){
+  const content=String(message?.content||'');
+  if(metadata?.intent!=='accounting_draft')return content;
+  if(content.length<300&&!/草稿字段|仍需你在表单|重复性检查/.test(content))return content;
+  const checks=Array.isArray(metadata?.query_results)?metadata.query_results.filter(item=>String(item?.kind||'')==='order_detail'):[];
+  const hasDuplicate=checks.some(item=>Number(item?.matched_count||0)>0);
+  const onlyEmptyChecks=checks.length>0&&!hasDuplicate;
+  const label=/订单/.test(content)?'订单草稿':'草稿';
+  const duplicateNote=hasDuplicate?'发现可能重复的订单，请在下方核对。':onlyEmptyChecks?'未发现重复订单。':'';
+  return `已生成${label}，尚未保存。${duplicateNote}请在下方草稿和表单中核对并补齐缺失字段，最终由你手动保存。`;
+}
 function renderAssistantConversation(){
   const panel=byId('assistantConversation');if(!panel)return;
   const messages=assistantMessages.slice(-12);
   const messageHtml=messages.length?messages.map(message=>{
     const metadata=assistantMessageMetadata(message),analysis=metadata.analysis;
+    const content=message.role==='assistant'?assistantDisplayContent(message,metadata):String(message.content||'');
     const created=escapeHtml(String(message.created_at||'').slice(0,16).replace('T',' '));
     const process=message.role==='assistant'?renderAssistantProcess(metadata.process,false):'';
     if(analysis){
@@ -2018,10 +2035,10 @@ function renderAssistantConversation(){
       return `<article class="assistant-message assistant assistant-analysis${process?' assistant-has-process':''}"><small>AI · ${created} · 确定性工具</small>${process}<p>${linkifyAssistantText(message.content||analysis.answer||'统计已完成。')}</p><div class="assistant-analysis-metrics"><div><span>订单数</span><b>${Number(summary.orders||0)}</b></div><div><span>GMV</span><b>${compactCurrency(summary.gmv||0)}</b></div><div><span>房晚</span><b>${Number(summary.roomNights||0)}</b></div><div><span>订单利润</span><b>${compactCurrency(summary.profit||0)}</b></div></div><div class="assistant-analysis-scope">统计口径：${escapeHtml(scope)}</div>${renderAssistantFeedback(message)}</article>`;
     }
     const sources=Array.isArray(metadata.knowledge_sources)?metadata.knowledge_sources:[];
-    const queryResults=message.role==='assistant'?renderAssistantQueryResults(metadata.query_results):'';
+    const queryResults=message.role==='assistant'?renderAssistantQueryResults(assistantVisibleQueryResults(metadata)):'';
     const travelResults=message.role==='assistant'?renderAssistantTravelResults(metadata.travel_results):'';
     const messageClass=message.role==='user'?'user':`assistant${travelResults?' assistant-has-travel':''}${process?' assistant-has-process':''}`;
-    return `<article class="assistant-message ${messageClass}"><small>${message.role==='user'?'你':'AI'} · ${created}</small>${process}<p>${linkifyAssistantText(message.content||'')}</p>${queryResults}${travelResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
+    return `<article class="assistant-message ${messageClass}"><small>${message.role==='user'?'你':'AI'} · ${created}</small>${process}<p>${linkifyAssistantText(content)}</p>${queryResults}${travelResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
   }).join(''):'';
   const activeHtml=assistantActiveProcess?`<article class="assistant-message assistant assistant-has-process assistant-process-active" id="assistantActiveProcess"><small>AI · ${assistantActiveProcess.status==='failed'?'处理失败':'正在处理'}</small>${renderAssistantProcess(assistantActiveProcess,assistantActiveProcess.status==='running')}</article>`:'';
   panel.innerHTML=(messageHtml||activeHtml)?messageHtml+activeHtml:'<div class="assistant-message empty">当前会话会记住日期口径、筛选条件和已确认的业务规则。</div>';
