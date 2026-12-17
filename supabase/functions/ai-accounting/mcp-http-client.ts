@@ -131,7 +131,7 @@ export class McpHttpClient {
       });
     } catch (error) {
       if (controller.signal.aborted) {
-        throw new Error(`RollingGo MCP 请求超时（${this.timeoutMs}ms）`);
+        throw new Error(`奢隐酒店查询 请求超时（${this.timeoutMs}ms）`);
       }
       throw error;
     } finally {
@@ -145,24 +145,24 @@ export class McpHttpClient {
       const text = await response.text();
       const messages = parseSseMessages(text);
       const message = pickRpcMessage(messages, expectedId);
-      if (!message) throw new Error('RollingGo MCP 没有返回可识别的响应');
+      if (!message) throw new Error('奢隐酒店查询 没有返回可识别的响应');
       return message;
     }
 
     const raw = await response.text();
-    if (!raw.trim()) throw new Error('RollingGo MCP 返回空响应');
+    if (!raw.trim()) throw new Error('奢隐酒店查询 返回空响应');
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch {
-      throw new Error(`RollingGo MCP 返回了无法解析的内容：${safePreview(raw)}`);
+      throw new Error(`奢隐酒店查询 返回了无法解析的内容：${safePreview(raw)}`);
     }
     if (Array.isArray(parsed)) {
       const message = pickRpcMessage(parsed, expectedId);
-      if (!message) throw new Error('RollingGo MCP 没有返回可识别的响应');
+      if (!message) throw new Error('奢隐酒店查询 没有返回可识别的响应');
       return message;
     }
-    if (!parsed || typeof parsed !== 'object') throw new Error('RollingGo MCP 返回了无效的 JSON');
+    if (!parsed || typeof parsed !== 'object') throw new Error('奢隐酒店查询 返回了无效的 JSON');
     return parsed as JsonRpcMessage;
   }
 
@@ -181,7 +181,7 @@ export class McpHttpClient {
       const raw = await response.text().catch(() => '');
       const preview = safePreview(raw);
       throw new McpHttpError(
-        `RollingGo MCP ${method} 失败：HTTP ${response.status}${preview ? ` - ${preview}` : ''}`,
+        `奢隐酒店查询 ${method} 失败：HTTP ${response.status}${preview ? ` - ${preview}` : ''}`,
         response.status,
         preview,
       );
@@ -195,7 +195,7 @@ export class McpHttpClient {
     const message = await this.readRpcMessage(response, requestId);
     if (message.error) {
       throw new Error(
-        `RollingGo MCP ${method} 返回错误：${message.error.message || '未知错误'}${message.error.code !== undefined ? `（${message.error.code}）` : ''}`,
+        `奢隐酒店查询 ${method} 返回错误：${message.error.message || '未知错误'}${message.error.code !== undefined ? `（${message.error.code}）` : ''}`,
       );
     }
     return { response, message };
@@ -218,7 +218,7 @@ export class McpHttpClient {
 
     const result = message?.result;
     if (!result || typeof result !== 'object') {
-      throw new Error('RollingGo MCP initialize 没有返回有效结果');
+      throw new Error('奢隐酒店查询 initialize 没有返回有效结果');
     }
     const protocolVersion = (result as { protocolVersion?: unknown }).protocolVersion;
     this.negotiatedProtocolVersion = typeof protocolVersion === 'string' ? protocolVersion : this.defaultProtocolVersion;
@@ -233,7 +233,7 @@ export class McpHttpClient {
       await this.ensureInitialized();
       const { message } = await this.rpc('tools/call', { name, arguments: args }, { withSession: true, withProtocol: true });
       if (!message?.result || typeof message.result !== 'object') {
-        throw new Error(`RollingGo MCP 工具 ${name} 没有返回有效结果`);
+        throw new Error(`奢隐酒店查询 工具 ${name} 没有返回有效结果`);
       }
       return message.result as McpToolCallResult;
     };

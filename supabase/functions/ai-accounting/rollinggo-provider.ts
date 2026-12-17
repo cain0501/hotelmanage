@@ -42,7 +42,7 @@ export type RollingGoTravelProviderOptions = {
 
 const PROVIDER = 'rollinggo';
 const DEFAULT_MCP_URL = 'https://mcp.rollinggo.cn/mcp';
-const READ_ONLY_WARNING = '当前 travel provider 只开放 RollingGo 跳转模式的只读查询；锁价、预订、订单和取消需要 OAuth 闭环授权，尚未启用。';
+const READ_ONLY_WARNING = '当前只开放 H5 跳转模式的只读查询；锁价、预订、订单和取消需要闭环授权，尚未启用。';
 const MAX_SEARCH_NIGHTS = 28;
 const MAX_SEARCH_SIZE = 10;
 const STATIC_CATEGORIES = ['basic', 'location', 'policy', 'facilities', 'images', 'tags'] as const;
@@ -72,7 +72,7 @@ const asStringArray = (value: unknown): string[] | undefined => {
 
 const parseMaybeJson = (text: string): unknown => {
   const trimmed = text.trim();
-  if (!trimmed) throw new Error('RollingGo 返回内容为空');
+  if (!trimmed) throw new Error('奢隐返回内容为空');
   const fenced = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   for (const candidate of [trimmed, fenced]) {
     try {
@@ -90,7 +90,7 @@ const parseMaybeJson = (text: string): unknown => {
       // Fall through to the explicit error below.
     }
   }
-  throw new Error(`RollingGo 返回内容无法解析为 JSON：${trimmed.slice(0, 120)}`);
+  throw new Error(`奢隐返回内容无法解析为 JSON：${trimmed.slice(0, 120)}`);
 };
 
 const extractToolPayload = (result: McpToolCallResult): unknown => {
@@ -99,7 +99,7 @@ const extractToolPayload = (result: McpToolCallResult): unknown => {
       .map((item) => (typeof item.text === 'string' ? item.text : ''))
       .filter(Boolean)
       .join(' ');
-    throw new Error(text || 'RollingGo 工具返回错误');
+    throw new Error(text || '奢隐工具返回错误');
   }
   if (result.structuredContent !== undefined && result.structuredContent !== null) {
     return result.structuredContent;
@@ -108,13 +108,13 @@ const extractToolPayload = (result: McpToolCallResult): unknown => {
     .filter((item) => item.type === 'text' && typeof item.text === 'string')
     .map((item) => String(item.text))
     .join('\n');
-  if (!text.trim()) throw new Error('RollingGo 工具返回内容为空');
+  if (!text.trim()) throw new Error('奢隐工具返回内容为空');
   return parseMaybeJson(text);
 };
 
 const assertBusinessSuccess = (payload: unknown): unknown => {
   if (isRecord(payload) && payload.success === false) {
-    throw new Error(asString(payload.message) || 'RollingGo 返回业务失败');
+    throw new Error(asString(payload.message) || '奢隐返回业务失败');
   }
   return payload;
 };
@@ -210,7 +210,7 @@ const mapSearchHotel = (item: Rec, capturedAt: string): TravelHotel | null => {
 };
 
 const mapStaticHotel = (payload: unknown, fallbackHotelId: string): TravelHotel => {
-  if (!isRecord(payload)) throw new Error('RollingGo 返回缺少酒店静态信息');
+  if (!isRecord(payload)) throw new Error('奢隐返回缺少酒店静态信息');
   const info = isRecord(payload.hotelStaticInfo) ? payload.hotelStaticInfo : payload;
   const basic = isRecord(info.basic) ? info.basic : {};
   const location = isRecord(info.location) ? info.location : {};
@@ -257,7 +257,7 @@ const mapStaticHotel = (payload: unknown, fallbackHotelId: string): TravelHotel 
 };
 
 const mapRates = (payload: unknown, fallbackHotelId: string): TravelRate[] => {
-  if (!isRecord(payload)) throw new Error('RollingGo 返回缺少房型信息');
+  if (!isRecord(payload)) throw new Error('奢隐返回缺少房型信息');
   const plans = Array.isArray(payload.roomRatePlans) ? payload.roomRatePlans.filter(isRecord) : [];
   const hotel: TravelHotel = {
     provider: PROVIDER,
@@ -292,7 +292,7 @@ const mapRates = (payload: unknown, fallbackHotelId: string): TravelRate[] => {
 
 const hotelListFrom = (payload: unknown): Rec[] => {
   if (Array.isArray(payload)) return payload.filter(isRecord);
-  if (!isRecord(payload)) throw new Error('RollingGo 返回格式无效');
+  if (!isRecord(payload)) throw new Error('奢隐返回格式无效');
   for (const key of ['hotelInformationList', 'hotelList', 'hotels', 'list', 'items']) {
     if (Array.isArray(payload[key])) return (payload[key] as unknown[]).filter(isRecord);
   }
@@ -309,7 +309,7 @@ export class RollingGoTravelProvider implements TravelProvider {
 
   constructor(options: RollingGoTravelProviderOptions) {
     const apiKey = String(options.apiKey || '').trim().replace(/^Bearer\s+/i, '');
-    if (!apiKey) throw new Error('RollingGo API Key 不能为空');
+    if (!apiKey) throw new Error('奢隐查询配置不完整');
     const mcpUrl = options.mcpUrl || DEFAULT_MCP_URL;
     let host = '';
     try {
@@ -336,7 +336,7 @@ export class RollingGoTravelProvider implements TravelProvider {
       ok: false,
       provider: PROVIDER,
       live: false,
-      warning: /^RollingGo/.test(message) ? message : `RollingGo 查询失败：${message}`,
+      warning: /^奢隐/.test(message) ? message : `奢隐查询失败：${message}`,
       retrievedAt,
     };
   }

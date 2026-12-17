@@ -349,12 +349,13 @@ function makeFakeFetch({ mode = 'json', failInitialAuth = false, expireFirstSess
   const missingKeyProvider = createTravelProvider((name) => (name === 'TRAVEL_PROVIDER' ? 'rollinggo' : undefined));
   assert.ok(missingKeyProvider instanceof UnavailableTravelProvider);
   const missingKeyResult = await missingKeyProvider.searchHotels({ destination: '杭州' });
-  assert.match(missingKeyResult.warning || '', /ROLLINGGO_API_KEY/);
+  assert.match(missingKeyResult.warning || '', /实时旅行查询配置不完整/);
+  assert.doesNotMatch(missingKeyResult.warning || '', /ROLLINGGO|RollingGo|道旅/);
 
   const disabledProvider = createTravelProvider((name) => ({ TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'k', TRAVEL_SEARCH_ENABLED: 'false' }[name]));
   assert.ok(disabledProvider instanceof UnavailableTravelProvider);
   const disabledResult = await disabledProvider.searchHotels({ destination: '杭州' });
-  assert.match(disabledResult.warning || '', /TRAVEL_SEARCH_ENABLED|尚未配置/);
+  assert.match(disabledResult.warning || '', /暂未开启|尚未配置/);
 
   const unknownProvider = createTravelProvider((name) => (name === 'TRAVEL_PROVIDER' ? 'unknown' : undefined));
   assert.ok(unknownProvider instanceof UnavailableTravelProvider);

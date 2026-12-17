@@ -31,9 +31,12 @@ assert.match(source, /const travelResults: Record<string, unknown>\[\] = \[\]/, 
 assert.match(source, /if \(toolResult\.travel_reference\) travelResults\.push/, 'travel tool results must be exposed to the client');
 assert.match(source, /travel_results: travelResults/, 'the final chat payload must include structured travel cards');
 assert.match(source, /if \(!result\.ok\) throw new Error/, 'failed supplier queries must not be passed off as real results');
-assert.match(source, /price_note: '以上为 RollingGo 实时搜索返回的参考价/, 'search results must carry a reference-price disclaimer');
+assert.match(source, /price_note: '以上为奢隐实时搜索返回的参考价/, 'search results must carry a reference-price disclaimer');
 assert.match(source, /price_note: 'average_price 是房型查询返回的每间夜折后含税均价参考值/, 'room-rate results must carry a reference-price disclaimer');
-assert.match(source, /来源为 RollingGo（道旅）、查询时间、价格为参考价/, 'assistant prompt must require provider, time and reference-price disclosure');
+assert.match(source, /来源为奢隐、查询时间、价格为参考价/, 'assistant prompt must require source, time and reference-price disclosure');
+assert.doesNotMatch(source, /道旅|RollingGo/, 'AI prompts and tool results must not expose the upstream brand');
+assert.doesNotMatch(source, /provider: result\.provider/, 'supplier provider identifiers must not be exposed to the model');
+assert.match(source, /回答不要输出原始 URL、域名或 Markdown 链接/, 'assistant answers must not expose raw booking URLs');
 assert.match(source, /日期可以省略.*默认明天入住 1 晚/, 'assistant prompt must explain the optional-date default behavior');
 assert.match(source, /调用 get_travel_hotel_info/, 'assistant prompt must route no-date hotel questions to static info');
 assert.match(source, /required_tags \/ preferred_brands/, 'search tags and brand preferences must be part of the prompt contract');

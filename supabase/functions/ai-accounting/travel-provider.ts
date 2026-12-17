@@ -159,8 +159,8 @@ export interface TravelProvider {
   getOrderDetail(providerBookingId: string): Promise<TravelProviderResult<TravelBooking>>;
 }
 
-export const UNCONFIGURED_TRAVEL_WARNING = '尚未配置实时旅行供应商，当前没有真实房态、价格或预订结果。';
-export const READ_ONLY_TRAVEL_WARNING = '当前 travel provider 只开放 RollingGo 跳转模式的只读查询；锁价、预订、订单和取消需要 OAuth 闭环授权，尚未启用。';
+export const UNCONFIGURED_TRAVEL_WARNING = '尚未配置实时酒店查询，当前没有真实房态、价格或预订结果。';
+export const READ_ONLY_TRAVEL_WARNING = '当前只开放 H5 跳转模式的只读查询；锁价、预订、订单和取消需要闭环授权，尚未启用。';
 
 const nowIso = () => new Date().toISOString();
 
@@ -241,13 +241,13 @@ export function createTravelProvider(env: EnvReader = runtimeEnv): TravelProvide
   if (!provider || provider === 'unconfigured') return new UnavailableTravelProvider();
 
   if (explicitlyDisabled(env)) {
-    return new UnavailableTravelProvider(provider, '实时旅行查询已被 TRAVEL_SEARCH_ENABLED 关闭。');
+    return new UnavailableTravelProvider(provider, '实时旅行查询暂未开启。');
   }
 
   if (provider === 'rollinggo') {
     const apiKey = String(env('ROLLINGGO_API_KEY') || '').trim().replace(/^Bearer\s+/i, '');
     if (!apiKey) {
-      return new UnavailableTravelProvider('rollinggo', '已选择 RollingGo，但缺少 ROLLINGGO_API_KEY。');
+      return new UnavailableTravelProvider('rollinggo', '实时旅行查询配置不完整，请联系管理员。');
     }
     return new RollingGoTravelProvider({
       apiKey,
@@ -258,5 +258,5 @@ export function createTravelProvider(env: EnvReader = runtimeEnv): TravelProvide
     });
   }
 
-  return new UnavailableTravelProvider(provider, `不支持的旅行供应商：${provider}`);
+  return new UnavailableTravelProvider(provider, '实时旅行查询配置不可用。');
 }

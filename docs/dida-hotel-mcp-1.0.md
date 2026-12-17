@@ -64,16 +64,18 @@ ROLLINGGO_QPS=5
 
 ## 四、AI 工作区卡片
 
-卡片直接渲染在 AI 助手消息下方，使用线上 [app.js](../public/app.js) 的渲染函数和 [index.html](../public/index.html) 的样式。预览：[桌面版](travel-cards-preview.png) · [移动端](travel-cards-preview-mobile.png)（示例会话，图片和价格仅用于版式展示，非真实房价；线上卡片会优先使用道旅返回的酒店图片）。
+卡片直接渲染在 AI 助手消息下方，使用线上 [app.js](../public/app.js) 的渲染函数和 [index.html](../public/index.html) 的样式。预览：[桌面版](travel-cards-preview.png) · [移动端](travel-cards-preview-mobile.png)（示例会话，图片和价格仅用于版式展示，非真实房价；线上卡片会优先使用供应商返回的酒店图片）。
+
+用户侧品牌统一显示为 **奢隐**：卡片、AI 回答、工具描述和供应商错误信息中都不出现 Dida、RollingGo 或“道旅”。内部对接文档、代码类名和环境变量仍保留 Dida/RollingGo，仅用于工程维护。
 
 - **酒店搜索卡**：封面图/渐变占位、星级、品牌、酒店名、地址和距搜索点、参考价、标签，以及“查看房型并预订”按钮。
 - **房型卡**：房型名、含早/退改/床型、参考均价、面积和“查看房型并预订”按钮；一次最多展示 8 个房型。
 - **酒店资料卡**：名称、星级、地址、电话、入住/退房时间、设施、政策和预订按钮；无需日期。
 - **筛选标签卡**：按分类展示标签；同一轮有酒店、房型或资料结果时自动隐藏标签卡，避免把中间步骤堆进回答。
 - **同类型去重**：同一轮多次调用同一类工具时，只展示最后一次结果，避免重复卡片。
-- 卡片顶部显示来源（道旅）、实时/离线状态和查询时间；搜索卡下方保留“换一批”提示。
-- 图片只允许道旅图片 CDN，加载失败会移除图片并显示渐变占位；按钮只允许 https 的道旅/aigohotel 链接，空链接时隐藏。
-- 所有卡片按钮使用 `target="_blank"` 和 `rel="noopener noreferrer"`，在道旅 H5 新标签页打开。
+- 卡片顶部显示来源（用户侧显示为奢隐）、实时/离线状态和查询时间；搜索卡下方保留“换一批”提示。
+- 图片只允许供应商图片 CDN，加载失败会移除图片并显示渐变占位；按钮只允许 https 的供应商/aigohotel 链接，空链接时隐藏。
+- 所有卡片按钮使用 `target="_blank"` 和 `rel="noopener noreferrer"`，在供应商 H5 新标签页打开。
 - 回答文字会提示“结果以卡片展示”，模型以简短总结为主，不重复罗列全部卡片内容；参考价声明仍保留。
 - 相关测试：[ai-travel-cards-regression.mjs](../tests/ai-travel-cards-regression.mjs) 覆盖搜索卡、房型卡、静态资料卡、标签筛选、同类型去重、链接/图片白名单和空链接隐藏。
 
@@ -86,7 +88,7 @@ ROLLINGGO_QPS=5
 - AI 工具和提示词：[index.ts](../supabase/functions/ai-accounting/index.ts)
 - 意图路由：[chat-routing.ts](../supabase/functions/ai-accounting/chat-routing.ts)
 - 前端把助手回答中的原始 URL 和 `travel_results` 渲染为可点击链接与酒店卡片：[app.js](../public/app.js)
-- 卡片样式、响应式布局和道旅图片 CDN 放行：[index.html](../public/index.html)
+- 卡片样式、响应式布局和供应商图片 CDN 放行：[index.html](../public/index.html)
 
 相关测试：
 

@@ -44,6 +44,9 @@ const tagsResult = {
 
 {
   const html = helpers.renderAssistantTravelResults([searchResult]);
+  assert.doesNotMatch(html, /道旅|RollingGo/);
+  assert.match(html, /奢隐参考/);
+  assert.match(html, /奢隐 · 酒店参考/);
   assert.match(html, /杭州示例酒店/);
   assert.match(html, /¥395/);
   assert.match(html, /查看房型并预订/);
@@ -113,6 +116,8 @@ const tagsResult = {
     }],
   };
   const html = helpers.renderAssistantTravelResults([rateResult]);
+  assert.doesNotMatch(html, /道旅|RollingGo/);
+  assert.match(html, /奢隐 · 房型参考/);
   assert.match(html, /豪华大床房/);
   assert.match(html, /¥480\.5/);
   assert.match(html, /含双早/);

@@ -1778,7 +1778,7 @@ function travelImageMarkup(hotel){
   const image=travelSafeImageUrl(hotel?.image_url||hotel?.imageUrl||(Array.isArray(hotel?.images)?hotel.images[0]:''));
   const initial=Array.from(String(hotel?.name||'酒').trim())[0]||'酒';
   const star=travelStars(hotel?.star_rating);
-  return `<div class="travel-media"><div class="travel-media-fallback" aria-hidden="true">${escapeHtml(initial)}</div>${image?`<img data-travel-image src="${escapeHtml(image)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${star?`<span class="travel-star">${escapeHtml(star)}</span>`:''}<span class="travel-media-badge">道旅参考</span></div>`;
+  return `<div class="travel-media"><div class="travel-media-fallback" aria-hidden="true">${escapeHtml(initial)}</div>${image?`<img data-travel-image src="${escapeHtml(image)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${star?`<span class="travel-star">${escapeHtml(star)}</span>`:''}<span class="travel-media-badge">奢隐参考</span></div>`;
 }
 function travelBookButton(url,label='查看房型并预订'){
   const safe=travelSafeUrl(url);
@@ -1803,9 +1803,9 @@ function travelSearchBoard(result){
   const rooms=Number(query.rooms)>1?`${Number(query.rooms)} 间`:'';
   const tags=Array.isArray(query.required_tags)&&query.required_tags.length?`标签：${query.required_tags.slice(0,2).join('、')}`:'';
   const summary=[query.destination,dates,[guests,rooms].filter(Boolean).join(' '),tags].filter(Boolean).join(' · ');
-  const provider=result.provider==='rollinggo'?'道旅':String(result.provider||'道旅');
+  const provider='奢隐';
   const retrieved=travelTime(result.retrieved_at);
-  return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 酒店参考</strong><span>${escapeHtml(summary||'实时酒店搜索')}</span></div><span class="travel-live">${result.live?'实时':'离线'}${retrieved?` · ${escapeHtml(retrieved)}`:''}</span></div>${hotels.length?`<div class="travel-scroll">${hotels.map(travelHotelCard).join('')}</div>`:`<div class="travel-empty">没有找到符合条件的酒店，可以让我放宽日期、预算或星级再试。</div>`}${result.next_page_token?'<p class="travel-hint">可对 AI 说“换一批”继续看更多酒店。</p>':''}${result.warning?`<p class="travel-warning">${escapeHtml(result.warning)}</p>`:''}<p class="travel-foot">参考首晚起价，最终以道旅锁价和下单页为准。</p></section>`;
+  return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 酒店参考</strong><span>${escapeHtml(summary||'实时酒店搜索')}</span></div><span class="travel-live">${result.live?'实时':'离线'}${retrieved?` · ${escapeHtml(retrieved)}`:''}</span></div>${hotels.length?`<div class="travel-scroll">${hotels.map(travelHotelCard).join('')}</div>`:`<div class="travel-empty">没有找到符合条件的酒店，可以让我放宽日期、预算或星级再试。</div>`}${result.next_page_token?'<p class="travel-hint">可对 AI 说“换一批”继续看更多酒店。</p>':''}${result.warning?`<p class="travel-warning">${escapeHtml(result.warning)}</p>`:''}<p class="travel-foot">参考首晚起价，最终以奢隐锁价和下单页为准。</p></section>`;
 }
 function travelRateCard(rate,bookingUrl){
   const roomName=String(rate?.room_name||'房型');
@@ -1813,7 +1813,7 @@ function travelRateCard(rate,bookingUrl){
   const sub=[rate?.meal_plan,rate?.cancel_policy,rate?.bed_type].map(item=>String(item||'').trim()).filter(Boolean);
   const roomSize=rate?.room_info?.size?`${rate.room_info.size}㎡`:'';
   const amount=Number(rate?.average_price);
-  const priceText=Number.isFinite(amount)?travelMoney(amount,rate?.currency):'以道旅页面为准';
+  const priceText=Number.isFinite(amount)?travelMoney(amount,rate?.currency):'以奢隐页面为准';
   return `<article class="travel-card travel-rate-card"><div class="travel-card-body"><div class="travel-rate-head"><span class="travel-pill">房型报价</span>${rate?.is_on_request?'<span class="travel-pill warn">需人工确认</span>':''}</div><h4 title="${escapeHtml(planName||roomName)}">${escapeHtml(roomName)}</h4><p class="travel-rate-sub">${escapeHtml(sub.join(' · ')||'餐食与退改以下单页为准')}</p><div class="travel-price-row"><div><b>${escapeHtml(priceText)}</b>${Number.isFinite(amount)?'<span>/晚</span>':''}</div><em>参考均价</em></div>${roomSize?`<p class="travel-room-meta">${escapeHtml(roomSize)}</p>`:''}${travelBookButton(bookingUrl,'查看房型并预订')}</div></article>`;
 }
 function travelMealLabel(value){
@@ -1831,9 +1831,9 @@ function travelRateBoard(result){
   const checkOut=travelMonthDay(result.check_out);
   const dates=checkIn&&checkOut?`${checkIn}—${checkOut}`:'';
   const filters=[result.meal_type_filter?`餐食 ${travelMealLabel(result.meal_type_filter)}`:'',result.cancelable_filter?`退改 ${travelCancelLabel(result.cancelable_filter)}`:''].filter(Boolean).join(' · ');
-  const provider=result.provider==='rollinggo'?'道旅':String(result.provider||'道旅');
+  const provider='奢隐';
   const retrieved=travelTime(result.retrieved_at);
-  return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 房型参考</strong><span>${escapeHtml([result.hotel_name,dates,filters].filter(Boolean).join(' · ')||'实时房型报价')}</span></div><span class="travel-live">${result.live?'实时':'离线'}${retrieved?` · ${escapeHtml(retrieved)}`:''}</span></div>${rates.length?`<div class="travel-scroll">${rates.map(rate=>travelRateCard(rate,result.booking_url)).join('')}</div>`:`<div class="travel-empty">这家酒店暂时没有返回可售房型，可以换日期或酒店再试。</div>`}${allRates.length>rates.length?`<p class="travel-hint">还有 ${allRates.length-rates.length} 个房型，可以让我继续筛选。</p>`:''}${result.warning?`<p class="travel-warning">${escapeHtml(result.warning)}</p>`:''}<p class="travel-foot">参考均价/晚，最终以道旅锁价和下单页为准。</p></section>`;
+  return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 房型参考</strong><span>${escapeHtml([result.hotel_name,dates,filters].filter(Boolean).join(' · ')||'实时房型报价')}</span></div><span class="travel-live">${result.live?'实时':'离线'}${retrieved?` · ${escapeHtml(retrieved)}`:''}</span></div>${rates.length?`<div class="travel-scroll">${rates.map(rate=>travelRateCard(rate,result.booking_url)).join('')}</div>`:`<div class="travel-empty">这家酒店暂时没有返回可售房型，可以换日期或酒店再试。</div>`}${allRates.length>rates.length?`<p class="travel-hint">还有 ${allRates.length-rates.length} 个房型，可以让我继续筛选。</p>`:''}${result.warning?`<p class="travel-warning">${escapeHtml(result.warning)}</p>`:''}<p class="travel-foot">参考均价/晚，最终以奢隐锁价和下单页为准。</p></section>`;
 }
 function travelStaticBoard(result){
   const hotel=result.hotel&&typeof result.hotel==='object'?result.hotel:{};
@@ -1847,7 +1847,7 @@ function travelStaticBoard(result){
     hotel.address?['地址',String(hotel.address)]:null,
   ].filter(Boolean);
   const extra=Array.isArray(policy.extraInfoList)?policy.extraInfoList.filter(item=>item&&(item.description||item.value)).slice(0,4):[];
-  const provider=result.provider==='rollinggo'?'道旅':String(result.provider||'道旅');
+  const provider='奢隐';
   const retrieved=travelTime(result.retrieved_at);
   const name=String(hotel.name||'酒店资料');
   return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 酒店资料</strong><span>设施、政策、位置与联系方式</span></div><span class="travel-live">${result.live?'实时':'离线'}${retrieved?` · ${escapeHtml(retrieved)}`:''}</span></div><div class="travel-info-card"><div class="travel-info-head"><div>${hotel.brand?`<span class="travel-brand">${escapeHtml(String(hotel.brand))}</span>`:''}<h4>${escapeHtml(name)}</h4></div>${travelStars(hotel.star_rating)?`<span class="travel-star travel-star-inline">${escapeHtml(travelStars(hotel.star_rating))}</span>`:''}</div>${hotel.address?`<p class="travel-location" title="${escapeHtml(String(hotel.address))}">${escapeHtml(String(hotel.address))}</p>`:''}${info.length?`<div class="travel-info-grid">${info.map(([label,value])=>`<div><span>${label}</span><b>${escapeHtml(value)}</b></div>`).join('')}</div>`:''}${Array.isArray(hotel.facilities)&&hotel.facilities.length?`<div class="travel-facilities">${travelChips(hotel.facilities,10)}</div>`:''}${extra.length?`<ul class="travel-policy-list">${extra.map(item=>`<li>${item.description?`<b>${escapeHtml(String(item.description))}</b> `:''}${escapeHtml(String(item.value||''))}</li>`).join('')}</ul>`:''}${travelBookButton(hotel.booking_url)}</div><p class="travel-foot">静态资料不含实时房价和库存。</p></section>`;
@@ -1862,8 +1862,8 @@ function travelTagsBoard(result){
     if(!groups.has(category))groups.set(category,[]);
     groups.get(category).push(name);
   }
-  const provider=result.provider==='rollinggo'?'道旅':String(result.provider||'道旅');
-  return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 筛选标签</strong><span>可用于免费 WiFi、品牌偏好等酒店筛选</span></div><span class="travel-live">只读</span></div>${groups.size?`<div class="travel-tag-board">${Array.from(groups.entries()).map(([category,names])=>`<div class="travel-tag-group"><b>${escapeHtml(category)}</b><div class="travel-tags">${names.map(name=>`<span>${escapeHtml(name)}</span>`).join('')}</div></div>`).join('')}</div>`:'<div class="travel-empty">暂无可用筛选标签</div>'}<p class="travel-foot">标签仅用于筛选酒店，具体以道旅返回为准。</p></section>`;
+  const provider='奢隐';
+  return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 筛选标签</strong><span>可用于免费 WiFi、品牌偏好等酒店筛选</span></div><span class="travel-live">只读</span></div>${groups.size?`<div class="travel-tag-board">${Array.from(groups.entries()).map(([category,names])=>`<div class="travel-tag-group"><b>${escapeHtml(category)}</b><div class="travel-tags">${names.map(name=>`<span>${escapeHtml(name)}</span>`).join('')}</div></div>`).join('')}</div>`:'<div class="travel-empty">暂无可用筛选标签</div>'}<p class="travel-foot">标签仅用于筛选酒店，具体以奢隐返回为准。</p></section>`;
 }
 function renderAssistantTravelResults(results){
   if(!Array.isArray(results)||!results.length)return '';
@@ -1886,7 +1886,7 @@ function renderAssistantTravelResults(results){
     else if(kind==='hotel_static_info')parts.push(travelStaticBoard(result));
     else parts.push(travelTagsBoard(result));
   }
-  return parts.length?`<div class="assistant-travel" aria-label="道旅酒店卡片">${parts.join('')}</div>`:'';
+  return parts.length?`<div class="assistant-travel" aria-label="奢隐酒店卡片">${parts.join('')}</div>`:'';
 }
 function bindAssistantTravelImages(root){
   if(!root)return;

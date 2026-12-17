@@ -29,10 +29,10 @@ function getTravelProviderInstance(): TravelProvider {
 
 const travelPromptRules = travelSearchEnabled
   ? [
-    '已配置 RollingGo（道旅）酒店实时查询（只读）。用户询问当前酒店、房态、参考价、房型、设施、政策或需要比价时，必须调用 search_travel_hotels（酒店候选和参考起价）、get_travel_hotel_tags（筛选标签）、get_travel_hotel_info（无价格静态资料）或 get_travel_hotel_rates（指定酒店房型参考价）。不得凭记忆或旧知识编造实时价格、库存、房型或预订结果。',
-    'search_travel_hotels 的日期可以省略；省略时道旅默认明天入住 1 晚、2 位成人。只有用户明确没有给出日期时才可省略，回答必须说明使用了这个默认口径。只有用户明确要求“换一批/下一页”才传 next_page_token。实时结果为零时如实说明，不要用知识库中的旧内容冒充实时结果。',
+    '已配置奢隐酒店实时查询（只读）。用户询问当前酒店、房态、参考价、房型、设施、政策或需要比价时，必须调用 search_travel_hotels（酒店候选和参考起价）、get_travel_hotel_tags（筛选标签）、get_travel_hotel_info（无价格静态资料）或 get_travel_hotel_rates（指定酒店房型参考价）。不得凭记忆或旧知识编造实时价格、库存、房型或预订结果。',
+    'search_travel_hotels 的日期可以省略；省略时奢隐默认明天入住 1 晚、2 位成人。只有用户明确没有给出日期时才可省略，回答必须说明使用了这个默认口径。只有用户明确要求“换一批/下一页”才传 next_page_token。实时结果为零时如实说明，不要用知识库中的旧内容冒充实时结果。',
     '查询酒店设施、政策、位置、电话、图片等不需要日期的资料时，调用 get_travel_hotel_info，不要误用 get_travel_hotel_rates。房型查询使用 get_travel_hotel_rates，并用 meal_type / cancelable 表达含早、免费取消等筛选条件；需要标签条件时先调用 get_travel_hotel_tags，再用 required_tags / preferred_brands 组合到 search_travel_hotels。',
-    '回答必须说明：来源为 RollingGo（道旅）、查询时间、价格为参考价、最终以官方锁价/下单页为准；如结果带有 bookingUrl，可直接给出原始 URL 文本供用户自行预订，不要使用 Markdown 链接语法。跳转版只能在道旅 H5 下单、付款、查单和申请取消；本系统不创建或修改订单。旅行查询结果不得当成订单、GMV、成本、收款、返佣或供应商付款，也不得用于经营统计；不得调用任何旅行工具的写操作。',
+    '回答必须说明：来源为奢隐、查询时间、价格为参考价、最终以官方锁价/下单页为准；如结果带有 bookingUrl，界面会用卡片按钮打开奢隐预订页，回答不要输出原始 URL、域名或 Markdown 链接。跳转版只能在奢隐 H5 下单、付款、查单和申请取消；本系统不创建或修改订单。旅行查询结果不得当成订单、GMV、成本、收款、返佣或供应商付款，也不得用于经营统计；不得调用任何旅行工具的写操作。',
     '如果本次上下文提供 recent_travel_search 且用户明确要求“换一批/下一页”，沿用它的 query 条件并把 next_page_token 原样传给 search_travel_hotels；next_page_token 为 null 时说明已展示完毕，不要重新搜索第一页。',
     '工具返回的结构化酒店、房型或标签结果会在界面以卡片展示；回答只需简洁说明推荐结论、日期口径、来源和参考价性质，不要逐条重复所有卡片内容。',
   ]
@@ -358,7 +358,7 @@ if (travelSearchEnabled) {
     type: 'function',
     function: {
       name: 'get_travel_hotel_tags',
-      description: '获取道旅酒店搜索可用的筛选标签（只读）。当用户提到免费 WiFi、亲子、品牌偏好等条件，或需要用 required_tags / preferred_brands 做筛选时，先调用它读取可用标签。',
+      description: '获取奢隐酒店搜索可用的筛选标签（只读）。当用户提到免费 WiFi、亲子、品牌偏好等条件，或需要用 required_tags / preferred_brands 做筛选时，先调用它读取可用标签。',
       parameters: { type: 'object', additionalProperties: false, properties: {} },
     },
   });
@@ -366,7 +366,7 @@ if (travelSearchEnabled) {
     type: 'function',
     function: {
       name: 'search_travel_hotels',
-      description: '使用已配置的 RollingGo（道旅）酒店供应商实时搜索酒店候选和参考起价（只读）。仅在用户明确询问当前酒店、房态、价格、比价或需要最新酒店推荐时调用。日期可省略，省略时道旅默认明天入住 1 晚、2 位成人；回答必须说明该默认口径。返回的 price 是参考价，不是锁定价格；booking_url 供用户自行预订。不能用返回结果创建订单，或写入 GMV、成本、收款、返佣、供应商付款状态。',
+      description: '使用已配置的奢隐酒店供应商实时搜索酒店候选和参考起价（只读）。仅在用户明确询问当前酒店、房态、价格、比价或需要最新酒店推荐时调用。日期可省略，省略时奢隐默认明天入住 1 晚、2 位成人；回答必须说明该默认口径。返回的 price 是参考价，不是锁定价格；booking_url 仅供界面渲染预订按钮，回答不要输出原始 URL。不能用返回结果创建订单，或写入 GMV、成本、收款、返佣、供应商付款状态。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -374,7 +374,7 @@ if (travelSearchEnabled) {
         properties: {
           destination: { type: 'string', description: '城市、景点、机场、火车站、地铁站、区县或具体酒店名称' },
           place_type: { type: 'string', enum: ['城市', '景点', '机场', '火车站', '地铁站', '酒店', '区/县', '详细地址'], description: '地点类型，默认城市' },
-          check_in: { type: 'string', description: '入住日期，格式 YYYY-MM-DD；可省略，省略时使用道旅默认日期' },
+          check_in: { type: 'string', description: '入住日期，格式 YYYY-MM-DD；可省略，省略时使用奢隐默认日期' },
           check_out: { type: 'string', description: '退房日期，格式 YYYY-MM-DD；必须和入住日期同时提供或同时省略' },
           guests: { type: 'integer', description: '每间房成人数，默认 2' },
           rooms: { type: 'integer', description: '房间数，默认 1' },
@@ -409,7 +409,7 @@ if (travelSearchEnabled) {
     type: 'function',
     function: {
       name: 'get_travel_hotel_rates',
-      description: '使用 RollingGo（道旅）查询指定酒店在指定日期的房型套餐、参考均价、早餐和取消政策（只读）。hotel_id 必须来自 search_travel_hotels 的结果。可按 meal_type 和 cancelable 筛选。返回的 average_price 是参考均价，不是锁定价；不能创建订单或修改账务。',
+      description: '使用奢隐查询指定酒店在指定日期的房型套餐、参考均价、早餐和取消政策（只读）。hotel_id 必须来自 search_travel_hotels 的结果。可按 meal_type 和 cancelable 筛选。返回的 average_price 是参考均价，不是锁定价；不能创建订单或修改账务。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -912,7 +912,7 @@ function buildTravelSearchRequest(args: Record<string, unknown>): TravelSearchRe
   const destination = String(args.destination || '').trim().slice(0, 120);
   if (!destination) throw new Error('请提供酒店目的地');
   const stay = travelStayFromArgs(args, false);
-  if (stay.nights > 28) throw new Error('RollingGo 搜索一次最多查询 28 晚');
+  if (stay.nights > 28) throw new Error('奢隐搜索一次最多查询 28 晚');
   const placeType = String(args.place_type || '城市').trim();
   if (!travelPlaceTypes.has(placeType)) throw new Error('不支持的地点类型');
   const request: TravelSearchRequest = {
@@ -953,7 +953,7 @@ function buildTravelRateRequest(args: Record<string, unknown>): { hotelId: strin
   const hotelId = String(args.hotel_id || '').trim();
   if (!hotelId) throw new Error('请提供酒店 ID');
   const stay = travelStayFromArgs(args);
-  if (stay.nights > 30) throw new Error('RollingGo 房型查询一次最多查询 30 晚');
+  if (stay.nights > 30) throw new Error('奢隐房型查询一次最多查询 30 晚');
   const request: TravelSearchRequest = {
     destination: hotelId,
     checkIn: stay.checkIn,
@@ -1029,11 +1029,10 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
 
   if (toolName === 'get_travel_hotel_tags') {
     const result = await getTravelProviderInstance().getHotelSearchTags();
-    if (!result.ok) throw new Error(result.warning || 'RollingGo 标签查询失败');
+    if (!result.ok) throw new Error(result.warning || '奢隐标签查询失败');
     return {
       travel_reference: {
         kind: 'hotel_search_tags',
-        provider: result.provider,
         live: result.live,
         retrieved_at: result.retrievedAt,
         tags: result.data || [],
@@ -1046,11 +1045,10 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
   if (toolName === 'search_travel_hotels') {
     const request = buildTravelSearchRequest(args);
     const result = await getTravelProviderInstance().searchHotels(request);
-    if (!result.ok) throw new Error(result.warning || 'RollingGo 酒店查询失败');
+    if (!result.ok) throw new Error(result.warning || '奢隐酒店查询失败');
     return {
       travel_reference: {
         kind: 'hotel_reference_search',
-        provider: result.provider,
         live: result.live,
         retrieved_at: result.retrievedAt,
         query: {
@@ -1068,7 +1066,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
           distance_meters: request.distanceInMeters ?? null,
         },
         date_defaulted: !(request.checkIn && request.checkOut),
-        date_note: request.checkIn && request.checkOut ? undefined : '未指定日期时道旅默认明天入住1晚、2位成人',
+        date_note: request.checkIn && request.checkOut ? undefined : '未指定日期时奢隐默认明天入住1晚、2位成人',
         hotels: (result.data || []).map((hotel) => ({
           hotel_id: hotel.providerHotelId,
           name: hotel.name,
@@ -1090,7 +1088,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
         })),
         next_page_token: result.page?.nextPageToken ?? null,
         warning: result.warning || '',
-        price_note: '以上为 RollingGo 实时搜索返回的参考价，不是锁定价；最终以官方锁价和下单页为准。不得写入订单、GMV、成本或收款。',
+        price_note: '以上为奢隐实时搜索返回的参考价，不是锁定价；最终以官方锁价和下单页为准。不得写入订单、GMV、成本或收款。',
       },
     };
   }
@@ -1098,13 +1096,12 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
   if (toolName === 'get_travel_hotel_info') {
     const { identifier, categories } = buildTravelStaticRequest(args);
     const result = await getTravelProviderInstance().getHotelStaticInfo(identifier, categories);
-    if (!result.ok) throw new Error(result.warning || 'RollingGo 酒店资料查询失败');
+    if (!result.ok) throw new Error(result.warning || '奢隐酒店资料查询失败');
     const hotel = result.data;
-    if (!hotel) throw new Error('RollingGo 未返回酒店资料');
+    if (!hotel) throw new Error('奢隐未返回酒店资料');
     return {
       travel_reference: {
         kind: 'hotel_static_info',
-        provider: result.provider,
         live: result.live,
         retrieved_at: result.retrievedAt,
         hotel: {
@@ -1137,13 +1134,12 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
   if (toolName === 'get_travel_hotel_rates') {
     const { hotelId, request } = buildTravelRateRequest(args);
     const result = await getTravelProviderInstance().checkAvailability(hotelId, request);
-    if (!result.ok) throw new Error(result.warning || 'RollingGo 房型查询失败');
+    if (!result.ok) throw new Error(result.warning || '奢隐房型查询失败');
     const rates = result.data || [];
     const shown = rates.slice(0, 20);
     return {
       travel_reference: {
         kind: 'hotel_rate_plans',
-        provider: result.provider,
         live: result.live,
         retrieved_at: result.retrievedAt,
         hotel_id: hotelId,
@@ -1629,7 +1625,7 @@ Deno.serve(async (request) => {
             finalData = { ...finalData, answer: '已生成草稿。请核对下方识别结果，点击“填入对应表单”，最终由你手动保存。' };
           }
           if (!String(finalData.answer || '').trim() && travelResults.length) {
-            finalData = { ...finalData, answer: '已查询到酒店参考结果，请查看卡片；价格以道旅锁价和下单页为准。' };
+            finalData = { ...finalData, answer: '已查询到酒店参考结果，请查看卡片；价格以奢隐锁价和下单页为准。' };
           }
           if (draft && typeof finalData.answer === 'string') {
             finalData = { ...finalData, answer: rewriteDraftSaveClaim(finalData.answer) };
