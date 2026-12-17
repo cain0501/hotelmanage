@@ -7,8 +7,8 @@
  * or booking results.
  *
  * Current implementation status:
- * - RollingGo API Key mode (redirect mode) is read-only: search, static hotel
- *   information, and live room-rate lookup.
+ * - RollingGo API Key mode (redirect mode) is read-only: search, search tags,
+ *   static hotel information, and live room-rate lookup.
  * - Price lock, booking, order lookup and cancellation need the RollingGo
  *   OAuth closed-loop agreement and are intentionally left disabled.
  */
@@ -29,6 +29,25 @@ export type TravelSearchRequest = {
   nextPageToken?: string;
   starRatings?: number[];
   maxPricePerNight?: number;
+  /** Optional search tags returned by getHotelSearchTags. */
+  requiredTags?: string[];
+  preferredBrands?: string[];
+  distanceInMeters?: number;
+  /** Rate-detail filters. Standard Dida enums or Chinese aliases are accepted by the adapter. */
+  mealType?: string;
+  cancelable?: string;
+};
+
+export type TravelSearchTag = {
+  name: string;
+  category?: string;
+};
+
+export type TravelPolicyInfo = {
+  description?: string;
+  checkinFrom?: string;
+  checkoutTo?: string;
+  extraInfoList?: Array<{ type?: string; description?: string; value?: string }>;
 };
 
 export type TravelReferencePrice = {
@@ -72,6 +91,8 @@ export type TravelHotel = {
   description?: string;
   phone?: string;
   businessDistrict?: string;
+  policy?: TravelPolicyInfo;
+  images?: string[];
   referencePrice?: TravelReferencePrice;
 };
 
@@ -120,6 +141,7 @@ export type TravelProviderResult<T> = {
   warning?: string;
   requestId?: string;
   retrievedAt: string;
+  usageGuide?: { tagUsage?: string; exampleRequest?: string };
   page?: {
     nextPageToken?: string | null;
     size?: number;
@@ -128,7 +150,8 @@ export type TravelProviderResult<T> = {
 
 export interface TravelProvider {
   searchHotels(request: TravelSearchRequest): Promise<TravelProviderResult<TravelHotel[]>>;
-  getHotelDetail(providerHotelId: string): Promise<TravelProviderResult<TravelHotel>>;
+  getHotelSearchTags(): Promise<TravelProviderResult<TravelSearchTag[]>>;
+  getHotelStaticInfo(providerHotelId: string, categories?: string[]): Promise<TravelProviderResult<TravelHotel>>;
   checkAvailability(providerHotelId: string, request: TravelSearchRequest): Promise<TravelProviderResult<TravelRate[]>>;
   confirmPrice(providerRateId: string): Promise<TravelProviderResult<TravelRate>>;
   createBooking(providerRateId: string, guest: Record<string, unknown>): Promise<TravelProviderResult<TravelBooking>>;
@@ -163,7 +186,8 @@ export class UnavailableTravelProvider implements TravelProvider {
   }
 
   searchHotels(_request: TravelSearchRequest) { return Promise.resolve(this.failed<TravelHotel[]>()); }
-  getHotelDetail(_providerHotelId: string) { return Promise.resolve(this.failed<TravelHotel>()); }
+  getHotelSearchTags() { return Promise.resolve(this.failed<TravelSearchTag[]>()); }
+  getHotelStaticInfo(_providerHotelId: string, _categories?: string[]) { return Promise.resolve(this.failed<TravelHotel>()); }
   checkAvailability(_providerHotelId: string, _request: TravelSearchRequest) { return Promise.resolve(this.failed<TravelRate[]>()); }
   confirmPrice(_providerRateId: string) { return Promise.resolve(this.failed<TravelRate>()); }
   createBooking(_providerRateId: string, _guest: Record<string, unknown>) { return Promise.resolve(this.failed<TravelBooking>()); }
@@ -205,6 +229,13 @@ function cleanTimeout(value: string | undefined): number | undefined {
   return Math.min(60000, Math.max(2000, Math.trunc(parsed)));
 }
 
+/** Dida documents a QPS quota of 5. Keep our own client below that ceiling. */
+function cleanQps(value: string | undefined): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 5;
+  return Math.min(5, Math.max(0.1, parsed));
+}
+
 export function createTravelProvider(env: EnvReader = runtimeEnv): TravelProvider {
   const provider = normalizedProvider(env);
   if (!provider || provider === 'unconfigured') return new UnavailableTravelProvider();
@@ -223,6 +254,7 @@ export function createTravelProvider(env: EnvReader = runtimeEnv): TravelProvide
       mcpUrl: env('ROLLINGGO_MCP_URL') || undefined,
       timeoutMs: cleanTimeout(env('ROLLINGGO_TIMEOUT_MS')),
       protocolVersion: env('ROLLINGGO_MCP_PROTOCOL_VERSION') || undefined,
+      rateLimitQps: cleanQps(env('ROLLINGGO_QPS')),
     });
   }
 

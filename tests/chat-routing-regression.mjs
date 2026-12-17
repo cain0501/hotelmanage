@@ -21,7 +21,9 @@ const ALL_TOOLS = [
   'search_knowledge',
   'draft_memory',
   'draft_accounting',
+  'get_travel_hotel_tags',
   'search_travel_hotels',
+  'get_travel_hotel_info',
   'get_travel_hotel_rates',
   'get_active_draft',
   'update_active_draft',
@@ -160,12 +162,25 @@ function assertNoTools(result, names, message) {
 {
   const enabled = route({ text: '厦门W酒店今天多少钱？', travelEnabled: true });
   assert.deepEqual(enabled.intents, ['travel']);
-  assert.deepEqual(enabled.toolNames.sort(), ['get_travel_hotel_rates', 'search_travel_hotels'].sort());
+  assert.deepEqual(enabled.toolNames.sort(), ['get_travel_hotel_rates', 'get_travel_hotel_tags', 'get_travel_hotel_info', 'search_travel_hotels'].sort());
   assert.equal(enabled.includeMaterials, false);
 
   const disabled = route({ text: '厦门W酒店今天多少钱？', travelEnabled: false, availableToolNames: ALL_TOOLS });
   assert.equal(disabled.toolNames.includes('search_travel_hotels'), false);
   assert.equal(disabled.toolNames.includes('get_travel_hotel_rates'), false);
+  assert.equal(disabled.toolNames.includes('get_travel_hotel_info'), false);
+  assert.equal(disabled.toolNames.includes('get_travel_hotel_tags'), false);
+}
+
+{
+  const nearby = route({ text: '杭州西溪湿地附近酒店', travelEnabled: true });
+  assert.deepEqual(nearby.intents, ['travel']);
+  const facilities = route({ text: '北京王府井希尔顿酒店有停车场吗？', travelEnabled: true });
+  assert.deepEqual(facilities.intents, ['travel']);
+  assert.ok(facilities.toolNames.includes('get_travel_hotel_info'));
+  const nextBatch = route({ text: '换一批', travelEnabled: true });
+  assert.deepEqual(nextBatch.intents, ['travel']);
+  assert.ok(nextBatch.toolNames.includes('search_travel_hotels'));
 }
 
 {

@@ -1715,6 +1715,13 @@ function renderAssistantQueryResults(results){
   }).join('');
 }
 
+function linkifyAssistantText(value){
+  return escapeHtml(String(value||'')).replace(/https?:\/\/[^\s<>"']+/g,(match)=>{
+    const trailing=(match.match(/[.,;:!?)，。；：！？]+$/)||[''])[0];
+    const url=trailing?match.slice(0,-trailing.length):match;
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${trailing}`;
+  });
+}
 function renderAssistantFeedback(message){
   if(!message||message.role!=='assistant'||!message.id)return '';
   const metadata=assistantMessageMetadata(message),feedback=metadata.feedback&&typeof metadata.feedback==='object'?metadata.feedback:{};
@@ -1732,11 +1739,11 @@ function renderAssistantConversation(){
       const summary=analysis.summary||{};
       const typeText=analysis.type==='hotel'?'酒店':analysis.type==='flight'?'机票':'酒店 + 机票';
       const scope=`${analysis.scopeLabel||'全部数据'} · ${analysis.dateFieldLabel||'下单日期'} · ${typeText}${analysis.condition?` · ${analysis.condition}`:''}`;
-      return `<article class="assistant-message assistant assistant-analysis"><small>AI · ${created} · 确定性工具</small><p>${escapeHtml(message.content||analysis.answer||'统计已完成。')}</p><div class="assistant-analysis-metrics"><div><span>订单数</span><b>${Number(summary.orders||0)}</b></div><div><span>GMV</span><b>${compactCurrency(summary.gmv||0)}</b></div><div><span>房晚</span><b>${Number(summary.roomNights||0)}</b></div><div><span>订单利润</span><b>${compactCurrency(summary.profit||0)}</b></div></div><div class="assistant-analysis-scope">统计口径：${escapeHtml(scope)}</div>${renderAssistantFeedback(message)}</article>`;
+      return `<article class="assistant-message assistant assistant-analysis"><small>AI · ${created} · 确定性工具</small><p>${linkifyAssistantText(message.content||analysis.answer||'统计已完成。')}</p><div class="assistant-analysis-metrics"><div><span>订单数</span><b>${Number(summary.orders||0)}</b></div><div><span>GMV</span><b>${compactCurrency(summary.gmv||0)}</b></div><div><span>房晚</span><b>${Number(summary.roomNights||0)}</b></div><div><span>订单利润</span><b>${compactCurrency(summary.profit||0)}</b></div></div><div class="assistant-analysis-scope">统计口径：${escapeHtml(scope)}</div>${renderAssistantFeedback(message)}</article>`;
     }
     const sources=Array.isArray(metadata.knowledge_sources)?metadata.knowledge_sources:[];
     const queryResults=message.role==='assistant'?renderAssistantQueryResults(metadata.query_results):'';
-    return `<article class="assistant-message ${message.role==='user'?'user':'assistant'}"><small>${message.role==='user'?'你':'AI'} · ${created}</small><p>${escapeHtml(message.content||'')}</p>${queryResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
+    return `<article class="assistant-message ${message.role==='user'?'user':'assistant'}"><small>${message.role==='user'?'你':'AI'} · ${created}</small><p>${linkifyAssistantText(message.content||'')}</p>${queryResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
   }).join(''):'<div class="assistant-message empty">当前会话会记住日期口径、筛选条件和已确认的业务规则。</div>';
   panel.scrollTop=panel.scrollHeight;
 }

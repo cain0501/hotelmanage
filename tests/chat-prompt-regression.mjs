@@ -26,7 +26,7 @@ const ALL_TOOLS = [
   'draft_data_change', 'summarize_business', 'get_order_detail', 'find_unpaid_orders',
   'find_supplier_payables', 'find_commission_outstanding', 'find_invoice_issues',
   'find_duplicate_orders', 'search_other_income', 'search_knowledge', 'draft_memory',
-  'draft_accounting', 'search_travel_hotels', 'get_travel_hotel_rates',
+  'draft_accounting', 'get_travel_hotel_tags', 'search_travel_hotels', 'get_travel_hotel_info', 'get_travel_hotel_rates',
   'get_active_draft', 'update_active_draft', 'discard_active_draft',
 ];
 const promptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ availableToolNames: ALL_TOOLS, ...input }));

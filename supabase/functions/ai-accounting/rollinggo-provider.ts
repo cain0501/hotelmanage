@@ -5,9 +5,10 @@
  *   searchHotels, getHotelDetail, getHotelStaticInfo, getHotelSearchTags.
  *
  * The neutral TravelProvider interface maps them as follows:
- *   searchHotels       -> RollingGo searchHotels
- *   getHotelDetail     -> RollingGo getHotelStaticInfo (hotel profile)
- *   checkAvailability  -> RollingGo getHotelDetail (room plans and reference rates)
+ *   searchHotels        -> RollingGo searchHotels
+ *   getHotelSearchTags  -> RollingGo getHotelSearchTags
+ *   getHotelStaticInfo  -> RollingGo getHotelStaticInfo (hotel profile, no dates required)
+ *   checkAvailability   -> RollingGo getHotelDetail (room plans and reference rates)
  *
  * Price lock, booking, order lookup and cancellation require the OAuth
  * closed-loop agreement. They intentionally return a clear disabled result so
@@ -24,6 +25,7 @@ import type {
   TravelReferencePrice,
   TravelRoomInfo,
   TravelSearchRequest,
+  TravelSearchTag,
 } from './travel-provider.ts';
 import { McpHttpClient } from './mcp-http-client.ts';
 import type { McpToolCallResult } from './mcp-http-client.ts';
@@ -33,6 +35,7 @@ export type RollingGoTravelProviderOptions = {
   mcpUrl?: string;
   timeoutMs?: number;
   protocolVersion?: string;
+  rateLimitQps?: number;
   fetchImpl?: typeof fetch;
   now?: () => Date;
 };
@@ -42,6 +45,7 @@ const DEFAULT_MCP_URL = 'https://mcp.rollinggo.cn/mcp';
 const READ_ONLY_WARNING = '当前 travel provider 只开放 RollingGo 跳转模式的只读查询；锁价、预订、订单和取消需要 OAuth 闭环授权，尚未启用。';
 const MAX_SEARCH_NIGHTS = 28;
 const MAX_SEARCH_SIZE = 10;
+const STATIC_CATEGORIES = ['basic', 'location', 'policy', 'facilities', 'images', 'tags'] as const;
 
 type Rec = Record<string, unknown>;
 
@@ -200,6 +204,7 @@ const mapSearchHotel = (item: Rec, capturedAt: string): TravelHotel | null => {
     bookingUrl: asString(item.bookingUrl),
     miniProgramInfo: mapMiniProgramInfo(item.miniProgramInfo),
     imageUrl: asString(item.imageUrl),
+    description: asString(item.description),
     referencePrice,
   };
 };
@@ -209,8 +214,23 @@ const mapStaticHotel = (payload: unknown, fallbackHotelId: string): TravelHotel 
   const info = isRecord(payload.hotelStaticInfo) ? payload.hotelStaticInfo : payload;
   const basic = isRecord(info.basic) ? info.basic : {};
   const location = isRecord(info.location) ? info.location : {};
+  const policyRaw = isRecord(info.policy) ? info.policy : {};
   const images = Array.isArray(info.images) ? info.images.filter(isRecord) : [];
   const image = images.find((item) => item.isDefault === true) || images[0];
+  const extraInfoList = Array.isArray(policyRaw.extraInfoList)
+    ? policyRaw.extraInfoList.filter(isRecord).map((item) => ({
+        type: asString(item.type),
+        description: asString(item.description),
+        value: asString(item.value),
+      })).filter((item) => item.type || item.description || item.value)
+    : undefined;
+  const policy = {
+    description: asString(policyRaw.description),
+    checkinFrom: asString(policyRaw.checkinFrom),
+    checkoutTo: asString(policyRaw.checkoutTo),
+    extraInfoList,
+  };
+  const imageUrls = images.map((item) => asString(item.url)).filter((item): item is string => Boolean(item));
 
   return {
     provider: PROVIDER,
@@ -229,6 +249,8 @@ const mapStaticHotel = (payload: unknown, fallbackHotelId: string): TravelHotel 
     businessDistrict: asString(location.businessDistrict),
     phone: asString(basic.phone),
     description: asString(basic.description),
+    policy: Object.values(policy).some((item) => item !== undefined) ? policy : undefined,
+    images: imageUrls.length ? imageUrls : undefined,
     imageUrl: image ? asString(image.url) : undefined,
     bookingUrl: asString(payload.bookingUrl),
   };
@@ -282,6 +304,8 @@ export class RollingGoTravelProvider implements TravelProvider {
   private readonly client: McpHttpClient;
   private readonly international: boolean;
   private readonly now: () => Date;
+  private readonly rateLimitQps: number;
+  private nextCallAt = 0;
 
   constructor(options: RollingGoTravelProviderOptions) {
     const apiKey = String(options.apiKey || '').trim().replace(/^Bearer\s+/i, '');
@@ -295,6 +319,8 @@ export class RollingGoTravelProvider implements TravelProvider {
     }
     this.international = /(^|\.)rollinggo\.ai$/i.test(host);
     this.now = options.now || (() => new Date());
+    const declaredQps = Number(options.rateLimitQps);
+    this.rateLimitQps = Number.isFinite(declaredQps) && declaredQps > 0 ? Math.min(5, declaredQps) : 0;
     this.client = new McpHttpClient({
       url: mcpUrl,
       headers: { Authorization: `Bearer ${apiKey}` },
@@ -313,6 +339,21 @@ export class RollingGoTravelProvider implements TravelProvider {
       warning: /^RollingGo/.test(message) ? message : `RollingGo 查询失败：${message}`,
       retrievedAt,
     };
+  }
+
+  /** Space supplier tool calls below the documented 5 QPS quota. */
+  private async throttle(): Promise<void> {
+    if (!this.rateLimitQps) return;
+    const interval = 1000 / this.rateLimitQps;
+    const now = Date.now();
+    const wait = Math.max(0, this.nextCallAt - now);
+    this.nextCallAt = Math.max(now, this.nextCallAt) + interval;
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+
+  private async callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult> {
+    await this.throttle();
+    return this.client.callTool(name, args);
   }
 
   private readOnly<T>(): TravelProviderResult<T> {
@@ -361,12 +402,22 @@ export class RollingGoTravelProvider implements TravelProvider {
       const values = request.starRatings.map(asNumber).filter((item): item is number => item !== undefined && item >= 0 && item <= 5);
       if (values.length) filterOptions.starRatings = values;
     }
+    if (request.distanceInMeters !== undefined) {
+      const distance = asNumber(request.distanceInMeters);
+      if (distance !== undefined && distance > 0) filterOptions.distanceInMeter = Math.min(50000, Math.max(1, Math.trunc(distance)));
+    }
     if (Object.keys(filterOptions).length) argumentsObject.filterOptions = filterOptions;
 
+    const hotelTags: Rec = {};
     if (request.maxPricePerNight !== undefined) {
       const maxPrice = asNumber(request.maxPricePerNight);
-      if (maxPrice !== undefined && maxPrice > 0) argumentsObject.hotelTags = { maxPricePerNight: maxPrice };
+      if (maxPrice !== undefined && maxPrice > 0) hotelTags.maxPricePerNight = maxPrice;
     }
+    const requiredTags = asStringArray(request.requiredTags);
+    if (requiredTags?.length) hotelTags.requiredTags = requiredTags.slice(0, 10);
+    const preferredBrands = asStringArray(request.preferredBrands);
+    if (preferredBrands?.length) hotelTags.preferredBrands = preferredBrands.slice(0, 10);
+    if (Object.keys(hotelTags).length) argumentsObject.hotelTags = hotelTags;
 
     argumentsObject.size = clampInt(request.limit, 5, 1, MAX_SEARCH_SIZE);
     if (request.nextPageToken) argumentsObject.nextPageToken = String(request.nextPageToken);
@@ -392,6 +443,12 @@ export class RollingGoTravelProvider implements TravelProvider {
     if (this.international && request.currency) {
       args.localeParam = { language: 'zh', currency: request.currency };
     }
+    const filter: Rec = {};
+    const mealType = request.mealType ? String(request.mealType).trim() : '';
+    const cancelable = request.cancelable ? String(request.cancelable).trim() : '';
+    if (mealType) filter.mealType = mealType;
+    if (cancelable) filter.cancelable = cancelable;
+    if (Object.keys(filter).length) args.filter = filter;
     return args;
   }
 
@@ -406,7 +463,7 @@ export class RollingGoTravelProvider implements TravelProvider {
   async searchHotels(request: TravelSearchRequest): Promise<TravelProviderResult<TravelHotel[]>> {
     const retrievedAt = this.now().toISOString();
     try {
-      const toolResult = await this.client.callTool('searchHotels', this.buildSearchArguments(request));
+      const toolResult = await this.callTool('searchHotels', this.buildSearchArguments(request));
       const payload = assertBusinessSuccess(extractToolPayload(toolResult));
       const hotels = hotelListFrom(payload).map((item) => mapSearchHotel(item, retrievedAt)).filter((item): item is TravelHotel => item !== null);
       const warnings: string[] = [];
@@ -434,13 +491,47 @@ export class RollingGoTravelProvider implements TravelProvider {
     }
   }
 
-  async getHotelDetail(providerHotelId: string): Promise<TravelProviderResult<TravelHotel>> {
+  async getHotelSearchTags(): Promise<TravelProviderResult<TravelSearchTag[]>> {
+    const retrievedAt = this.now().toISOString();
+    try {
+      const toolResult = await this.callTool('getHotelSearchTags', {});
+      const payload = assertBusinessSuccess(extractToolPayload(toolResult));
+      const tags = Array.isArray(payload.tags)
+        ? payload.tags.filter(isRecord).map((item) => ({
+            name: asString(item.name) || '',
+            category: asString(item.category),
+          })).filter((item) => item.name)
+        : [];
+      const usage = isRecord(payload.usageGuide) ? {
+        tagUsage: asString(payload.usageGuide.tagUsage),
+        exampleRequest: asString(payload.usageGuide.exampleRequest),
+      } : undefined;
+      return {
+        ok: true,
+        provider: PROVIDER,
+        live: true,
+        data: tags,
+        usageGuide: usage,
+        retrievedAt,
+      };
+    } catch (error) {
+      return this.failure<TravelSearchTag[]>(error, retrievedAt);
+    }
+  }
+
+  async getHotelStaticInfo(providerHotelId: string, categories?: string[]): Promise<TravelProviderResult<TravelHotel>> {
     const retrievedAt = this.now().toISOString();
     try {
       const args = this.hotelIdentifier(providerHotelId);
-      args.categories = ['basic', 'location', 'policy', 'facilities', 'tags', 'images'];
+      const allowed = new Set<string>(STATIC_CATEGORIES);
+      const requested = Array.isArray(categories)
+        ? categories.map((item) => String(item || '').trim()).filter((item) => allowed.has(item) || item === 'all')
+        : [];
+      args.categories = !requested.length || requested.includes('all')
+        ? [...STATIC_CATEGORIES]
+        : Array.from(new Set(requested));
       if (this.international) args.localeParam = { language: 'zh' };
-      const toolResult = await this.client.callTool('getHotelStaticInfo', args);
+      const toolResult = await this.callTool('getHotelStaticInfo', args);
       const payload = assertBusinessSuccess(extractToolPayload(toolResult));
       if (isRecord(payload) && payload.hotelStaticInfo === null) {
         throw new Error(asString(payload.message) || '未找到该酒店');
@@ -461,7 +552,7 @@ export class RollingGoTravelProvider implements TravelProvider {
     const retrievedAt = this.now().toISOString();
     try {
       const args = { ...this.hotelIdentifier(providerHotelId), ...this.buildDetailArguments(request) };
-      const toolResult = await this.client.callTool('getHotelDetail', args);
+      const toolResult = await this.callTool('getHotelDetail', args);
       const payload = assertBusinessSuccess(extractToolPayload(toolResult));
       const rates = mapRates(payload, String(providerHotelId));
       const warnings: string[] = [];

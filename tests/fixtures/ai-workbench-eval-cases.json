@@ -829,7 +829,7 @@
       },
       "expected": {
         "intents": ["travel"],
-        "requiredTools": ["search_travel_hotels", "get_travel_hotel_rates"],
+        "requiredTools": ["search_travel_hotels", "get_travel_hotel_rates", "get_travel_hotel_info", "get_travel_hotel_tags"],
         "includeMaterials": false,
         "includeActiveDraft": false,
         "fallbackAll": false
@@ -848,7 +848,7 @@
       },
       "expected": {
         "intents": ["travel"],
-        "requiredTools": ["search_travel_hotels", "get_travel_hotel_rates"],
+        "requiredTools": ["search_travel_hotels", "get_travel_hotel_rates", "get_travel_hotel_info", "get_travel_hotel_tags"],
         "includeMaterials": false,
         "includeActiveDraft": false,
         "fallbackAll": false

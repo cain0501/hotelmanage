@@ -54,6 +54,17 @@ const STATIC_PAYLOAD = {
     images: [{ url: 'https://image.example/main.jpg', isDefault: true }, { url: 'https://image.example/2.jpg', isDefault: false }],
   },
 };
+const TAGS_PAYLOAD = {
+  success: true,
+  tags: [
+    { name: '免费WiFi', category: '核心设施' },
+    { name: '当地连锁', category: '品牌' },
+  ],
+  usageGuide: {
+    tagUsage: 'requiredTags 为硬性过滤，preferredBrands 为偏好加权',
+    exampleRequest: '{"hotelTags":{"requiredTags":["免费WiFi"]}}',
+  },
+};
 const RATE_PAYLOAD = {
   success: true,
   hotelId: 102906,
@@ -122,7 +133,7 @@ function makeFakeFetch({ mode = 'json', failInitialAuth = false, expireFirstSess
         return new Response('session not found', { status: 404 });
       }
       const name = body.params?.name;
-      const payload = name === 'searchHotels' ? SEARCH_PAYLOAD : name === 'getHotelStaticInfo' ? STATIC_PAYLOAD : name === 'getHotelDetail' ? RATE_PAYLOAD : null;
+      const payload = name === 'searchHotels' ? SEARCH_PAYLOAD : name === 'getHotelSearchTags' ? TAGS_PAYLOAD : name === 'getHotelStaticInfo' ? STATIC_PAYLOAD : name === 'getHotelDetail' ? RATE_PAYLOAD : null;
       if (!payload) return new Response('unknown tool', { status: 400 });
       if (mode === 'sse') {
         const event = { jsonrpc: '2.0', id: body.id, result: toolResult(payload) };
@@ -154,6 +165,9 @@ function makeFakeFetch({ mode = 'json', failInitialAuth = false, expireFirstSess
     limit: 5,
     starRatings: [4, 5],
     maxPricePerNight: 800,
+    requiredTags: ['免费WiFi'],
+    preferredBrands: ['菲住布渴'],
+    distanceInMeters: 1500,
   });
   assert.equal(result.ok, true);
   assert.equal(result.provider, 'rollinggo');
@@ -180,7 +194,10 @@ function makeFakeFetch({ mode = 'json', failInitialAuth = false, expireFirstSess
   assert.equal(searchCall.args.checkInParam.stayNights, 2);
   assert.equal(searchCall.args.checkInParam.adultCount, 2);
   assert.deepEqual(searchCall.args.filterOptions.starRatings, [4, 5]);
+  assert.equal(searchCall.args.filterOptions.distanceInMeter, 1500);
   assert.equal(searchCall.args.hotelTags.maxPricePerNight, 800);
+  assert.deepEqual(searchCall.args.hotelTags.requiredTags, ['免费WiFi']);
+  assert.deepEqual(searchCall.args.hotelTags.preferredBrands, ['菲住布渴']);
   assert.equal(searchCall.args.size, 5);
   assert.equal(searchCall.args.nextPageToken, undefined);
   assert.equal(searchCall.headers.get('mcp-session-id'), 'session-1');
@@ -196,16 +213,38 @@ function makeFakeFetch({ mode = 'json', failInitialAuth = false, expireFirstSess
   const secondSearchCall = calls.filter((call) => call.method === 'tools/call' && call.name === 'searchHotels')[1];
   assert.equal(secondSearchCall.args.nextPageToken, 'NEXT_PAGE_TOKEN');
 
-  const staticResult = await provider.getHotelDetail('102906');
+  const noDateSearch = await provider.searchHotels({ destination: '杭州' });
+  assert.equal(noDateSearch.ok, true);
+  const noDateSearchCall = calls.filter((call) => call.method === 'tools/call' && call.name === 'searchHotels').at(-1);
+  assert.equal(noDateSearchCall.args.checkInParam, undefined, 'search dates must be omitted when the caller provides none');
+
+  const tagsResult = await provider.getHotelSearchTags();
+  assert.equal(tagsResult.ok, true);
+  assert.deepEqual(tagsResult.data, [
+    { name: '免费WiFi', category: '核心设施' },
+    { name: '当地连锁', category: '品牌' },
+  ]);
+  assert.equal(tagsResult.usageGuide?.tagUsage, 'requiredTags 为硬性过滤，preferredBrands 为偏好加权');
+  const tagsCall = calls.find((call) => call.method === 'tools/call' && call.name === 'getHotelSearchTags');
+  assert.deepEqual(tagsCall.args, {});
+
+  const staticResult = await provider.getHotelStaticInfo('102906');
   assert.equal(staticResult.ok, true);
   assert.equal(staticResult.data?.city, '杭州');
   assert.equal(staticResult.data?.country, '中国');
   assert.equal(staticResult.data?.phone, '+86 571 1234 5678');
   assert.equal(staticResult.data?.imageUrl, 'https://image.example/main.jpg');
   assert.equal(staticResult.data?.description, '<p>酒店简介</p>');
+  assert.equal(staticResult.data?.policy?.description, '<p>政策</p>');
+  assert.deepEqual(staticResult.data?.images, ['https://image.example/main.jpg', 'https://image.example/2.jpg']);
   const staticCall = calls.find((call) => call.method === 'tools/call' && call.name === 'getHotelStaticInfo');
   assert.equal(staticCall.args.hotelId, 102906);
-  assert.deepEqual(staticCall.args.categories, ['basic', 'location', 'policy', 'facilities', 'tags', 'images']);
+  assert.deepEqual(staticCall.args.categories, ['basic', 'location', 'policy', 'facilities', 'images', 'tags']);
+
+  const policyOnly = await provider.getHotelStaticInfo('102906', ['policy', 'facilities']);
+  assert.equal(policyOnly.ok, true);
+  const policyOnlyCall = calls.filter((call) => call.method === 'tools/call' && call.name === 'getHotelStaticInfo').at(-1);
+  assert.deepEqual(policyOnlyCall.args.categories, ['policy', 'facilities']);
 
   const rateResult = await provider.checkAvailability('102906', {
     destination: '杭州',
@@ -213,6 +252,8 @@ function makeFakeFetch({ mode = 'json', failInitialAuth = false, expireFirstSess
     checkOut: '2027-01-12',
     guests: 2,
     rooms: 1,
+    mealType: 'DOUBLE_BREAKFAST',
+    cancelable: 'CANCELABLE',
   });
   assert.equal(rateResult.ok, true);
   assert.equal(rateResult.data?.length, 1);
@@ -228,6 +269,7 @@ function makeFakeFetch({ mode = 'json', failInitialAuth = false, expireFirstSess
   assert.equal(rateCall.args.hotelId, 102906);
   assert.deepEqual(rateCall.args.dateParam, { checkInDate: '2027-01-10', checkOutDate: '2027-01-12' });
   assert.deepEqual(rateCall.args.occupancyParam, { roomCount: 1, adultCount: 2, childCount: 0 });
+  assert.deepEqual(rateCall.args.filter, { mealType: 'DOUBLE_BREAKFAST', cancelable: 'CANCELABLE' });
 
   const beforeWrites = calls.length;
   const confirm = await provider.confirmPrice('RP_1');
@@ -238,6 +280,20 @@ function makeFakeFetch({ mode = 'json', failInitialAuth = false, expireFirstSess
   assert.equal(orders.ok, false);
   assert.match(confirm.warning || '', /OAuth|只读/);
   assert.equal(calls.length, beforeWrites, 'disabled write methods must not call the supplier');
+}
+
+{
+  const { fakeFetch } = makeFakeFetch();
+  const provider = new RollingGoTravelProvider({
+    apiKey: 'test-secret-key',
+    fetchImpl: fakeFetch,
+    now: () => new Date(NOW),
+    rateLimitQps: 5,
+  });
+  const started = Date.now();
+  await provider.searchHotels({ destination: '杭州', checkIn: '2027-01-10', checkOut: '2027-01-12' });
+  await provider.searchHotels({ destination: '杭州', checkIn: '2027-01-10', checkOut: '2027-01-12' });
+  assert.ok(Date.now() - started >= 180, 'provider must space supplier calls under the documented 5 QPS quota');
 }
 
 {

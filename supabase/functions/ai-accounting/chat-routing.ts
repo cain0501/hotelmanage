@@ -62,7 +62,7 @@ export const DRAFT_EDIT_TOOL_NAMES = ['get_active_draft', 'update_active_draft',
 export const DATA_CHANGE_TOOL_NAMES = ['draft_data_change', 'get_order_detail'];
 export const KNOWLEDGE_TOOL_NAMES = ['search_knowledge'];
 export const MEMORY_TOOL_NAMES = ['draft_memory'];
-export const TRAVEL_TOOL_NAMES = ['search_travel_hotels', 'get_travel_hotel_rates'];
+export const TRAVEL_TOOL_NAMES = ['get_travel_hotel_tags', 'search_travel_hotels', 'get_travel_hotel_info', 'get_travel_hotel_rates'];
 
 const ALL_KNOWN_TOOL_NAMES = Array.from(new Set([
   ...QUERY_TOOL_NAMES,
@@ -94,7 +94,7 @@ const ORDER_CODE = /(S\d{4,}|[A-Za-z]{1,4}-?\d{3,}|订单号|确认号|确认码
 const EXPLICIT_KNOWLEDGE = /(政策|规则|流程|注意事项|要求|权益|区别|定义|标准|攻略|技巧|话术|签证|入境|行李|会员|入住.{0,6}(?:要求|规定)|取消.{0,6}(?:政策|规则)|发票.{0,4}(?:规则|要求))/i;
 const GENERAL_QUESTION = /(怎么(?!样)|如何|是什么|为什么|能不能|是否|可以吗|哪些|有什么)/i;
 const MEMORY_REQUEST = /(记住|以后默认|以后都|以后按|今后默认|今后都|这是我们的规则|长期记住|默认按)/i;
-const TRAVEL_REQUEST = /(房价|房态|空房|有没有房|有房吗|还有房|可订|房型|含早|双早|住.{0,3}晚|一晚|退房|酒店.{0,6}(?:预订|价格|多少钱|推荐|比价|房型|早餐|含早)|推荐.{0,6}酒店|找.{0,4}酒店|订.{0,6}酒店|住哪|哪些酒店|哪家酒店|酒店报价|今晚.{0,8}酒店|明天.{0,8}酒店)/i;
+const TRAVEL_REQUEST = /(房价|房态|空房|有没有房|有房吗|还有房|可订|房型|含早|双早|住.{0,3}晚|一晚|退房|酒店.{0,6}(?:预订|价格|多少钱|推荐|比价|房型|早餐|含早)|推荐.{0,6}酒店|找.{0,4}酒店|订.{0,6}酒店|住哪|哪些酒店|哪家酒店|酒店报价|今晚.{0,8}酒店|明天.{0,8}酒店|附近.{0,6}酒店|酒店.{0,4}附近|酒店.{0,10}(?:停车场|停车|入住时间|退房时间|设施|电话|地址|位置|图片|标签)|换一批|下一页|再看.{0,4}(?:两家|几家|酒店)|再来.{0,4}(?:两家|几家|酒店))/i;
 const GENERAL_CHAT = /(你好|您好|嗨|hello|hi|谢谢|感谢|写一|写个|写一段|润色|翻译|改写|邮件|文案|笑话|聊天|你是谁|介绍一下你|天气|气温|下雨|台风|新闻)/i;
 const NON_KNOWLEDGE_GENERAL = /(写一|写个|写一段|润色|翻译|改写|邮件|文案|笑话|聊天|天气|气温|下雨|台风|新闻)/i;
 
