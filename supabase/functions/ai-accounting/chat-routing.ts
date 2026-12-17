@@ -37,6 +37,7 @@ export type ChatRoute = {
   includeActiveDraft: boolean;
   fallbackAll: boolean;
   activeMaterialDraft: boolean;
+  orderIntake: boolean;
 };
 
 export const QUERY_TOOL_NAMES = [
@@ -80,6 +81,9 @@ const ACCOUNTING_FACT = /(收到.{0,10}(?:客户|客人)?(?:款|钱|定金|尾�
 const DRAFT_CONTEXT = /(草稿|待确认订单)/i;
 const DRAFT_WORDS = /(草稿|待确认订单|这个订单|这笔订单|上面的订单|刚才的订单|这份订单)/i;
 const FIELD_WORDS = /(入住日期|离店日期|入住人|客人|确认号|确认码|酒店|城市|房型|房间数|晚数|价格|售价|成本|付款|渠道|取消政策|免费取消|付款截止|出发日期|票号|航班|供应商|同行|预订人)/i;
+const ORDER_FIELD_LABELS = /(?:下单日期|预定日期|预订日期|入住日期|离店日期|退房日期|入住酒店|酒店名称|入住房型|房型|房间类型|预定姓名|预订姓名|入住姓名|入住人|乘机人|预订人|预定人|客户付款状态|客户收款状态|供应商\s*\/?\s*平台付款状态|供应商付款状态|平台付款状态|订单渠道|渠道|预定平台|预订平台|付款平台|订单状态|取消政策|是否开票|开票状态|开票公司|入住人数|房间数|晚数|成本|售价|卖价|销售价|gmv|确认号|酒店确认号)/gi;
+const ORDER_FIELD_ASSIGNMENT = /(?:下单日期|预定日期|预订日期|入住日期|离店日期|退房日期|入住酒店|酒店名称|入住房型|房型|房间类型|预定姓名|预订姓名|入住姓名|入住人|乘机人|预订人|预定人|客户付款状态|客户收款状态|供应商\s*\/?\s*平台付款状态|供应商付款状态|平台付款状态|订单渠道|渠道|预定平台|预订平台|付款平台|订单状态|取消政策|是否开票|开票状态|入住人数|房间数|晚数|成本|售价|卖价|销售价|gmv|确认号|酒店确认号)[^：:\n]{0,20}[:：]/i;
+const EXPLICIT_NEW_ORDER = /(?:新增.{0,6}订单|新建.{0,6}订单|新订单|再建.{0,4}(?:一单|订单)|另建|另一单|重新生成|重新建|再下一单)/i;
 const EDIT_WORDS = /(改|换|更新|调整|修改|删除|删|放弃|不要|取消|填入|保存|确认(?!号|码)|变成)/i;
 const BATCH_ACTION = /(统一|批量|替换|批改)/i;
 const ORDER_SPECIFIC = /(已有订单|原有订单|台账|所有订单|全部订单)/i;
@@ -144,6 +148,13 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   const directQueryRequest = /(查|查询|看一下|看看|列出|显示|告诉我|多少|几笔|给我)/.test(normalized) || strongQuery || ORDER_CODE.test(normalized);
   const dataChangeText = normalized.replace(/取消政策|取消规则|取消条款/g, '');
   const explicitBatch = BATCH_ACTION.test(normalized) && DATA_CHANGE_FIELD.test(normalized) && !DRAFT_CONTEXT.test(normalized);
+  const explicitNewOrder = EXPLICIT_NEW_ORDER.test(normalized);
+  const queryRequest = /(查|查询|看一下|看看|列出|显示|告诉我|多少|几笔|给我|是什么|怎么|如何|为什么|有没有|有哪些|哪家|排名|统计|汇总)/.test(normalized) || strongQuery;
+  const orderFieldCount = new Set((normalized.match(ORDER_FIELD_LABELS) || [])).size;
+  const orderIntake = orderFieldCount >= 3 && !queryRequest;
+  const activeDraftAssignment = Boolean(activeDraft) && ORDER_FIELD_ASSIGNMENT.test(normalized);
+  const activeDraftSupplement = Boolean(activeDraft) && activeDraftAssignment && !queryRequest && !explicitBatch && !explicitNewOrder;
+  const accountingRequest = accountingStrong || (accountingFact && !queryContext) || (orderIntake && !activeDraftSupplement);
   const dataChangeCommand = explicitBatch
     || (ORDER_SPECIFIC.test(normalized) && EDIT_WORDS.test(dataChangeText))
     || (!activeDraft && EDIT_WORDS.test(dataChangeText) && DATA_CHANGE_FIELD.test(normalized));
@@ -154,9 +165,10 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   if ((accountingStrong || accountingFact) && !queryContext) businessQuery = false;
   if (memoryRequest && !directQueryRequest) businessQuery = false;
   if (dataChangeCommand && !directQueryRequest) businessQuery = false;
+  if (orderIntake || activeDraftSupplement) businessQuery = false;
 
   if (businessQuery) add('business_query', QUERY_TOOL_NAMES);
-  if (accountingStrong || (accountingFact && !queryContext)) {
+  if (accountingRequest) {
     add('accounting', activeDraft ? ACCOUNTING_TOOL_NAMES : ACCOUNTING_TOOL_NAMES.filter((name) => !DRAFT_EDIT_TOOL_NAMES.includes(name)));
   }
 
@@ -164,11 +176,16 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
     add('data_change', DATA_CHANGE_TOOL_NAMES);
   }
 
-  if (activeDraft && !explicitBatch && (DRAFT_WORDS.test(normalized) || (EDIT_WORDS.test(normalized) && (FIELD_WORDS.test(normalized) || /^(?:把|将|这个|这笔|它)/.test(normalized))))) {
+  const draftEdit = Boolean(activeDraft) && !explicitBatch && !explicitNewOrder && (
+    DRAFT_WORDS.test(normalized)
+    || (EDIT_WORDS.test(normalized) && (FIELD_WORDS.test(normalized) || /^(?:把|将|这个|这笔|它)/.test(normalized)))
+    || activeDraftAssignment
+  );
+  if (draftEdit) {
     add('draft_edit', DRAFT_EDIT_TOOL_NAMES);
   }
 
-  if (explicitKnowledge || (!businessQuery && !NON_KNOWLEDGE_GENERAL.test(normalized) && GENERAL_QUESTION.test(normalized))) {
+  if (!activeDraftSupplement && (explicitKnowledge || (!businessQuery && !NON_KNOWLEDGE_GENERAL.test(normalized) && GENERAL_QUESTION.test(normalized)))) {
     add('knowledge', KNOWLEDGE_TOOL_NAMES);
   }
   if (memoryRequest) add('memory', MEMORY_TOOL_NAMES);
@@ -204,5 +221,6 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
     includeActiveDraft,
     fallbackAll,
     activeMaterialDraft,
+    orderIntake,
   };
 }

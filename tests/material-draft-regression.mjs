@@ -67,6 +67,48 @@ assert.match(htmlSource, /最终由你手动保存/, 'the draft panel must state
     '入住人：新名字',
   );
   assert.equal(labelled.order.guest_names, '新名字', 'an explicit labelled guest name must still override the model value');
+
+  const firstOrder = module.normalizeAccountingDraftFromText(
+    { intent: 'order', order: { type: 'hotel' } },
+    `预定日期：12月15
+入住酒店：广州瑰丽酒店
+入住日期：12.17-12.18一晚
+入住房型：广州塔景尊贵客房/双早
+预定姓名：蓝安琪
+成本3600，卖价3700
+确认号：9731659`,
+  );
+  assert.equal(firstOrder.order.supplier, '广州瑰丽酒店');
+  assert.ok(firstOrder.order.order_date.endsWith('-12-15'));
+  assert.ok(firstOrder.order.service_date.endsWith('-12-17'));
+  assert.ok(firstOrder.order.check_out_date.endsWith('-12-18'));
+  assert.equal(firstOrder.order.nights, 1);
+  assert.equal(firstOrder.order.product, '广州塔景尊贵客房');
+  assert.equal(firstOrder.order.meal_plan, '双早');
+  assert.equal(firstOrder.order.guest_names, '蓝安琪');
+  assert.equal(firstOrder.order.confirmation, '9731659');
+  assert.equal(firstOrder.order.cost, 3600);
+  assert.equal(firstOrder.order.gmv, 3700);
+
+  const followup = module.normalizeAccountingDraftFromText(
+    { intent: 'order', order: { type: 'hotel' } },
+    `1. “入住人：蓝安琪”，预定人：域见
+2. 客户付款状态：已付、供应商/平台付款状态：已付。
+3. 订单渠道（同行）、预定平台（如酒店官网/供应商直付）。
+4. 订单状态（是否已确认）：已确认、取消政策：不可取消
+5. 是否开票及开票公司（未开票）。
+6. 入住人数：2`,
+  );
+  assert.equal(followup.order.guest_names, '蓝安琪');
+  assert.equal(followup.order.booker, '域见');
+  assert.equal(followup.order.customer_payment_status, 'paid');
+  assert.equal(followup.order.supplier_payment_status, 'paid');
+  assert.equal(followup.order.channel, 'booking_desk');
+  assert.equal(followup.order.payment_platform, '酒店官网/供应商直付');
+  assert.equal(followup.order.status, 'confirmed');
+  assert.equal(followup.order.cancel_policy, 'non_refundable');
+  assert.equal(followup.order.invoice_status, 'unissued');
+  assert.equal(followup.order.guest_count, 2);
 }
 
 console.log('Material draft regression tests passed');

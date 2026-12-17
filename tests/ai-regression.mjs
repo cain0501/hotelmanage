@@ -62,7 +62,7 @@ assert.match(source, /order\.customer_payment_status = 'unknown'/, 'missing cust
 assert.match(source, /function normalizeStructuredOrder/, 'all AI order paths must normalize structured field values');
 assert.match(source, /normalized\.invoice_status = 'no_invoice'/, 'no invoice must normalize to the no_invoice enum');
 assert.match(source, /invoice_status: \{ type: 'string', enum: \['unissued', 'issued', 'no_invoice'\] \}/, 'draft tool must expose invoice status');
-assert.match(source, /toolName === 'draft_accounting' \? normalizeAccountingDraftFromText\(args, text\)/, 'chat drafts must apply labelled text normalization');
+assert.match(source, /toolName === 'draft_accounting' \? normalizeAccountingDraftFromText\(args, text, today\)/, 'chat drafts must apply labelled text normalization with the current date');
 
 const dateInRange = (value, start, end) => {
   const date = String(value || '');

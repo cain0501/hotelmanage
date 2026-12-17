@@ -7,6 +7,8 @@ import { routeChatRequest } from '../supabase/functions/ai-accounting/chat-routi
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const source = await readFile(resolve(root, 'supabase/functions/ai-accounting/index.ts'), 'utf8');
 
+assert.match(source, /route\.orderIntake && route\.toolNames\.includes\('draft_accounting'\)/, 'partial order intake must have a server-side draft fallback');
+
 const start = source.indexOf('const chatPrompt = ');
 const end = source.indexOf('\nconst chatToolRoutingRule', start);
 assert.notEqual(start, -1, 'the chat prompt builder must remain discoverable');
@@ -57,6 +59,31 @@ const promptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ av
   assert.doesNotMatch(prompt, /对应的只读查询工具/, 'material intake must not carry unrelated read-query rules');
   assert.doesNotMatch(prompt, /search_knowledge/, 'material intake must not carry knowledge rules');
   assert.doesNotMatch(prompt, /TRAVEL_RULE_1/, 'material intake must not carry travel rules');
+}
+
+{
+  const prompt = promptFor({
+    text: `预定日期：12月15
+入住酒店：广州瑰丽酒店
+入住日期：12.17-12.18一晚
+入住房型：广州塔景尊贵客房/双早
+预定姓名：蓝安琪
+成本3600，卖价3700
+确认号：9731659`,
+    travelEnabled: false,
+  });
+  assert.match(prompt, /提供.*部分字段/, 'partial order facts must be allowed to create a draft');
+  assert.match(prompt, /不要等所有字段齐全/, 'order intake must not wait for every field before drafting');
+}
+
+{
+  const prompt = promptFor({
+    text: '1. “入住人：蓝安琪”，预定人：域见\n2. 客户付款状态：已付、供应商/平台付款状态：已付。\n3. 订单渠道（同行）、预定平台（如酒店官网/供应商直付）。\n4. 订单状态（是否已确认）：已确认、取消政策：不可取消\n5. 是否开票及开票公司（未开票）。\n6. 入住人数：2',
+    travelEnabled: false,
+    activeDraft: { normalized_payload: { intent: 'order', order: { type: 'hotel', supplier: '广州瑰丽酒店' } } },
+  });
+  assert.match(prompt, /用户补充当前草稿缺失字段/, 'active drafts must accept supplemental field answers');
+  assert.match(prompt, /只有用户明确说“新增订单/, 'new-order wording is required to replace an active draft');
 }
 
 {

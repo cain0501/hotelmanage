@@ -99,6 +99,45 @@ function assertNoTools(result, names, message) {
 }
 
 {
+  const orderIntake = route({
+    text: `预定日期：12月15
+入住酒店：广州瑰丽酒店
+入住日期：12.17-12.18一晚
+入住房型：广州塔景尊贵客房/双早
+预定姓名：蓝安琪
+成本3600，卖价3700
+确认号：9731659`,
+    travelEnabled: false,
+  });
+  assert.deepEqual(orderIntake.intents, ['accounting'], 'a partial order fact sheet must route to draft creation');
+  assert.equal(orderIntake.orderIntake, true);
+  assert.ok(orderIntake.toolNames.includes('draft_accounting'));
+  assertNoTools(orderIntake, ['summarize_business', 'draft_data_change', 'search_knowledge']);
+
+  const orderQuery = route({ text: '广州瑰丽酒店的入住日期、确认号和成本是多少？', travelEnabled: false });
+  assert.deepEqual(orderQuery.intents, ['business_query']);
+  assert.equal(orderQuery.orderIntake, false, 'a question about several order fields must remain a query');
+  assertNoTools(orderQuery, ['draft_accounting']);
+}
+
+{
+  const activeDraft = { normalized_payload: { intent: 'order', order: { type: 'hotel', supplier: '广州瑰丽酒店' } } };
+  const supplement = route({
+    text: `1. “入住人：蓝安琪”，预定人：域见
+2. 客户付款状态：已付、供应商/平台付款状态：已付。
+3. 订单渠道（同行）、预定平台（如酒店官网/供应商直付）。
+4. 订单状态（是否已确认）：已确认、取消政策：不可取消
+5. 是否开票及开票公司（未开票）。
+6. 入住人数：2`,
+    travelEnabled: false,
+    activeDraft,
+  });
+  assert.deepEqual(supplement.intents, ['draft_edit'], 'an active-draft field supplement must not become a new query or draft');
+  assert.deepEqual(supplement.toolNames, ['get_active_draft', 'update_active_draft', 'discard_active_draft']);
+  assert.equal(supplement.includeActiveDraft, true);
+}
+
+{
   const activeDraft = { normalized_payload: { intent: 'order', material_order: true, order: {} } };
   const result = route({ text: '收到客户款1000', travelEnabled: false, activeDraft });
   assert.deepEqual(result.intents, ['accounting']);
