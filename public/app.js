@@ -2235,7 +2235,7 @@ async function initApp(){
   await handleSession(data.session);
   supabaseClient.auth.onAuthStateChange((event,session)=>{setTimeout(()=>handleSession(session,event),0);});
 }
-function assistantConversationLabel(conversation){return conversation?.title||'未命名对话';}
+function assistantConversationLabel(conversation){const title=String(conversation?.title||'').trim();if(title&&title!=='AI 工作台')return title;const summary=String(conversation?.summary||'').replace(/\s+/g,' ').trim();return summary?summary.slice(0,28):(title||'未命名对话');}
 function assistantConversationStatusLabel(status){return status==='archived'?'已归档':'使用中';}
 function updateAssistantConversationHeader(){const conversation=assistantConversations.find(item=>item.id===assistantConversationId);const title=byId('assistantConversationTitle'),meta=byId('assistantConversationMeta');if(title)title.textContent=assistantConversationLabel(conversation);if(meta)meta.textContent=conversation?`${assistantConversationStatusLabel(conversation.status)} · 只保留最近 100 条消息，清空不会影响订单和知识库`:'聊天记录会保存在当前会话中';if(activeView==='ai'){const viewTitle=byId('viewTitle');if(viewTitle)viewTitle.textContent=conversation?assistantConversationLabel(conversation):'AI 工作台';}}
 function assistantConversationTimeLabel(item){
@@ -2376,6 +2376,9 @@ async function loadAssistantConversationData(conversationId){
   renderAssistantConversation();
   renderMemoryList();
   updateAssistantConversationHeader();
+  const firstUser=assistantMessages.find(item=>item.role==='user'&&String(item.content||'').trim());
+  const titleDraft=activeDraft?.normalized_payload?{draft:activeDraft.normalized_payload}:null;
+  if(firstUser||titleDraft)await autoTitleAssistantConversation(firstUser?.content||'',titleDraft||{});
 }
 
 async function requestAssistantAction(mode, actionId){

@@ -18,7 +18,7 @@ for (const id of [
   assert.equal(count(id), 1, `#${id} must appear exactly once`);
 }
 
-assert.match(html, /<link rel="stylesheet" href="ai-workbench\.css\?v=20261217-100" \/>/, 'the AI workbench stylesheet must load after legacy styles');
+assert.match(html, /<link rel="stylesheet" href="ai-workbench\.css\?v=\d{8}-\d+" \/>/, 'the AI workbench stylesheet must load after legacy styles');
 assert.match(html, /class="ai-workbench"/, 'the workbench shell must exist');
 assert.match(html, /class="ai-chat-pane"/, 'the chat pane must exist');
 assert.match(html, /class="ai-inspector"/, 'the draft inspector must exist');
@@ -38,7 +38,15 @@ assert.match(app, /draft_artifact:draftArtifact/, 'draft artifact metadata must 
 assert.match(app, /function openAiInspector\(/, 'the inspector must open on demand');
 assert.match(app, /function discardActiveOrderDraft\(/, 'the inspector must allow discarding a draft');
 assert.match(app, /function toggleAssistantMaterialTray\(/, 'materials must be behind an attachment toggle');
+const labelStart = app.indexOf('function assistantConversationLabel');
+const labelEnd = app.indexOf('function assistantConversationStatusLabel', labelStart);
+assert.notEqual(labelStart, -1);
+assert.notEqual(labelEnd, -1);
+const conversationLabel = new Function(`${app.slice(labelStart, labelEnd)}; return assistantConversationLabel;`)();
+assert.equal(conversationLabel({ title: '广州瑰丽 · 订单草稿' }), '广州瑰丽 · 订单草稿');
+assert.equal(conversationLabel({ title: 'AI 工作台', summary: '这是旧会话的摘要' }), '这是旧会话的摘要');
 assert.match(app, /function autoTitleAssistantConversation\(/, 'the first answer should title the session');
+assert.match(app, /if\(firstUser\|\|titleDraft\)await autoTitleAssistantConversation\(/, 'old sessions should also be titled when opened');
 assert.match(app, /data-open-ai-inspector/, 'the artifact card must open the inspector');
 assert.match(app, /ai-topbar-only/, 'the AI topbar controls must be scoped to the AI view');
 assert.match(app, /byId\('viewEyebrow'\)\.textContent=view==='ai'/, 'the topbar eyebrow must switch for the AI session');
