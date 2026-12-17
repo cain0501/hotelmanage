@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const source = await readFile(resolve(root, 'public/app.js'), 'utf8');
+const start = source.indexOf('function travelSafeUrl(');
+const end = source.indexOf('function renderAssistantFeedback(', start);
+assert.notEqual(start, -1, 'travel card helpers must exist');
+assert.notEqual(end, -1, 'travel card helper boundary must remain discoverable');
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+const helpers = new Function('escapeHtml', `${source.slice(start, end)}\nreturn { travelSafeUrl, travelSafeImageUrl, travelSearchBoard, travelRateBoard, travelStaticBoard, travelTagsBoard, renderAssistantTravelResults };`)(escapeHtml);
+
+const hotel = {
+  hotel_id: '102906',
+  name: '杭州示例酒店',
+  brand: '示例品牌',
+  address: '杭州市西湖区示例路 1 号',
+  star_rating: 4,
+  distance_meters: 1200,
+  tags: ['免费WiFi', '亲子酒店', '近地铁'],
+  image_url: 'https://image-cdn.rollinggo.cn/hotel.jpg',
+  reference_price: { hasPrice: true, amount: 395, currency: 'CNY' },
+  booking_url: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=102906',
+};
+const searchResult = {
+  kind: 'hotel_reference_search',
+  provider: 'rollinggo',
+  live: true,
+  retrieved_at: '2027-03-11T02:00:00.000Z',
+  query: { destination: '杭州西溪湿地', check_in: '2027-03-11', check_out: '2027-03-12', guests: 2, rooms: 1 },
+  hotels: [hotel],
+  next_page_token: 'NEXT',
+  warning: '',
+};
+const tagsResult = {
+  kind: 'hotel_search_tags',
+  provider: 'rollinggo',
+  live: true,
+  retrieved_at: '2027-03-11T02:00:00.000Z',
+  tags: [{ name: '免费WiFi', category: '核心设施' }],
+};
+
+{
+  const html = helpers.renderAssistantTravelResults([searchResult]);
+  assert.match(html, /杭州示例酒店/);
+  assert.match(html, /¥395/);
+  assert.match(html, /查看房型并预订/);
+  assert.match(html, /换一批/);
+  assert.match(html, /target="_blank" rel="noopener noreferrer"/);
+  assert.match(html, /href="https:\/\/rollinggo\.cn\/pages\/hotel\/detail\/index\?hotelId=102906"/);
+  assert.match(html, /data-travel-image src="https:\/\/image-cdn\.rollinggo\.cn\/hotel\.jpg"/);
+  assert.match(html, /参考首晚起价/);
+}
+
+{
+  const unsafe = {
+    ...searchResult,
+    hotels: [{ ...hotel, booking_url: 'javascript:alert(1)', image_url: 'https://evil.example/pixel.jpg' }],
+  };
+  const html = helpers.renderAssistantTravelResults([unsafe]);
+  assert.doesNotMatch(html, /javascript:/);
+  assert.doesNotMatch(html, /evil\.example/);
+  assert.doesNotMatch(html, /travel-book-btn/);
+  assert.equal(helpers.travelSafeUrl('http://rollinggo.cn/pages/x'), '');
+  assert.equal(helpers.travelSafeImageUrl('https://evil.example/x.jpg'), '');
+}
+
+{
+  const html = helpers.renderAssistantTravelResults([tagsResult, searchResult]);
+  assert.doesNotMatch(html, /筛选标签/);
+  assert.match(html, /酒店参考/);
+  const tagsOnly = helpers.renderAssistantTravelResults([tagsResult]);
+  assert.match(tagsOnly, /免费WiFi/);
+  assert.match(tagsOnly, /筛选标签/);
+}
+
+{
+  const html = helpers.renderAssistantTravelResults([
+    { ...searchResult, hotels: [{ ...hotel, name: '第一家酒店' }] },
+    { ...searchResult, hotels: [{ ...hotel, name: '第二家酒店' }] },
+  ]);
+  assert.doesNotMatch(html, /第一家酒店/);
+  assert.match(html, /第二家酒店/);
+}
+
+{
+  const rateResult = {
+    kind: 'hotel_rate_plans',
+    provider: 'rollinggo',
+    live: true,
+    retrieved_at: '2027-03-11T02:00:00.000Z',
+    hotel_id: '102906',
+    hotel_name: '杭州示例酒店',
+    booking_url: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=102906',
+    check_in: '2027-03-11',
+    check_out: '2027-03-12',
+    meal_type_filter: 'DOUBLE_BREAKFAST',
+    cancelable_filter: 'CANCELABLE',
+    rates: [{
+      rate_plan_id: 'RP_1',
+      room_name: '豪华大床房',
+      rate_plan_name: '含双早可取消',
+      average_price: 480.5,
+      currency: 'CNY',
+      meal_plan: '含双早',
+      meal_amount: 2,
+      cancel_policy: '入住前 1 天可免费取消',
+      bed_type: '1 张特大床',
+      is_on_request: false,
+      room_info: { size: '36' },
+    }],
+  };
+  const html = helpers.renderAssistantTravelResults([rateResult]);
+  assert.match(html, /豪华大床房/);
+  assert.match(html, /¥480\.5/);
+  assert.match(html, /含双早/);
+  assert.match(html, /餐食 双早/);
+  assert.match(html, /退改 可免费取消/);
+  assert.match(html, /查看房型并预订/);
+}
+
+{
+  const html = helpers.travelStaticBoard({
+    kind: 'hotel_static_info',
+    provider: 'rollinggo',
+    live: true,
+    retrieved_at: '2027-03-11T02:00:00.000Z',
+    hotel: {
+      name: '杭州示例酒店',
+      star_rating: 5,
+      address: '杭州市西湖区示例路 1 号',
+      phone: '0571-12345678',
+      facilities: ['停车场', '免费WiFi'],
+      policy: { checkinFrom: '14:00:00', checkoutTo: '12:00:00', extraInfoList: [{ description: '押金', value: '500 元' }] },
+      booking_url: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=102906',
+    },
+  });
+  assert.match(html, /停车场/);
+  assert.match(html, /免费WiFi/);
+  assert.match(html, /14:00 后/);
+  assert.match(html, /12:00 前/);
+  assert.match(html, /押金/);
+  assert.match(html, /500 元/);
+}
+
+console.log('AI travel card regression tests passed');

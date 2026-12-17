@@ -1722,6 +1722,178 @@ function linkifyAssistantText(value){
     return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${trailing}`;
   });
 }
+function travelSafeUrl(value){
+  try{
+    const url=new URL(String(value||'').trim());
+    if(url.protocol!=='https:')return '';
+    const host=url.hostname.toLowerCase();
+    if(/(^|\.)rollinggo\.(cn|ai)$/.test(host)||/(^|\.)aigohotel\.com$/.test(host))return url.toString();
+    return '';
+  }catch{return '';}
+}
+function travelSafeImageUrl(value){
+  try{
+    const url=new URL(String(value||'').trim());
+    if(url.protocol!=='https:')return '';
+    if(!/(^|\.)image-cdn\.rollinggo\.(cn|ai)$/.test(url.hostname.toLowerCase()))return '';
+    return url.toString();
+  }catch{return '';}
+}
+function travelMoney(value,currency='CNY'){
+  const amount=Number(value);
+  if(!Number.isFinite(amount))return '';
+  const code=String(currency||'CNY').toUpperCase();
+  const symbol=code==='USD'?'$':code==='HKD'?'HK$':code==='EUR'?'€':code==='JPY'?'¥':code==='CNY'||code==='RMB'?'¥':`${code} `;
+  return `${symbol}${amount.toLocaleString('zh-CN',{minimumFractionDigits:0,maximumFractionDigits:2})}`;
+}
+function travelMonthDay(value){
+  const match=String(value||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match?`${Number(match[2])}月${Number(match[3])}日`:'';
+}
+function travelTime(value){
+  const date=new Date(value);
+  if(!value||Number.isNaN(date.getTime()))return '';
+  return date.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
+}
+function travelStars(value){
+  const number=Number(value);
+  return Number.isFinite(number)&&number>0?`${number}★`:'';
+}
+function travelDistance(value){
+  const meters=Number(value);
+  if(!Number.isFinite(meters)||meters<=0)return '';
+  return meters>=1000?`${(meters/1000).toFixed(1)} km`:`${Math.round(meters)} m`;
+}
+function travelTimeOnly(value){
+  const match=String(value||'').match(/^(\d{1,2}:\d{2})/);
+  return match?match[1]:'';
+}
+function travelChips(items,limit=3){
+  const list=Array.isArray(items)?items.map(item=>String(item||'').trim()).filter(Boolean):[];
+  if(!list.length)return '';
+  const shown=list.slice(0,limit);
+  return `<div class="travel-tags">${shown.map(item=>`<span title="${escapeHtml(item)}">${escapeHtml(item)}</span>`).join('')}${list.length>limit?`<span class="travel-tags-more">+${list.length-limit}</span>`:''}</div>`;
+}
+function travelImageMarkup(hotel){
+  const image=travelSafeImageUrl(hotel?.image_url||hotel?.imageUrl||(Array.isArray(hotel?.images)?hotel.images[0]:''));
+  const initial=Array.from(String(hotel?.name||'酒').trim())[0]||'酒';
+  const star=travelStars(hotel?.star_rating);
+  return `<div class="travel-media"><div class="travel-media-fallback" aria-hidden="true">${escapeHtml(initial)}</div>${image?`<img data-travel-image src="${escapeHtml(image)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${star?`<span class="travel-star">${escapeHtml(star)}</span>`:''}<span class="travel-media-badge">道旅参考</span></div>`;
+}
+function travelBookButton(url,label='查看房型并预订'){
+  const safe=travelSafeUrl(url);
+  return safe?`<a class="travel-book-btn" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}<span aria-hidden="true">↗</span></a>`:'';
+}
+function travelHotelCard(hotel){
+  const price=hotel?.reference_price&&typeof hotel.reference_price==='object'?hotel.reference_price:{};
+  const amount=Number(price.amount);
+  const hasAmount=price.hasPrice!==false&&Number.isFinite(amount);
+  const priceText=hasAmount?travelMoney(amount,price.currency):'到预订页查看';
+  const priceSuffix=hasAmount?'/晚起':'';
+  const location=[String(hotel?.address||hotel?.city||'').trim(),travelDistance(hotel?.distance_meters)?`距搜索点 ${travelDistance(hotel.distance_meters)}`:''].filter(Boolean).join(' · ');
+  const brand=String(hotel?.brand||'').trim();
+  const name=String(hotel?.name||'未命名酒店');
+  return `<article class="travel-card">${travelImageMarkup(hotel)}<div class="travel-card-body">${brand?`<span class="travel-brand">${escapeHtml(brand)}</span>`:''}<h4 title="${escapeHtml(name)}">${escapeHtml(name)}</h4><p class="travel-location" title="${escapeHtml(location)}">${escapeHtml(location||'位置待确认')}</p><div class="travel-price-row"><div><b>${escapeHtml(priceText)}</b>${priceSuffix?`<span>${escapeHtml(priceSuffix)}</span>`:''}</div><em>参考价</em></div>${travelChips(hotel?.tags,3)}${travelBookButton(hotel?.booking_url)}</div></article>`;
+}
+function travelSearchBoard(result){
+  const query=result.query&&typeof result.query==='object'?result.query:{};
+  const hotels=Array.isArray(result.hotels)?result.hotels:[];
+  const dates=query.check_in&&query.check_out?`${travelMonthDay(query.check_in)}—${travelMonthDay(query.check_out)}`:(result.date_note||'');
+  const guests=Number(query.guests)>0?`${Number(query.guests)} 位成人`:'';
+  const rooms=Number(query.rooms)>1?`${Number(query.rooms)} 间`:'';
+  const tags=Array.isArray(query.required_tags)&&query.required_tags.length?`标签：${query.required_tags.slice(0,2).join('、')}`:'';
+  const summary=[query.destination,dates,[guests,rooms].filter(Boolean).join(' '),tags].filter(Boolean).join(' · ');
+  const provider=result.provider==='rollinggo'?'道旅':String(result.provider||'道旅');
+  const retrieved=travelTime(result.retrieved_at);
+  return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 酒店参考</strong><span>${escapeHtml(summary||'实时酒店搜索')}</span></div><span class="travel-live">${result.live?'实时':'离线'}${retrieved?` · ${escapeHtml(retrieved)}`:''}</span></div>${hotels.length?`<div class="travel-scroll">${hotels.map(travelHotelCard).join('')}</div>`:`<div class="travel-empty">没有找到符合条件的酒店，可以让我放宽日期、预算或星级再试。</div>`}${result.next_page_token?'<p class="travel-hint">可对 AI 说“换一批”继续看更多酒店。</p>':''}${result.warning?`<p class="travel-warning">${escapeHtml(result.warning)}</p>`:''}<p class="travel-foot">参考首晚起价，最终以道旅锁价和下单页为准。</p></section>`;
+}
+function travelRateCard(rate,bookingUrl){
+  const roomName=String(rate?.room_name||'房型');
+  const planName=String(rate?.rate_plan_name||'').trim();
+  const sub=[rate?.meal_plan,rate?.cancel_policy,rate?.bed_type].map(item=>String(item||'').trim()).filter(Boolean);
+  const roomSize=rate?.room_info?.size?`${rate.room_info.size}㎡`:'';
+  const amount=Number(rate?.average_price);
+  const priceText=Number.isFinite(amount)?travelMoney(amount,rate?.currency):'以道旅页面为准';
+  return `<article class="travel-card travel-rate-card"><div class="travel-card-body"><div class="travel-rate-head"><span class="travel-pill">房型报价</span>${rate?.is_on_request?'<span class="travel-pill warn">需人工确认</span>':''}</div><h4 title="${escapeHtml(planName||roomName)}">${escapeHtml(roomName)}</h4><p class="travel-rate-sub">${escapeHtml(sub.join(' · ')||'餐食与退改以下单页为准')}</p><div class="travel-price-row"><div><b>${escapeHtml(priceText)}</b>${Number.isFinite(amount)?'<span>/晚</span>':''}</div><em>参考均价</em></div>${roomSize?`<p class="travel-room-meta">${escapeHtml(roomSize)}</p>`:''}${travelBookButton(bookingUrl,'查看房型并预订')}</div></article>`;
+}
+function travelMealLabel(value){
+  const key=String(value||'').toUpperCase();
+  return ({BREAKFAST_INCLUDED:'含早餐',SINGLE_BREAKFAST:'单早',DOUBLE_BREAKFAST:'双早',NO_MEAL:'无早',ROOM_ONLY:'不含早'})[key]||String(value||'');
+}
+function travelCancelLabel(value){
+  const key=String(value||'').toUpperCase();
+  return ({CANCELABLE:'可免费取消',NON_CANCELABLE:'不可取消'})[key]||String(value||'');
+}
+function travelRateBoard(result){
+  const allRates=Array.isArray(result.rates)?result.rates:[];
+  const rates=allRates.slice(0,8);
+  const checkIn=travelMonthDay(result.check_in);
+  const checkOut=travelMonthDay(result.check_out);
+  const dates=checkIn&&checkOut?`${checkIn}—${checkOut}`:'';
+  const filters=[result.meal_type_filter?`餐食 ${travelMealLabel(result.meal_type_filter)}`:'',result.cancelable_filter?`退改 ${travelCancelLabel(result.cancelable_filter)}`:''].filter(Boolean).join(' · ');
+  const provider=result.provider==='rollinggo'?'道旅':String(result.provider||'道旅');
+  const retrieved=travelTime(result.retrieved_at);
+  return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 房型参考</strong><span>${escapeHtml([result.hotel_name,dates,filters].filter(Boolean).join(' · ')||'实时房型报价')}</span></div><span class="travel-live">${result.live?'实时':'离线'}${retrieved?` · ${escapeHtml(retrieved)}`:''}</span></div>${rates.length?`<div class="travel-scroll">${rates.map(rate=>travelRateCard(rate,result.booking_url)).join('')}</div>`:`<div class="travel-empty">这家酒店暂时没有返回可售房型，可以换日期或酒店再试。</div>`}${allRates.length>rates.length?`<p class="travel-hint">还有 ${allRates.length-rates.length} 个房型，可以让我继续筛选。</p>`:''}${result.warning?`<p class="travel-warning">${escapeHtml(result.warning)}</p>`:''}<p class="travel-foot">参考均价/晚，最终以道旅锁价和下单页为准。</p></section>`;
+}
+function travelStaticBoard(result){
+  const hotel=result.hotel&&typeof result.hotel==='object'?result.hotel:{};
+  const policy=hotel.policy&&typeof hotel.policy==='object'?hotel.policy:{};
+  const checkin=travelTimeOnly(policy.checkinFrom);
+  const checkout=travelTimeOnly(policy.checkoutTo);
+  const info=[
+    checkin?['入住',`${checkin} 后`]:null,
+    checkout?['退房',`${checkout} 前`]:null,
+    hotel.phone?['电话',String(hotel.phone)]:null,
+    hotel.address?['地址',String(hotel.address)]:null,
+  ].filter(Boolean);
+  const extra=Array.isArray(policy.extraInfoList)?policy.extraInfoList.filter(item=>item&&(item.description||item.value)).slice(0,4):[];
+  const provider=result.provider==='rollinggo'?'道旅':String(result.provider||'道旅');
+  const retrieved=travelTime(result.retrieved_at);
+  const name=String(hotel.name||'酒店资料');
+  return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 酒店资料</strong><span>设施、政策、位置与联系方式</span></div><span class="travel-live">${result.live?'实时':'离线'}${retrieved?` · ${escapeHtml(retrieved)}`:''}</span></div><div class="travel-info-card"><div class="travel-info-head"><div>${hotel.brand?`<span class="travel-brand">${escapeHtml(String(hotel.brand))}</span>`:''}<h4>${escapeHtml(name)}</h4></div>${travelStars(hotel.star_rating)?`<span class="travel-star travel-star-inline">${escapeHtml(travelStars(hotel.star_rating))}</span>`:''}</div>${hotel.address?`<p class="travel-location" title="${escapeHtml(String(hotel.address))}">${escapeHtml(String(hotel.address))}</p>`:''}${info.length?`<div class="travel-info-grid">${info.map(([label,value])=>`<div><span>${label}</span><b>${escapeHtml(value)}</b></div>`).join('')}</div>`:''}${Array.isArray(hotel.facilities)&&hotel.facilities.length?`<div class="travel-facilities">${travelChips(hotel.facilities,10)}</div>`:''}${extra.length?`<ul class="travel-policy-list">${extra.map(item=>`<li>${item.description?`<b>${escapeHtml(String(item.description))}</b> `:''}${escapeHtml(String(item.value||''))}</li>`).join('')}</ul>`:''}${travelBookButton(hotel.booking_url)}</div><p class="travel-foot">静态资料不含实时房价和库存。</p></section>`;
+}
+function travelTagsBoard(result){
+  const tags=Array.isArray(result.tags)?result.tags:[];
+  const groups=new Map();
+  for(const tag of tags){
+    const name=String(tag?.name||'').trim();
+    if(!name)continue;
+    const category=String(tag?.category||'其他').trim()||'其他';
+    if(!groups.has(category))groups.set(category,[]);
+    groups.get(category).push(name);
+  }
+  const provider=result.provider==='rollinggo'?'道旅':String(result.provider||'道旅');
+  return `<section class="travel-board"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 筛选标签</strong><span>可用于免费 WiFi、品牌偏好等酒店筛选</span></div><span class="travel-live">只读</span></div>${groups.size?`<div class="travel-tag-board">${Array.from(groups.entries()).map(([category,names])=>`<div class="travel-tag-group"><b>${escapeHtml(category)}</b><div class="travel-tags">${names.map(name=>`<span>${escapeHtml(name)}</span>`).join('')}</div></div>`).join('')}</div>`:'<div class="travel-empty">暂无可用筛选标签</div>'}<p class="travel-foot">标签仅用于筛选酒店，具体以道旅返回为准。</p></section>`;
+}
+function renderAssistantTravelResults(results){
+  if(!Array.isArray(results)||!results.length)return '';
+  const latest=new Map();
+  for(const result of results){
+    if(!result||typeof result!=='object')continue;
+    const kind=String(result.kind||'');
+    if(kind)latest.set(kind,result);
+  }
+  if(!latest.size)return '';
+  const hasPrimary=latest.has('hotel_reference_search')||latest.has('hotel_rate_plans')||latest.has('hotel_static_info');
+  const order=['hotel_reference_search','hotel_rate_plans','hotel_static_info','hotel_search_tags'];
+  const parts=[];
+  for(const kind of order){
+    if(kind==='hotel_search_tags'&&hasPrimary)continue;
+    const result=latest.get(kind);
+    if(!result)continue;
+    if(kind==='hotel_reference_search')parts.push(travelSearchBoard(result));
+    else if(kind==='hotel_rate_plans')parts.push(travelRateBoard(result));
+    else if(kind==='hotel_static_info')parts.push(travelStaticBoard(result));
+    else parts.push(travelTagsBoard(result));
+  }
+  return parts.length?`<div class="assistant-travel" aria-label="道旅酒店卡片">${parts.join('')}</div>`:'';
+}
+function bindAssistantTravelImages(root){
+  if(!root)return;
+  root.querySelectorAll('img[data-travel-image]').forEach(image=>{
+    image.addEventListener('error',()=>image.remove(),{once:true});
+  });
+}
 function renderAssistantFeedback(message){
   if(!message||message.role!=='assistant'||!message.id)return '';
   const metadata=assistantMessageMetadata(message),feedback=metadata.feedback&&typeof metadata.feedback==='object'?metadata.feedback:{};
@@ -1743,8 +1915,11 @@ function renderAssistantConversation(){
     }
     const sources=Array.isArray(metadata.knowledge_sources)?metadata.knowledge_sources:[];
     const queryResults=message.role==='assistant'?renderAssistantQueryResults(metadata.query_results):'';
-    return `<article class="assistant-message ${message.role==='user'?'user':'assistant'}"><small>${message.role==='user'?'你':'AI'} · ${created}</small><p>${linkifyAssistantText(message.content||'')}</p>${queryResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
+    const travelResults=message.role==='assistant'?renderAssistantTravelResults(metadata.travel_results):'';
+    const messageClass=message.role==='user'?'user':`assistant${travelResults?' assistant-has-travel':''}`;
+    return `<article class="assistant-message ${messageClass}"><small>${message.role==='user'?'你':'AI'} · ${created}</small><p>${linkifyAssistantText(message.content||'')}</p>${queryResults}${travelResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
   }).join(''):'<div class="assistant-message empty">当前会话会记住日期口径、筛选条件和已确认的业务规则。</div>';
+  bindAssistantTravelImages(panel);
   panel.scrollTop=panel.scrollHeight;
 }
 
@@ -1768,9 +1943,9 @@ async function runAssistantChat(question,materialAction=''){
       if(summaryCall?.arguments)await saveAssistantContext({date_field:summaryCall.arguments.date_field,period_start:summaryCall.arguments.start||null,period_end:summaryCall.arguments.end||null,order_type:summaryCall.arguments.type||'all',city:summaryCall.arguments.location||'',supplier:summaryCall.arguments.supplier||'',booker:summaryCall.arguments.booker||''});
     }
     if(data.conversation_summary){assistantConversations=assistantConversations.map(item=>item.id===assistantConversationId?{...item,summary:data.conversation_summary}:item);renderMemoryList();updateAssistantConversationHeader();}
-    const answer=data.analysis?.answer||data.answer||(data.pending_action?`已生成批量修改预览，请确认影响范围后执行。`:data.draft&&aiDraftIntents.has(data.draft.intent)?`已生成${aiIntentText(data.draft.intent)}草稿，请核对后点击填入表单，最终由你手动保存。`:'当前没有可回答的内容。');
-    await saveAssistantMessage('assistant',answer,{intent:data.analysis?'business_query':data.pending_action?'data_change':data.memory_draft?'memory_draft':data.draft&&aiDraftIntents.has(data.draft.intent)?'accounting_draft':Array.isArray(data.query_results)&&data.query_results.length?'business_query':'general_assistance',analysis:data.analysis||null,query_results:data.query_results||[],memory_draft:data.memory_draft||null,knowledge_sources:data.knowledge_sources||[],unsupported:Boolean(data.unsupported),chat_route:data.chat_route||null,tool_calls:result.tool_calls||[]});
-    status.textContent=data.analysis?'统计完成，结果已加入对话。':Array.isArray(data.query_results)&&data.query_results.length?'查询完成，明细已加入对话。':data.pending_action?'已生成批量修改预览，请确认后执行。':data.memory_draft?'已生成记忆草稿，请确认是否保存。':data.draft&&aiDraftIntents.has(data.draft.intent)?'已生成草稿，不会自动保存；请核对后填入表单并手动保存。':'回答完成。';status.className='ai-status success';
+    const answer=data.analysis?.answer||data.answer||(data.pending_action?`已生成批量修改预览，请确认影响范围后执行。`:data.draft&&aiDraftIntents.has(data.draft.intent)?`已生成${aiIntentText(data.draft.intent)}草稿，请核对后点击填入表单，最终由你手动保存。`:Array.isArray(data.travel_results)&&data.travel_results.length?'已查询到酒店参考结果，请查看下方卡片。':'当前没有可回答的内容。');
+    await saveAssistantMessage('assistant',answer,{intent:data.analysis?'business_query':data.pending_action?'data_change':data.memory_draft?'memory_draft':data.draft&&aiDraftIntents.has(data.draft.intent)?'accounting_draft':Array.isArray(data.query_results)&&data.query_results.length?'business_query':Array.isArray(data.travel_results)&&data.travel_results.length?'travel':'general_assistance',analysis:data.analysis||null,query_results:data.query_results||[],travel_results:data.travel_results||[],memory_draft:data.memory_draft||null,knowledge_sources:data.knowledge_sources||[],unsupported:Boolean(data.unsupported),chat_route:data.chat_route||null,tool_calls:result.tool_calls||[]});
+    status.textContent=data.analysis?'统计完成，结果已加入对话。':Array.isArray(data.query_results)&&data.query_results.length?'查询完成，明细已加入对话。':Array.isArray(data.travel_results)&&data.travel_results.length?'酒店查询完成，卡片已加入对话。':data.pending_action?'已生成批量修改预览，请确认后执行。':data.memory_draft?'已生成记忆草稿，请确认是否保存。':data.draft&&aiDraftIntents.has(data.draft.intent)?'已生成草稿，不会自动保存；请核对后填入表单并手动保存。':'回答完成。';status.className='ai-status success';
   }catch(error){status.textContent=error.message;status.className='ai-status error';}
   finally{button.disabled=false;button.textContent='交给 AI 处理';}
 }

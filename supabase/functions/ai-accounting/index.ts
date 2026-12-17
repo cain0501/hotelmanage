@@ -34,6 +34,7 @@ const travelPromptRules = travelSearchEnabled
     '查询酒店设施、政策、位置、电话、图片等不需要日期的资料时，调用 get_travel_hotel_info，不要误用 get_travel_hotel_rates。房型查询使用 get_travel_hotel_rates，并用 meal_type / cancelable 表达含早、免费取消等筛选条件；需要标签条件时先调用 get_travel_hotel_tags，再用 required_tags / preferred_brands 组合到 search_travel_hotels。',
     '回答必须说明：来源为 RollingGo（道旅）、查询时间、价格为参考价、最终以官方锁价/下单页为准；如结果带有 bookingUrl，可直接给出原始 URL 文本供用户自行预订，不要使用 Markdown 链接语法。跳转版只能在道旅 H5 下单、付款、查单和申请取消；本系统不创建或修改订单。旅行查询结果不得当成订单、GMV、成本、收款、返佣或供应商付款，也不得用于经营统计；不得调用任何旅行工具的写操作。',
     '如果本次上下文提供 recent_travel_search 且用户明确要求“换一批/下一页”，沿用它的 query 条件并把 next_page_token 原样传给 search_travel_hotels；next_page_token 为 null 时说明已展示完毕，不要重新搜索第一页。',
+    '工具返回的结构化酒店、房型或标签结果会在界面以卡片展示；回答只需简洁说明推荐结论、日期口径、来源和参考价性质，不要逐条重复所有卡片内容。',
   ]
   : [];
 
@@ -1588,6 +1589,7 @@ Deno.serve(async (request) => {
       let pendingAction: Record<string, unknown> | null = null;
       let memoryDraft: Record<string, unknown> | null = null;
       const queryResults: Record<string, unknown>[] = [];
+      const travelResults: Record<string, unknown>[] = [];
       const toolCalls: Array<Record<string, unknown>> = [];
       const toolFailureCounts = new Map<string, number>();
       for (let step = 0; step < 6; step += 1) {
@@ -1625,6 +1627,9 @@ Deno.serve(async (request) => {
           }
           if (draft && !String(finalData.answer || '').trim()) {
             finalData = { ...finalData, answer: '已生成草稿。请核对下方识别结果，点击“填入对应表单”，最终由你手动保存。' };
+          }
+          if (!String(finalData.answer || '').trim() && travelResults.length) {
+            finalData = { ...finalData, answer: '已查询到酒店参考结果，请查看卡片；价格以道旅锁价和下单页为准。' };
           }
           if (draft && typeof finalData.answer === 'string') {
             finalData = { ...finalData, answer: rewriteDraftSaveClaim(finalData.answer) };
@@ -1664,7 +1669,7 @@ Deno.serve(async (request) => {
           await updateAssistantRun(adminClient, runId, pendingAction
             ? { status: 'waiting_confirmation', current_step: 'waiting_confirmation' }
             : { status: 'completed', current_step: 'completed', completed_at: new Date().toISOString() });
-          return json({ data: { ...finalData, analysis, draft, memory_draft: memoryDraft, pending_action: pendingAction, query_results: queryResults, conversation_summary: conversationSummary, chat_route: { intents: route.intents, tools: route.toolNames } }, model, mode, tool_calls: toolCalls });
+          return json({ data: { ...finalData, analysis, draft, memory_draft: memoryDraft, pending_action: pendingAction, query_results: queryResults, travel_results: travelResults, conversation_summary: conversationSummary, chat_route: { intents: route.intents, tools: route.toolNames } }, model, mode, tool_calls: toolCalls });
         }
         chatMessages.push({ role: 'assistant', content: message.content || null, tool_calls: message.tool_calls });
         for (const call of message.tool_calls) {
@@ -1728,6 +1733,7 @@ Deno.serve(async (request) => {
           }
           if (toolResult.memory_draft) memoryDraft = toolResult.memory_draft as Record<string, unknown>;
           if (toolResult.query_result) queryResults.push(toolResult.query_result as Record<string, unknown>);
+          if (toolResult.travel_reference) travelResults.push(toolResult.travel_reference as Record<string, unknown>);
           await recordAssistantToolCall(adminClient, user.id, conversationId, runId, toolName, args, toolResult);
           toolCalls.push({ name: toolName, arguments: args, status: toolResult.error ? 'failed' : 'completed' });
           chatMessages.push({ role: 'tool', tool_call_id: call.id, name: toolName, content: JSON.stringify(toolResult) });

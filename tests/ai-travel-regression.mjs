@@ -27,6 +27,9 @@ assert.match(source, /distanceInMeters/, 'search request builder must pass dista
 assert.match(source, /loadRecentTravelSearch\(userClient, \{ conversationId, userId: user\.id \}\)/, 'follow-up search must recover the previous travel cursor');
 assert.match(source, /recent_travel_search: recentTravelSearch/, 'the recovered travel state must be given to the model');
 assert.match(source, /recent_travel_search 且用户明确要求/, 'the prompt must explain how to reuse the travel cursor');
+assert.match(source, /const travelResults: Record<string, unknown>\[\] = \[\]/, 'the chat loop must collect travel reference results');
+assert.match(source, /if \(toolResult\.travel_reference\) travelResults\.push/, 'travel tool results must be exposed to the client');
+assert.match(source, /travel_results: travelResults/, 'the final chat payload must include structured travel cards');
 assert.match(source, /if \(!result\.ok\) throw new Error/, 'failed supplier queries must not be passed off as real results');
 assert.match(source, /price_note: '以上为 RollingGo 实时搜索返回的参考价/, 'search results must carry a reference-price disclaimer');
 assert.match(source, /price_note: 'average_price 是房型查询返回的每间夜折后含税均价参考值/, 'room-rate results must carry a reference-price disclaimer');

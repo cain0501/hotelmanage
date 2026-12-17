@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="酒店与机票经营台账原型" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdn.sheetjs.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://onomizgpzhqrmiuqeikf.supabase.co wss://onomizgpzhqrmiuqeikf.supabase.co; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none';" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://cdn.sheetjs.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://onomizgpzhqrmiuqeikf.supabase.co wss://onomizgpzhqrmiuqeikf.supabase.co; img-src 'self' data: https://image-cdn.rollinggo.cn https://image-cdn.rollinggo.ai; object-src 'none'; base-uri 'self'; frame-ancestors 'none';" />
     <title>奢隐旅业助手 · 酒店与机票运营工作台</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -162,7 +162,7 @@
       @media(max-width:800px){.quality-filter-grid{grid-template-columns:1fr 1fr}.quality-filter-grid .quality-filter-keyword{grid-column:1 / -1}.quality-filter-grid .button{width:100%}} @media(max-width:520px){.quality-filter-head{align-items:flex-start;flex-direction:column}.quality-filter-grid{grid-template-columns:1fr}.quality-filter-grid .quality-filter-keyword{grid-column:auto}}
       /* AI 工作台改为连续对话布局，输入区固定在消息流下方。 */
       .ai-entry-panel{display:flex;flex-direction:column;min-width:0}
-      .ai-entry-panel>.panel-head{order:1}
+      .ai-entry-panel>.panel-head{order:1}.ai-entry-panel>.assistant-toolbar,.ai-entry-panel>.assistant-history{order:1}
       .ai-entry-panel>.assistant-conversation{order:2;flex:1;min-height:340px;max-height:480px;margin:0 20px 12px;padding:16px 14px;background:#f7f1e7;border:1px solid #e2d5bf;border-radius:9px;scroll-behavior:smooth}
       .ai-entry-panel>.ai-draft-panel,.ai-entry-panel>#analysisResult{order:3}
       .ai-entry-panel>.ai-entry-body{order:4;border-top:1px solid #eee7d9;padding:14px 20px 18px;background:#fffdf8}
@@ -173,6 +173,69 @@
       .assistant-message small{display:block;margin-bottom:4px;color:#9a9287;font-size:10px}
       .assistant-message p{margin:0;white-space:pre-wrap}
       .assistant-message p a{color:#0d6e63;text-decoration:underline;word-break:break-all}
+      .assistant-message.assistant.assistant-has-travel{width:min(96%,820px);max-width:min(96%,820px)}
+      .assistant-travel{display:grid;gap:14px;width:100%;margin-top:13px;white-space:normal}
+      .travel-board{display:grid;gap:9px;min-width:0}
+      .travel-board-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+      .travel-board-head>div{display:grid;gap:3px;min-width:0}
+      .travel-board-head strong{font:600 13px "Noto Serif SC",serif;color:#173f39;letter-spacing:.01em}
+      .travel-board-head span{font-size:10px;color:#8b8172;line-height:1.5}
+      .travel-board-head .travel-live{white-space:nowrap;color:#8b8172;font:10px "DM Mono",monospace}
+      .travel-scroll{display:flex;gap:10px;overflow-x:auto;padding:2px 2px 9px;scroll-snap-type:x proximity;scrollbar-width:thin;scrollbar-color:#cbbba0 transparent}
+      .travel-scroll::-webkit-scrollbar{height:7px}
+      .travel-scroll::-webkit-scrollbar-thumb{background:#d5c5a9;border-radius:999px}
+      .travel-card{flex:0 0 238px;scroll-snap-align:start;display:flex;flex-direction:column;background:#fffdf8;border:1px solid #e7dbc8;border-radius:12px;overflow:hidden;box-shadow:0 5px 16px rgba(20,59,54,.07);color:#514b43}
+      .travel-media{position:relative;height:120px;overflow:hidden;background:linear-gradient(140deg,#173f39 0%,#2e6256 55%,#b99055 100%)}
+      .travel-media-fallback{position:absolute;inset:0;display:grid;place-items:center;color:rgba(255,255,255,.22);font:600 44px "Noto Serif SC",serif;letter-spacing:.12em}
+      .travel-media img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+      .travel-media:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(16,40,34,.03),rgba(16,40,34,.16));pointer-events:none}
+      .travel-star{position:absolute;top:8px;left:8px;z-index:1;padding:3px 7px;border-radius:999px;background:rgba(23,63,57,.84);color:#f6e6c4;font:600 10px "DM Mono",monospace}
+      .travel-media-badge{position:absolute;right:8px;bottom:8px;z-index:1;padding:3px 7px;border-radius:999px;background:rgba(255,253,248,.88);color:#6f5a3c;font-size:9px;letter-spacing:.08em}
+      .travel-card-body{display:flex;flex:1;flex-direction:column;gap:6px;min-width:0;padding:11px 12px 12px}
+      .travel-brand{font-size:9px;color:#a27a43;letter-spacing:.12em;text-transform:uppercase}
+      .travel-card h4{margin:0;color:#173f39;font:600 15px/1.35 "Noto Serif SC",serif;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;min-height:40px}
+      .travel-location{margin:0;color:#7e7568;font-size:10px;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .travel-price-row{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin-top:2px}
+      .travel-price-row>div{display:flex;align-items:baseline;gap:4px;min-width:0}
+      .travel-price-row b{font:600 18px "DM Mono",monospace;color:#9f641d;white-space:nowrap}
+      .travel-price-row span{font-size:10px;color:#8f8577;white-space:nowrap}
+      .travel-price-row em{font-style:normal;font-size:9px;color:#b09a7e;white-space:nowrap}
+      .travel-tags{display:flex;flex-wrap:wrap;gap:4px;min-height:20px}
+      .travel-tags span{padding:2px 6px;border:1px solid #e7d9c2;border-radius:999px;background:#f7f0e4;color:#7b6a50;font-size:9px;line-height:1.4;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .travel-tags .travel-tags-more{background:transparent;color:#a39a8c}
+      .travel-book-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;margin-top:3px;padding:8px 10px;border-radius:8px;background:#173f39;color:#fffdf8!important;text-decoration:none;font-size:12px;font-weight:600;letter-spacing:.01em;transition:background .15s ease,transform .15s ease}
+      .travel-card-body .travel-book-btn{margin-top:auto}
+      .travel-book-btn:hover{background:#0e2f2a;transform:translateY(-1px)}
+      .travel-book-btn:focus-visible{outline:2px solid #d6b47a;outline-offset:2px}
+      .travel-book-btn span{color:#e9c88e;font-size:12px}
+      .travel-hint,.travel-warning,.travel-foot{margin:0;font-size:10px;line-height:1.5;white-space:normal}
+      .travel-hint{color:#8b6738}
+      .travel-warning{color:#a6503f}
+      .travel-foot{color:#a39a8c;font-size:9px}
+      .travel-empty{padding:12px;border:1px dashed #decfb8;border-radius:10px;color:#8d8374;background:#fbf7ee;font-size:11px}
+      .travel-rate-card{flex-basis:252px;border-top:3px solid #d6b47a}
+      .travel-rate-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:20px}
+      .travel-pill{padding:2px 7px;border:1px solid #e7d9c2;border-radius:999px;background:#f4ecde;color:#7b6a50;font-size:9px;line-height:1.4;white-space:nowrap}
+      .travel-pill.warn{background:#fff0e7;border-color:#f1cfbf;color:#a35336}
+      .travel-rate-card h4{min-height:auto}
+      .travel-rate-sub{margin:0;color:#7e7568;font-size:10px;line-height:1.5;min-height:30px;white-space:normal}
+      .travel-room-meta{margin:0;color:#9a9082;font-size:9px}
+      .travel-info-card{display:grid;gap:9px;padding:13px 14px;border:1px solid #e7dbc8;border-left:4px solid #d2ab70;border-radius:10px;background:#fffdf8;box-shadow:0 4px 14px rgba(20,59,54,.05)}
+      .travel-info-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+      .travel-info-head h4{margin:2px 0 0;color:#173f39;font:600 16px/1.35 "Noto Serif SC",serif}
+      .travel-star-inline{position:static;padding:2px 7px;background:#173f39}
+      .travel-info-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 14px}
+      .travel-info-grid>div{display:grid;gap:2px;min-width:0}
+      .travel-info-grid span{font-size:9px;color:#9b9182;letter-spacing:.06em}
+      .travel-info-grid b{color:#514b43;font-size:11px;font-weight:500;line-height:1.45;overflow-wrap:anywhere}
+      .travel-facilities{display:flex;flex-wrap:wrap;gap:4px}
+      .travel-policy-list{margin:0;padding:0;list-style:none;display:grid;gap:4px;color:#6e6457;font-size:10px;line-height:1.5}
+      .travel-policy-list b{color:#8b6738;font-weight:500}
+      .travel-tag-board{display:grid;gap:8px;padding:12px 14px;border:1px solid #e7dbc8;border-radius:10px;background:#fffdf8}
+      .travel-tag-group{display:grid;gap:5px}
+      .travel-tag-group>b{color:#8b6738;font-size:10px;letter-spacing:.04em}
+      .travel-tag-board .travel-tags{min-height:0}
+      .travel-tag-board .travel-tags span{font-size:10px;padding:3px 7px}
       .assistant-query-card{display:grid;gap:8px;margin-top:10px;padding:10px 11px;background:#f7f1e7;border:1px solid #e2d5bf;border-radius:8px;color:#514b43}
       .assistant-query-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline}.assistant-query-head strong{color:#143b36;font-size:12px}.assistant-query-head span,.assistant-query-note{color:#8c857a;font-size:10px}.assistant-query-totals{display:flex;gap:12px;flex-wrap:wrap;color:#756f65;font-size:11px}.assistant-query-totals b{color:#287052}.assistant-query-list{display:grid;gap:5px}.assistant-query-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:7px 8px;background:#fffdf9;border-radius:5px;font-size:10px}.assistant-query-row div{min-width:0}.assistant-query-row strong,.assistant-query-row span{display:block;overflow-wrap:anywhere}.assistant-query-row strong{color:#8b6738;font:500 10px "DM Mono",monospace}.assistant-query-row span{margin-top:2px;color:#514b43}.assistant-query-row small{color:#8c857a;white-space:nowrap}.assistant-query-row>b{color:#287052;font:600 10px "DM Mono",monospace;white-space:nowrap}.assistant-query-group{display:grid;gap:3px;padding:7px 8px;background:#fffdf9;border-radius:5px;font-size:10px}.assistant-query-group b{color:#8b6738}.assistant-query-group span{color:#514b43;overflow-wrap:anywhere}.assistant-query-empty{padding:8px;background:#fffdf9;border-radius:5px;color:#8c857a;font-size:10px}.assistant-query-note{display:block}
       .assistant-message.empty{width:auto;max-width:none;padding:16px;background:transparent;border:0;box-shadow:none}
@@ -210,7 +273,7 @@
       .assistant-message.assistant.assistant-analysis .assistant-analysis-metrics span{color:#c8e1d3!important}
       .assistant-message.assistant.assistant-analysis .assistant-analysis-metrics b{color:#fff!important}
       .assistant-message.assistant.assistant-analysis .assistant-analysis-scope{color:#c8e1d3!important}
-      @media(max-width:650px){.ai-entry-panel>.assistant-conversation{min-height:300px;max-height:58vh;margin:0 12px 10px;padding:12px 10px}.ai-entry-panel>.ai-entry-body{padding:12px}.assistant-message,.assistant-analysis{max-width:96%;width:auto}.assistant-analysis-metrics{grid-template-columns:1fr 1fr}.ai-entry-actions{align-items:flex-start}}
+      @media(max-width:650px){.ai-entry-panel>.assistant-conversation{min-height:300px;max-height:58vh;margin:0 12px 10px;padding:12px 10px}.ai-entry-panel>.ai-entry-body{padding:12px}.assistant-message,.assistant-analysis{max-width:96%;width:auto}.assistant-analysis-metrics{grid-template-columns:1fr 1fr}.ai-entry-actions{align-items:flex-start}.travel-card{flex-basis:min(238px,78vw)}.travel-rate-card{flex-basis:min(252px,82vw)}.travel-info-grid{grid-template-columns:1fr}}
     </style>
 <style>
 .ai-pending-action-panel .pending-action-list{display:grid;gap:7px;margin:14px 0}.pending-action-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 10px;background:#fffdf8;border-radius:4px;color:#143b36;font-size:11px}.pending-action-row div{min-width:0}.pending-action-row b,.pending-action-row span{display:block;overflow-wrap:anywhere}.pending-action-row span{color:#77766f;margin-top:3px}.pending-action-row small{color:#8d877d;white-space:nowrap}.pending-action-buttons{display:flex;gap:8px;flex-wrap:wrap}.pending-old-value{color:#a84d3e!important}.pending-new-value{color:#27795d!important}

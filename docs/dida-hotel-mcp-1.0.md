@@ -62,7 +62,22 @@ ROLLINGGO_QPS=5
 - 1.0 API Key 不能访问用户订单；查询/取消在道旅 H5 处理。
 - 代码里 `confirmPrice`、`createBooking`、`listOrders`、`getOrderDetail` 仍然明确拒绝调用。
 
-## 四、代码与回归
+## 四、AI 工作区卡片
+
+卡片直接渲染在 AI 助手消息下方，使用线上 [app.js](../public/app.js) 的渲染函数和 [index.html](../public/index.html) 的样式。预览：[桌面版](travel-cards-preview.png) · [移动端](travel-cards-preview-mobile.png)（示例会话，图片和价格仅用于版式展示，非真实房价；线上卡片会优先使用道旅返回的酒店图片）。
+
+- **酒店搜索卡**：封面图/渐变占位、星级、品牌、酒店名、地址和距搜索点、参考价、标签，以及“查看房型并预订”按钮。
+- **房型卡**：房型名、含早/退改/床型、参考均价、面积和“查看房型并预订”按钮；一次最多展示 8 个房型。
+- **酒店资料卡**：名称、星级、地址、电话、入住/退房时间、设施、政策和预订按钮；无需日期。
+- **筛选标签卡**：按分类展示标签；同一轮有酒店、房型或资料结果时自动隐藏标签卡，避免把中间步骤堆进回答。
+- **同类型去重**：同一轮多次调用同一类工具时，只展示最后一次结果，避免重复卡片。
+- 卡片顶部显示来源（道旅）、实时/离线状态和查询时间；搜索卡下方保留“换一批”提示。
+- 图片只允许道旅图片 CDN，加载失败会移除图片并显示渐变占位；按钮只允许 https 的道旅/aigohotel 链接，空链接时隐藏。
+- 所有卡片按钮使用 `target="_blank"` 和 `rel="noopener noreferrer"`，在道旅 H5 新标签页打开。
+- 回答文字会提示“结果以卡片展示”，模型以简短总结为主，不重复罗列全部卡片内容；参考价声明仍保留。
+- 相关测试：[ai-travel-cards-regression.mjs](../tests/ai-travel-cards-regression.mjs) 覆盖搜索卡、房型卡、静态资料卡、标签筛选、同类型去重、链接/图片白名单和空链接隐藏。
+
+## 五、代码与回归
 
 - 供应商类型和边界：[travel-provider.ts](../supabase/functions/ai-accounting/travel-provider.ts)
 - 道旅适配器：[rollinggo-provider.ts](../supabase/functions/ai-accounting/rollinggo-provider.ts)
@@ -70,21 +85,23 @@ ROLLINGGO_QPS=5
 - 翻页游标恢复：[travel-state.ts](../supabase/functions/ai-accounting/travel-state.ts)
 - AI 工具和提示词：[index.ts](../supabase/functions/ai-accounting/index.ts)
 - 意图路由：[chat-routing.ts](../supabase/functions/ai-accounting/chat-routing.ts)
-- 前端把助手回答中的原始 URL 渲染为可点击链接；道旅 `bookingUrl` 现在可以直接打开。
+- 前端把助手回答中的原始 URL 和 `travel_results` 渲染为可点击链接与酒店卡片：[app.js](../public/app.js)
+- 卡片样式、响应式布局和道旅图片 CDN 放行：[index.html](../public/index.html)
 
 相关测试：
 
 - [travel-provider-regression.mjs](../tests/travel-provider-regression.mjs)：工具调用、标签、静态资料、日期省略、筛选、SSE、会话重试、5 QPS 限流。
 - [travel-state-regression.mjs](../tests/travel-state-regression.mjs)：最近搜索状态提取和游标恢复查询。
+- [ai-travel-cards-regression.mjs](../tests/ai-travel-cards-regression.mjs)：搜索/房型/资料/标签卡片、去重、白名单和链接隐藏。
 - [ai-travel-regression.mjs](../tests/ai-travel-regression.mjs)：工具暴露、只读边界、提示词。
 - [chat-routing-regression.mjs](../tests/chat-routing-regression.mjs)：旅行意图和四个工具的路由。
 
-## 五、未完成和待确认
+## 六、未完成和待确认
 
 1. 测试 API Key 尚未下发；所有真实接口尚未联调。
 2. 道旅说的“MCP 协议版本：HTTP”实际是传输方式，具体 `protocolVersion` 和 `tools/list` 仍需用 Key 实测。
-3. “换一批/下一页”的游标恢复已实现；卡片式“换一批”按钮和分页前的酒店卡片尚未实现。
-4. 酒店/房型卡片、每张卡片上的“查看房型并预订”按钮尚未实现；目前是聊天文字和可点击 URL。
+3. “换一批/下一页”的游标恢复已实现；卡片式“换一批”按钮尚未实现。
+4. 酒店、房型、静态资料和标签卡片及预订按钮已实现；仍需在拿到测试 Key 后验证真实字段、图片 CDN 地址、H5 跳转和移动端加载。
 5. 2.0 闭环版未实现；如果以后要自动查单、取消或把道旅订单回写 `hotelmanage`，需要单独评估 OAuth、回调地址、用户授权和订单同步。
 6. 跳转版订单归属的商户账户、佣金/返点和财务结算方式仍需与道旅商务确认。道旅技术对“结算”一词未理解；技术上只确认了 H5 自助发票和退款。
 7. 国际节点/英文或 USD 报价、机票 MCP 文档尚未获取；技术确认当前国内版可以搜索海外酒店，但仍需按实际账号验证。
