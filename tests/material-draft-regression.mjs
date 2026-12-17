@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -49,4 +50,23 @@ assert.match(htmlSource, /id="generateMaterialDraft"/, 'the material panel must 
 assert.match(htmlSource, /草稿不会自动写入或保存/, 'the draft panel must state that nothing is saved automatically');
 assert.match(htmlSource, /最终由你手动保存/, 'the draft panel must state that saving is manual');
 
-console.log('Material draft regression contract tests passed');
+{
+  const start = functionSource.indexOf('function escapeRegex');
+  const end = functionSource.indexOf('\nconst materialEmailPattern', start);
+  assert.notEqual(start, -1, 'the labelled-text normalizer helper block must remain discoverable');
+  assert.notEqual(end, -1, 'the labelled-text normalizer helper block boundary must remain discoverable');
+  const extracted = `${functionSource.slice(start, end)}\nexport { normalizeAccountingDraftFromText };`;
+  const module = await import(`data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(extracted)).toString('base64')}`);
+  const kept = module.normalizeAccountingDraftFromText(
+    { intent: 'order', order: { type: 'hotel', guest_names: '张先生' } },
+    '请根据材料生成订单草稿',
+  );
+  assert.equal(kept.order.guest_names, '张先生', 'a material-extracted guest name must survive labelled-text normalization');
+  const labelled = module.normalizeAccountingDraftFromText(
+    { intent: 'order', order: { guest_names: '旧名字' } },
+    '入住人：新名字',
+  );
+  assert.equal(labelled.order.guest_names, '新名字', 'an explicit labelled guest name must still override the model value');
+}
+
+console.log('Material draft regression tests passed');
