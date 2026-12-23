@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Noto+Serif+SC:wght@500;600;700;900&family=Source+Han+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=20261217-101" />
+    <link rel="stylesheet" href="styles.css?v=20261217-102" />
     <style>
       #orderTable tr.unpaid-order td { background: #fff0ed; border-top-color: #f3cbc2; }
       #orderTable tr.unpaid-order:hover td { background: #ffe3dd; }
@@ -354,7 +354,8 @@
     <style>
       .admin-permission-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:14px}.admin-permission-item{display:flex;align-items:flex-start;gap:9px;padding:12px;border:1px solid #e4ded2;border-radius:8px;background:#fffdf8}.admin-permission-item input{margin-top:3px}.admin-permission-item strong{display:block;color:#244f47;font-size:12px}.admin-permission-item small{display:block;color:#8c867d;font-size:10px;line-height:1.45;margin-top:3px}.admin-user-status{display:inline-flex;padding:3px 8px;border-radius:999px;background:#f3eee5;color:#6d5b42;font-size:10px}.admin-user-status.approved{background:#e6f2e9;color:#267255}.admin-user-status.rejected,.admin-user-status.suspended{background:#f8e7e3;color:#a84d3e}.admin-user-status.pending{background:#fff1d9;color:#9b6b22}.admin-toolbar{margin-bottom:15px}
     </style>
-    <link rel="stylesheet" href="ai-workbench.css?v=20261217-101" />
+    <link rel="stylesheet" href="ai-workbench.css?v=20261217-102" />
+    <link rel="stylesheet" href="data-pages.css?v=20261217-102" />
 </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -487,7 +488,7 @@
           <p>工作台状态</p>
           <small id="cloudStatus">云端同步准备中</small>
           <small id="currentUserEmail"></small>
-          <small class="app-version">版本 20261217-101</small>
+          <small class="app-version">版本 20261217-102</small>
           <button class="text-button sidebar-action" id="migrateLocalData" type="button">上传本地数据</button>
           <button class="text-button sidebar-action" id="signOut" type="button">退出登录</button>
         </div>
@@ -496,7 +497,7 @@
       <main class="main-content">
         <header class="topbar">
           <div>
-            <p class="eyebrow" id="viewEyebrow">HOTEL & FLIGHT · LIVE LEDGER</p>
+            <p class="eyebrow" id="viewEyebrow">奢隐旅业工作台</p>
             <h1 id="viewTitle">经营总览</h1>
           </div>
           <div class="top-actions dashboard-controls">
@@ -525,20 +526,22 @@
             <div class="hero-ring"><span>订单利润率</span><b id="heroMargin">0%</b></div>
           </div>
 
-          <section class="earnings-grid" aria-label="收益拆分">
-            <article class="metric-card earnings-order"><p>订单业务利润</p><strong id="orderProfit">¥0</strong><span>酒店 / 机票 GMV − 成本</span></article>
-            <article class="metric-card earnings-other"><p>其它收入净额</p><strong id="dashboardOtherIncomeNet">¥0</strong><span id="otherIncomeHint">收入 ¥0 · 支出 ¥0</span></article>
-            <article class="metric-card dark earnings-total"><p>综合净收益</p><strong id="combinedNetProfit">¥0</strong><span>订单业务利润 + 其它收入净额</span></article>
+          <section class="dashboard-money-grid" aria-label="待收款与待付款">
+            <article class="metric-card dark dashboard-money-card"><p>待收款</p><strong id="receivable">¥0</strong><span id="receivableHint">0 笔需跟进</span></article>
+            <article class="metric-card payable-card dashboard-money-card"><p>待付款</p><strong id="payable">¥0</strong><span id="payableHint">0 笔需跟进</span></article>
+            <article class="metric-card commission-card dashboard-money-card"><p>待返佣</p><strong id="commissionReceivable">¥0</strong><span id="commissionReceivableHint">0 笔待到账</span></article>
           </section>
 
-          <section class="metric-grid" aria-label="关键经营指标">
-            <article class="metric-card"><p>酒店订单</p><strong id="hotelOrders">0</strong><span id="hotelOrderHint">—</span></article>
-            <article class="metric-card"><p>房晚数</p><strong id="roomNights">0</strong><span id="roomNightAvgGmv">平均每晚 GMV —</span><span>房间数 × 晚数</span></article>
-            <article class="metric-card"><p>机票订单</p><strong id="flightOrders">0</strong><span id="flightOrderHint">—</span></article>
-            <article class="metric-card"><p>票数</p><strong id="ticketCount">0</strong><span>已出票及待出票</span></article>
-            <article class="metric-card dark"><p>待收款</p><strong id="receivable">¥0</strong><span id="receivableHint">0 笔需跟进</span></article>
-            <article class="metric-card payable-card"><p>待付款</p><strong id="payable">¥0</strong><span id="payableHint">0 笔需跟进</span></article>
-            <article class="metric-card commission-card"><p>待返佣</p><strong id="commissionReceivable">¥0</strong><span id="commissionReceivableHint">0 笔待到账</span></article>
+          <article class="panel trend-panel dashboard-trend-panel">
+            <div class="panel-head"><div><p class="eyebrow">ORDER BUSINESS</p><h2>订单 GMV 与利润走势</h2></div><span class="legend"><i></i>GMV <i></i>利润</span></div>
+            <div class="trend-chart" id="trendChart" aria-label="GMV 与利润走势图"></div>
+          </article>
+
+          <section class="dashboard-count-grid" aria-label="业务量">
+            <article class="metric-card dashboard-count-card"><p>酒店订单</p><strong id="hotelOrders">0</strong><span id="hotelOrderHint">—</span></article>
+            <article class="metric-card dashboard-count-card"><p>房晚数</p><strong id="roomNights">0</strong><span id="roomNightAvgGmv">平均每晚 GMV —</span><span>房间数 × 晚数</span></article>
+            <article class="metric-card dashboard-count-card"><p>机票订单</p><strong id="flightOrders">0</strong><span id="flightOrderHint">—</span></article>
+            <article class="metric-card dashboard-count-card"><p>票数</p><strong id="ticketCount">0</strong><span>已出票及待出票</span></article>
           </section>
 
           <section class="panel receivable-aging-panel" id="receivableAgingPanel">
@@ -554,10 +557,6 @@
             <article class="panel dashboard-chart-panel bubble-panel" id="hotelBubblePanel">
               <div class="panel-head"><div><p class="eyebrow">HOTEL PORTFOLIO</p><h2>酒店经营排名</h2></div><span class="panel-caption">GMV · 利润 · 利润率</span></div>
               <div id="hotelBubbleChart" class="dashboard-chart" aria-label="酒店 GMV、利润与利润率排名"></div>
-            </article>
-            <article class="panel trend-panel">
-              <div class="panel-head"><div><p class="eyebrow">ORDER BUSINESS</p><h2>订单 GMV 与利润走势</h2></div><span class="legend"><i></i>GMV <i></i>利润</span></div>
-              <div class="trend-chart" id="trendChart" aria-label="GMV 与利润走势图"></div>
             </article>
             <article class="panel action-panel">
               <div class="panel-head"><div><p class="eyebrow">ACTION QUEUE</p><h2>今日待办</h2></div><button class="text-button" data-go="quality">查看全部</button></div>
@@ -587,8 +586,8 @@
         </section>
 
         <section class="view" id="ordersView">
-          <section class="filter-panel" aria-label="订单筛选条件">
-            <div class="filter-title"><div><p class="eyebrow">ORDER FILTERS</p><h2>筛选订单</h2></div><span>选择条件后点击查询</span></div>
+          <section class="filter-panel is-collapsed" id="ordersFilters" aria-label="订单筛选条件">
+            <div class="filter-title"><div><p class="eyebrow">ORDER FILTERS</p><h2>筛选订单</h2></div><span>选择条件后点击查询</span><button class="text-button filter-toggle" type="button" data-toggle-filter-panel="ordersFilters" aria-expanded="false">展开筛选</button></div>
             <div class="filter-grid">
               <label>日期口径<select id="dateField"><option value="orderDate">下单日期</option><option value="serviceDate">入住 / 出发日期</option></select></label>
               <label>开始日期<input id="dateStart" type="date" /></label>
@@ -627,8 +626,8 @@
 
         <section class="view" id="otherIncomeView">
           <div class="section-heading"><div><p class="eyebrow">INCOME LEDGER</p><h2>收入明细</h2><p>记录不属于酒店或机票订单的收入与支出，可选关联订单。</p></div><button class="button primary" id="openOtherIncomeDialog">+ 新增其它收入</button></div>
-          <section class="filter-panel" aria-label="其它收入筛选条件">
-            <div class="filter-title"><div><p class="eyebrow">INCOME FILTERS</p><h2>筛选收入明细</h2></div><span>选择条件后点击查询</span></div>
+          <section class="filter-panel is-collapsed" id="otherIncomeFilters" aria-label="其它收入筛选条件">
+            <div class="filter-title"><div><p class="eyebrow">INCOME FILTERS</p><h2>筛选收入明细</h2></div><span>选择条件后点击查询</span><button class="text-button filter-toggle" type="button" data-toggle-filter-panel="otherIncomeFilters" aria-expanded="false">展开筛选</button></div>
             <div class="filter-grid">
               <label>月份<select id="otherIncomePeriodSelect"><option value="all">全部月份</option><option value="current">本月</option><option value="custom">指定月份</option></select></label>
               <label>选择月份<input id="otherIncomePeriodMonth" type="month" aria-label="选择其它收入月份" /></label>
@@ -765,8 +764,8 @@
 
          <section class="view" id="qualityView">
           <div class="quality-intro"><p class="eyebrow">DATA HEALTH · RECONCILIATION</p><h2>异常中心</h2><p>异常不会静默进入正常报表。每条记录都有证据和建议动作，处理后仍可筛选查看。</p></div>
-          <section class="quality-filter-panel">
-            <div class="quality-filter-head"><h2>筛选待办问题</h2><span>只筛选，不修改订单</span></div>
+          <section class="quality-filter-panel is-collapsed" id="qualityFilters">
+            <div class="quality-filter-head"><h2>筛选待办问题</h2><span>只筛选，不修改订单</span><button class="text-button filter-toggle" type="button" data-toggle-filter-panel="qualityFilters" aria-expanded="false">展开筛选</button></div>
             <div class="quality-filter-grid">
               <label>问题类型<select id="qualityIssueFilter"><option value="all">全部问题</option><option value="missing">资料缺失</option><option value="payment">待收款 / 待返佣</option><option value="cost">成本异常</option><option value="paymentStatus">付款状态异常</option><option value="duplicate">疑似重复</option><option value="extension">续住关联</option><option value="incomeLink">收入关联异常</option><option value="review">需要核对</option></select></label>
               <label>处理状态<select id="qualityStatusFilter"><option value="open">待处理</option><option value="all">全部状态</option><option value="processed">已处理</option><option value="ignored">已忽略</option></select></label>
@@ -945,8 +944,8 @@
     <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-    <script src="shared/domain.js?v=20261217-101"></script>
-    <script src="shared/calculator.js?v=20261217-101"></script>
-    <script src="app.js?v=20261217-101"></script>
+    <script src="shared/domain.js?v=20261217-102"></script>
+    <script src="shared/calculator.js?v=20261217-102"></script>
+    <script src="app.js?v=20261217-102"></script>
   </body>
 </html>

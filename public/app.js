@@ -1058,15 +1058,13 @@ transactionRows = transactionRowsWithSplit;
 function renderDashboard() {
   placeReceivableAgingPanel(); syncDashboardMonthPicker();
   const data = dashboardOrders(); const total = sums(data);
-  const incomeData = dashboardOtherIncomes(); const otherIncomeTotal = incomeData.reduce((sum,item)=>sum+Number(item.amount||0),0); const otherExpenseTotal = incomeData.reduce((sum,item)=>sum+Number(item.expense||0),0); const otherNet = incomeData.reduce((sum,item)=>sum+otherIncomeNet(item),0); const combinedNet = total.profit+otherNet;
+  const incomeData = dashboardOtherIncomes(); const otherNet = incomeData.reduce((sum,item)=>sum+otherIncomeNet(item),0); const combinedNet = total.profit+otherNet;
   const hotels = data.filter(o => o.type === 'hotel'); const flights = data.filter(o => o.type === 'flight');
   const period=byId('periodSelect').value; const selectedMonth=byId('periodMonth').value; const periodLabel=period==='all'?'全部数据':period==='current'?'本月':selectedMonth?`${selectedMonth.slice(0,4)}年${Number(selectedMonth.slice(5,7))}月`:'指定月份';
   byId('heroPeriodLabel').textContent=`${periodLabel}综合净收益`;
   byId('heroGmv').textContent = compactCurrency(combinedNet);
   byId('heroMeta').textContent = `订单业务利润 ${compactCurrency(total.profit)} · 其它收入净额 ${compactCurrency(otherNet)} · ${data.length} 笔订单 / ${incomeData.length} 笔其它收入`;
   byId('heroMargin').textContent = total.gmv ? `${(total.profit / total.gmv * 100).toFixed(1)}%` : '—';
-  byId('orderProfit').textContent=compactCurrency(total.profit); byId('dashboardOtherIncomeNet').textContent=compactCurrency(otherNet); byId('combinedNetProfit').textContent=compactCurrency(combinedNet);
-  byId('otherIncomeHint').textContent=`收入 ${compactCurrency(otherIncomeTotal)} · 支出 ${compactCurrency(otherExpenseTotal)}`;
   const hotelGmv=sums(hotels).gmv,hotelRoomNights=hotels.reduce((n,o)=>n+roomNights(o),0); byId('hotelOrders').textContent = hotels.length; byId('hotelOrderHint').textContent = `${compactCurrency(hotelGmv)} GMV`;
   byId('roomNights').textContent = hotelRoomNights; byId('roomNightAvgGmv').textContent=hotelRoomNights?`平均每晚 GMV ¥${(hotelGmv/hotelRoomNights).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}`:'平均每晚 GMV —';
   byId('flightOrders').textContent = flights.length; byId('flightOrderHint').textContent = `${compactCurrency(sums(flights).gmv)} GMV`;
@@ -1472,12 +1470,12 @@ function showView(view){
   document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.id===`${view}View`));
   document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
   document.querySelectorAll('.dashboard-only').forEach(el=>el.classList.toggle('hidden',view!=='dashboard'));
-  document.querySelectorAll('.order-toolbar-only').forEach(el=>el.classList.toggle('hidden',view==='otherIncome'||view==='ai'||view==='knowledge'||view==='settings'||view==='memory'));
+  document.querySelectorAll('.order-toolbar-only').forEach(el=>el.classList.toggle('hidden',view!=='orders'));
   document.querySelectorAll('.ai-topbar-only').forEach(el=>el.classList.toggle('hidden',view!=='ai'));
-  const titles={dashboard:'经营总览',orders:'订单台账',ledger:'资金流水',otherIncome:'其它收入',quality:'数据待办',knowledge:'专业知识库',memory:'AI记忆',settings:'设置'};
+  const titles={dashboard:'经营总览',orders:'订单台账',ledger:'资金流水',otherIncome:'其它收入',quality:'数据待办',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置'};
   const currentConversation=assistantConversations.find(item=>item.id===assistantConversationId);
   byId('viewTitle').textContent=view==='ai'?(currentConversation?assistantConversationLabel(currentConversation):'AI 工作台'):(titles[view]||'AI 工作台');
-  byId('viewEyebrow').textContent=view==='ai'?'AI 工作台 / 当前会话':'HOTEL & FLIGHT · LIVE LEDGER';
+  byId('viewEyebrow').textContent=view==='ai'?'AI 工作台 / 当前会话':'奢隐旅业工作台';
   if(view==='ai')renderAssistantConversationHistory();
   if(view==='ai'||view==='settings')syncAiSettingsForm();
   if(view==='memory')renderMemoryList();
@@ -2543,7 +2541,7 @@ showView=function showViewWithFeatureAccess(view){
   const feature=featureForView[view];
   if(feature&&!canFeature(feature)){window.alert('当前账号没有使用此功能的权限');return;}
   showViewWithAccess(view);
-  document.querySelectorAll('.order-toolbar-only').forEach(element=>element.classList.toggle('hidden',view==='otherIncome'||view==='ai'||view==='knowledge'||view==='settings'||view==='memory'||view==='admin'));
+  document.querySelectorAll('.order-toolbar-only').forEach(element=>element.classList.toggle('hidden',view!=='orders'));
   if(view==='admin')byId('viewTitle').textContent='用户管理';
   if(view==='admin'){loadAdminUsers();loadAdminAuditLogs();}
 };
@@ -2636,6 +2634,17 @@ function handleDocumentClick(event){
   const target=event.target instanceof Element?event.target:event.target?.parentElement;
   if(!target)return;
   const closest=selector=>target.closest(selector);
+
+  const filterToggle=closest('[data-toggle-filter-panel]');
+  if(filterToggle){
+    const panel=document.getElementById(filterToggle.dataset.toggleFilterPanel||'');
+    if(panel){
+      const collapsed=panel.classList.toggle('is-collapsed');
+      filterToggle.textContent=collapsed?'展开筛选':'收起筛选';
+      filterToggle.setAttribute('aria-expanded',String(!collapsed));
+    }
+    return;
+  }
 
   const drill=closest('[data-drill]');
   if(drill&&drill.dataset.drill){event.preventDefault();openDashboardDrill(drill.dataset.drill);return;}

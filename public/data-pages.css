@@ -1,0 +1,243 @@
+/* Shared workbench shell for data pages. The AI workbench styles load earlier
+   and keep their own full-height task layout. */
+
+.app-shell{grid-template-columns:238px minmax(0,1fr)}
+.main-content{background:var(--aw-paper);min-width:0}
+body:not(:has(#aiView.active)) .main-content{max-width:100%;overflow-x:hidden}
+
+@media(min-width:721px){
+  body:not(:has(#aiView.active)) .main-content{
+    width:100%;max-width:1600px;margin:0 auto;
+    padding:0 32px 40px;
+  }
+  .main-content>.topbar{
+    height:64px;flex:0 0 64px;
+    display:flex;align-items:center;justify-content:space-between;gap:18px;
+    margin:0 0 22px;padding:0;
+    border-bottom:1px solid var(--aw-line);
+    background:var(--aw-paper);
+  }
+  .topbar .eyebrow{
+    margin:0;color:#8D9085;font-size:10px;letter-spacing:.12em;
+  }
+  .topbar h1{
+    margin:5px 0 0;color:var(--aw-green-900);
+    font:600 21px/1.2 "Noto Serif SC",serif;letter-spacing:.01em;
+  }
+  .topbar .top-actions{align-items:center;gap:12px}
+}
+
+/* A calmer surface system for the data pages. */
+#dashboardView .panel,
+#ordersView .panel,
+#ledgerView .panel,
+#otherIncomeView .panel,
+#qualityView .panel,
+#knowledgeView .panel,
+#settingsView .panel,
+#memoryView .panel,
+#adminView .panel,
+.filter-panel,
+.quality-filter-panel,
+.table-panel{
+  border-color:var(--aw-line);
+  border-radius:12px;
+  background:var(--aw-surface);
+  box-shadow:0 4px 14px rgba(20,59,54,.035);
+}
+
+#ordersView .filter-panel,
+#otherIncomeView .filter-panel,
+.quality-filter-panel{
+  padding:18px 20px;
+  margin-bottom:16px;
+}
+
+.filter-title,
+.quality-filter-head{
+  align-items:center;
+  padding-bottom:13px;
+  border-bottom:1px solid var(--aw-line-soft);
+}
+.filter-title .filter-toggle,
+.quality-filter-head .filter-toggle{
+  margin-left:auto;white-space:nowrap;color:#8E6737;
+}
+.filter-title>span,
+.quality-filter-head>span{display:none}
+.filter-panel.is-collapsed .filter-grid,
+.filter-panel.is-collapsed .filter-actions,
+.quality-filter-panel.is-collapsed .quality-filter-grid{display:none}
+.filter-result-summary:empty,
+.quality-filter-summary:empty{display:none}
+.filter-title .eyebrow,
+.quality-filter-head .eyebrow{display:none}
+.filter-title h2,
+.quality-filter-head h2{
+  margin:0;color:var(--aw-green-900);
+  font:600 15px/1.3 "Noto Serif SC",serif;
+}
+.filter-title>span,
+.quality-filter-head>span{color:#9A9A8D;font-size:10px}
+
+body:not(:has(#aiView.active)) .panel-head .eyebrow,
+body:not(:has(#aiView.active)) .quality-intro .eyebrow,
+body:not(:has(#aiView.active)) .ai-clean-panel .eyebrow{display:none}
+#knowledgeView .knowledge-panel>.panel-head>div{display:none}
+#knowledgeView .knowledge-page-mount{max-width:none;width:100%}
+#qualityToolsPanel{background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important}
+#qualityToolsPanel>.panel-head{padding-left:0;padding-right:0}
+#qualityToolsPanel .ai-clean-panel{margin:12px 0 0;border:1px solid var(--aw-line);border-radius:12px;background:var(--aw-surface);box-shadow:0 4px 14px rgba(20,59,54,.035)}
+#settingsView .knowledge-page-mark,
+#knowledgeView .knowledge-page-mark,
+#memoryView .knowledge-page-mark,
+#adminView .knowledge-page-mark{display:none}
+#settingsView .section-heading h2,
+#settingsView .section-heading .eyebrow,
+#knowledgeView .section-heading h2,
+#knowledgeView .section-heading .eyebrow,
+#memoryView .section-heading h2,
+#memoryView .section-heading .eyebrow,
+#adminView .section-heading h2,
+#adminView .section-heading .eyebrow,
+#otherIncomeView .section-heading h2,
+#otherIncomeView .section-heading .eyebrow,
+.quality-intro h2,
+.quality-intro .eyebrow{display:none}
+
+.section-heading{padding-bottom:16px;border-bottom:1px solid var(--aw-line)}
+.section-heading .eyebrow{display:none}
+.section-heading h2{color:var(--aw-green-900);font:600 22px/1.3 "Noto Serif SC",serif}
+.section-heading p{color:#7E8378;font-size:12px;line-height:1.7}
+
+/* Dashboard hierarchy: one main number, three money statuses, a compact
+   business-volume strip, then the trend. The explanatory charts follow. */
+#dashboardView .hero-strip{
+  background:#123B34;
+  border-radius:12px;
+  box-shadow:0 10px 28px rgba(20,59,54,.055);
+}
+.dashboard-money-grid{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;
+  margin:14px 0 0;
+}
+.dashboard-money-grid .metric-card{
+  min-height:106px;padding:16px 18px;border-radius:12px;
+  border-top:3px solid var(--aw-gold);
+}
+.dashboard-money-grid .metric-card.dark{border-top-color:var(--aw-green-800)}
+.dashboard-money-grid .metric-card p{margin-bottom:10px}
+.dashboard-money-grid .metric-card strong{font-size:28px}
+.dashboard-money-grid .metric-card:last-child{grid-column:auto}
+.dashboard-count-grid{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;
+  margin:12px 0 16px;
+}
+.dashboard-count-grid .metric-card{
+  min-height:82px;padding:13px 15px;border-radius:12px;
+}
+.dashboard-count-grid .metric-card:last-child{grid-column:auto}
+.dashboard-count-grid .metric-card p{margin-bottom:8px;font-size:11px}
+.dashboard-count-grid .metric-card strong{font-size:22px}
+.dashboard-trend-panel{margin:0 0 16px;min-height:300px}
+#dashboardView .dashboard-trend-panel .legend{display:none}
+#dashboardView .city-panel,
+#dashboardView .platform-panel{background:var(--aw-surface)}
+
+@media(min-width:1101px){
+  .dashboard-grid .waterfall-panel{grid-column:1!important;grid-row:1!important}
+  .dashboard-grid .action-panel{grid-column:2!important;grid-row:1!important}
+  .dashboard-grid .bubble-panel{grid-column:1/-1!important;grid-row:2!important}
+  .dashboard-grid .city-panel:not(.platform-panel){grid-column:1!important;grid-row:3!important}
+  .dashboard-grid .platform-panel{grid-column:2!important;grid-row:3!important}
+  .dashboard-grid .booker-panel{grid-column:1!important;grid-row:4!important}
+  .dashboard-grid .ledger-peek{grid-column:2!important;grid-row:4!important}
+}
+
+/* Orders table: give every business column a readable width instead of
+   squeezing the last seven columns into 42px. The table scrolls horizontally
+   inside its panel when needed. */
+#ordersView .table-panel{min-width:0;max-width:100%}
+#ordersView .table-scroll{width:100%;max-width:100%;overflow-x:auto;overflow-y:hidden}
+#ordersView table{width:100%;min-width:1080px}
+#ordersView th:nth-child(1),#ordersView td:nth-child(1){width:90px}
+#ordersView th:nth-child(2),#ordersView td:nth-child(2){width:72px}
+#ordersView th:nth-child(3),#ordersView td:nth-child(3){width:80px}
+#ordersView th:nth-child(4),#ordersView td:nth-child(4){width:100px}
+#ordersView th:nth-child(5),#ordersView td:nth-child(5){width:66px}
+#ordersView th:nth-child(6),#ordersView td:nth-child(6){width:110px}
+#ordersView th:nth-child(7),#ordersView td:nth-child(7){width:130px}
+#ordersView th:nth-child(8),#ordersView td:nth-child(8){width:58px}
+#ordersView th:nth-child(9),#ordersView td:nth-child(9){width:78px}
+#ordersView th:nth-child(10),#ordersView td:nth-child(10){width:66px}
+#ordersView th:nth-child(11),#ordersView td:nth-child(11){width:107px}
+#ordersView th:nth-child(12),#ordersView td:nth-child(12){width:60px}
+#ordersView th:nth-child(13),#ordersView td:nth-child(13){width:77px}
+#ordersView th,#ordersView td{font-size:12px}
+#ordersView thead th{white-space:normal;line-height:1.35;overflow-wrap:anywhere;vertical-align:bottom}
+#ordersView th:last-child,#ordersView td:last-child{position:sticky;right:0;z-index:2}
+#ordersView thead th:last-child{background:#F8F4EB}
+#ordersView tbody td:last-child{background:var(--aw-surface);box-shadow:-10px 0 14px -14px rgba(20,59,54,.18)}
+
+/* Settings read better as model configuration on the left and account
+   security on the right; on narrower screens they stack. */
+@media(min-width:1101px){
+  #settingsView.active{
+    display:grid;
+    grid-template-columns:minmax(0,1.35fr) minmax(320px,.75fr);
+    gap:16px;align-items:start;
+  }
+  #settingsView .section-heading{grid-column:1/-1}
+  #settingsView .settings-page-mount{max-width:none;width:100%}
+  #settingsView .account-security-panel{margin-top:0;width:100%;min-width:0}
+}
+
+/* Keep the table readable and make the header feel like a ledger. */
+.table-panel{overflow:hidden}
+.table-panel table{font-size:12px}
+.table-panel thead th{
+  background:#F8F4EB;
+  color:#7E857B;
+  border-bottom:1px solid var(--aw-line);
+  font-weight:600;
+  letter-spacing:.02em;
+}
+.table-panel tbody td{border-bottom-color:var(--aw-line-soft)}
+.table-panel tbody tr:hover td{background:#FBF8F1}
+
+/* Empty and loading states use the same visual language as the workbench. */
+.empty-state,
+.chart-empty{
+  color:#8A8D81;
+  font-size:12px;
+}
+
+@media(max-width:720px){
+  .main-content{background:var(--aw-paper)}
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls{
+    display:flex!important;flex-direction:row!important;grid-template-columns:none!important;
+    flex-wrap:nowrap!important;gap:6px;align-items:center;width:100%;
+  }
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls .date-select>span{display:none}
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls .date-select{min-width:0;margin:0}
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls .date-select:nth-child(1){flex:0 0 150px}
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls .date-select:nth-child(2){flex:1 1 auto}
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls .date-select select{width:100%}
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls .month-query{
+    display:flex!important;grid-template-columns:none!important;width:auto!important;gap:6px;min-width:0;
+  }
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls .month-query select{width:92px!important;flex:0 0 92px!important}
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls .month-query input{width:110px!important;flex:0 0 110px!important}
+  .topbar .import-hint{display:none}
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls #importExcel,
+  body:not(:has(#aiView.active)) .topbar .dashboard-controls #openOrderDialog{
+    width:auto!important;flex:0 0 auto;
+  }
+  .dashboard-money-grid{grid-template-columns:1fr;gap:8px;margin:10px 0 0}
+  .dashboard-money-grid .metric-card{min-height:88px;padding:13px 14px}
+  .dashboard-money-grid .metric-card strong{font-size:23px}
+  .dashboard-count-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 12px}
+  .dashboard-count-grid .metric-card{min-height:74px;padding:11px 12px}
+  .dashboard-count-grid .metric-card:last-child{grid-column:auto}
+  .dashboard-count-grid .metric-card strong{font-size:20px}
+}
