@@ -696,6 +696,7 @@ async function loadAccessProfile(){
 async function checkCurrentAccountStatus(){
   if(!currentUser||!supabaseClient)return;
   try{
+    const previousFeatures=[...currentFeatures].sort().join('|');
     const profile=await loadAccessProfile();
     if(profile?.account_status!=='approved'){
       if(accountStatusTimer){clearInterval(accountStatusTimer);accountStatusTimer=null;}
@@ -704,6 +705,7 @@ async function checkCurrentAccountStatus(){
       return;
     }
     applyFeatureVisibility();
+    if(previousFeatures!==[...currentFeatures].sort().join('|'))renderAssistantConversation();
   }catch(error){console.warn('Account status check failed',error.message);}
 }
 function startAccountStatusMonitor(){
