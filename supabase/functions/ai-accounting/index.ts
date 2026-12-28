@@ -423,7 +423,7 @@ if (travelSearchEnabled) {
           check_out: { type: 'string', description: '退房日期，格式 YYYY-MM-DD' },
           guests: { type: 'integer', description: '每间房成人数，默认 2' },
           rooms: { type: 'integer', description: '房间数，默认 1' },
-          meal_type: { type: 'string', description: '餐食筛选；推荐 BREAKFAST_INCLUDED / SINGLE_BREAKFAST / DOUBLE_BREAKFAST / NO_MEAL / ROOM_ONLY，也接受 含早 / 双早 / 无早 等中文别名' },
+          meal_type: { type: 'string', description: '餐食筛选；推荐 WITH_BREAKFAST / SINGLE_BREAKFAST / DOUBLE_BREAKFAST / NO_MEAL，也接受 含早 / 双早 / 无早 等中文别名' },
           cancelable: { type: 'string', description: '退改筛选；推荐 CANCELABLE / NON_CANCELABLE，也接受 可免费取消 / 不可取消 等中文别名' },
         },
       },
@@ -933,10 +933,10 @@ function travelMealFilter(value: unknown): string {
   if (!raw) return '';
   const upper = raw.toUpperCase();
   const aliases: Record<string, string> = {
-    '含早餐': 'BREAKFAST_INCLUDED', '含早': 'BREAKFAST_INCLUDED', 'BREAKFAST_INCLUDED': 'BREAKFAST_INCLUDED',
+    '含早餐': 'WITH_BREAKFAST', '含早': 'WITH_BREAKFAST', 'BREAKFAST_INCLUDED': 'WITH_BREAKFAST', 'WITH_BREAKFAST': 'WITH_BREAKFAST',
     '单份早餐': 'SINGLE_BREAKFAST', '单早': 'SINGLE_BREAKFAST', 'SINGLE_BREAKFAST': 'SINGLE_BREAKFAST',
     '双份早餐': 'DOUBLE_BREAKFAST', '双早': 'DOUBLE_BREAKFAST', 'DOUBLE_BREAKFAST': 'DOUBLE_BREAKFAST',
-    '不含餐食': 'NO_MEAL', '无早': 'NO_MEAL', 'NO_MEAL': 'NO_MEAL', 'ROOM_ONLY': 'ROOM_ONLY',
+    '不含餐食': 'NO_MEAL', '无早': 'NO_MEAL', 'NO_MEAL': 'NO_MEAL', 'ROOM_ONLY': 'NO_MEAL',
   };
   return aliases[raw] || aliases[upper] || raw;
 }

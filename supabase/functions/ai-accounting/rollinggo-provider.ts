@@ -445,9 +445,13 @@ export class RollingGoTravelProvider implements TravelProvider {
     }
     const filter: Rec = {};
     const mealType = request.mealType ? String(request.mealType).trim() : '';
-    const cancelable = request.cancelable ? String(request.cancelable).trim() : '';
-    if (mealType) filter.mealType = mealType;
-    if (cancelable) filter.cancelable = cancelable;
+    const cancelPolicy = request.cancelable ? String(request.cancelable).trim() : '';
+    // RollingGo getHotelDetail accepts WITH_BREAKFAST / SINGLE_BREAKFAST /
+    // DOUBLE_BREAKFAST / NO_MEAL and a `cancelPolicy` filter. Keep accepting
+    // the earlier local aliases, but send the live supplier field names.
+    const liveMealType = mealType === 'BREAKFAST_INCLUDED' ? 'WITH_BREAKFAST' : mealType === 'ROOM_ONLY' ? 'NO_MEAL' : mealType;
+    if (liveMealType) filter.mealType = liveMealType;
+    if (cancelPolicy) filter.cancelPolicy = cancelPolicy;
     if (Object.keys(filter).length) args.filter = filter;
     return args;
   }

@@ -25,7 +25,7 @@ assert.match(source, /function moveSupplierPaymentLabels\(pageList\)/, 'supplier
 assert.match(source, /item\.textContent\.startsWith\('供应商：'\)/, 'supplier payment label must be removed from the payment column');
 
 const hotelGmv = 1926.98;
-assert.match(html, /echarts@5\.5\.1\/dist\/echarts\.min\.js/, 'dashboard must load the pinned ECharts runtime');
+assert.match(html, /vendor\/echarts\/echarts\.min\.js/, 'dashboard must load the locally vendored ECharts runtime');
 assert.match(html, /id="receivableAging"/, 'dashboard must expose the receivable aging panel');
 assert.match(html, /id="profitWaterfall"/, 'dashboard must expose the profit waterfall panel');
 assert.match(html, /id="hotelBubbleChart"/, 'dashboard must expose the hotel bubble chart panel');

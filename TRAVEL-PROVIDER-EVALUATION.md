@@ -71,3 +71,13 @@
 默认仍然返回“未配置”，不会伪造价格或房态。只读适配器会返回 `referencePrice.isFinalPrice=false`；AI 回答必须带来源、查询时间和参考价说明。预订、锁价、订单和取消仍在代码中保持禁用，等 OAuth 商务授权、回调地址和结算规则确认后再逐级接入。
 
 待确认：OAuth `client_id`/`client_secret`、回调白名单、scope、企业级/服务端授权方式、测试酒店、支付与退款结算、订单同步方式。
+
+## 2026-12-28 更新：生产 API Key 已配置并联调
+
+- 道旅生产 API Key 已通过 Supabase CLI 写入 `hotel-operations`（`onomizgpzhqrmiuqeikf`）项目的 Edge Function Secrets：`TRAVEL_PROVIDER=rollinggo`、`ROLLINGGO_API_KEY`（值不落文档）、`ROLLINGGO_MCP_URL=https://mcp.rollinggo.cn/mcp`、`TRAVEL_SEARCH_ENABLED=true`、`ROLLINGGO_QPS=5`。原有 `AI_API_KEY` 等 Secrets 未改动。
+- 该 Key 在生产节点握手成功：`protocolVersion=2025-06-18`、`serverInfo=MCP Travel Server 1.0.0`，`tools/list` 返回 12 个工具（4 个酒店工具、2 个酒店扩展工具、6 个门票工具）；本地只暴露酒店只读的 4 个工具。
+- 测试节点 `https://travelportal-api-staging.aigohotel.com/api/mcp` 用同一 Key 返回 HTTP 401，因此线上使用生产节点 URL。
+- 本地适配器真实调用通过（2027-01-15 至 2027-01-16，广州，2 位成人）：`searchHotels` 返回 3 家酒店与参考价（如广州圣丰索菲特大酒店 885 CNY，含图片与 H5 预订链接）；`getHotelSearchTags` 返回 68 个标签；`getHotelStaticInfo` 返回名称、地址、电话、政策；`getHotelDetail` 返回 714 个房型报价值。
+- 按生产 `tools/list` 的入参修正了筛选字段：`getHotelDetail` 的取消政策字段应为 `filter.cancelPolicy`（`CANCELABLE` / `NON_CANCELABLE`），餐食枚举为 `WITH_BREAKFAST` / `SINGLE_BREAKFAST` / `DOUBLE_BREAKFAST` / `NO_MEAL`；旧的 `filter.cancelable`、`BREAKFAST_INCLUDED`、`ROOM_ONLY` 会被服务端忽略，现已在适配器内做别名归一。真实查价验证筛选生效：`WITH_BREAKFAST` + `NON_CANCELABLE` 返回 408 个房型且均为不可免费取消、含早餐；`NO_MEAL` 返回 673 个房型且均不含早餐。
+- `ai-accounting` 已重新部署为版本 43（ACTIVE，2026-12-28 08:34 UTC），本地 `npm test` 27/27 通过。
+- 仍未验证：登录后的 AI 工作台端到端（模型实际触发旅行工具、回答带来源/查询时间/参考价声明、卡片渲染、图片 CDN、H5 跳转、移动端）；2.0 OAuth 闭环（锁价、下单、查单、取消）仍未接入。

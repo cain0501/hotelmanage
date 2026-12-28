@@ -4,6 +4,8 @@
 
 当前网站版本：`20261027-66`
 
+> 2026-12-28 备注：本文档记录的是 2026-10-23 的权限与安全基线，前端版本号已过时。12 月的前端、AI 工作台与数据页进展见 `docs/specs/`；道旅酒店 MCP 的生产 Key 配置、真实联调与 `ai-accounting` 版本 43 见 `docs/dida-hotel-mcp-1.0.md` 和 `TRAVEL-PROVIDER-EVALUATION.md`。
+
 ## 已完成并验收
 
 - 管理员账号：`zzljb520@hotmail.com`

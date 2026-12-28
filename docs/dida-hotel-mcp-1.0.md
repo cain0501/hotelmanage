@@ -7,7 +7,7 @@
 - 先接入 **酒店 MCP 1.0 跳转版**，供内部员工查酒店、比价、看房型，然后跳转到道旅 H5 下单。
 - **2.0 闭环版暂不做**。锁价、下单、查订单、取消需要 OAuth 2.1 + PKCE 和用户级授权，开发量明显更高。
 - 道旅技术确认：**国内版也能查海外酒店**，国内节点默认中文和人民币；如需其他语言/币种或国际节点，另行确认。
-- API Key 还没下发，需要商务选定酒店产品后配置；账户、佣金/返点后续再对。
+- 2026-12-28：生产 API Key 已配置并通过真实联调（见下方配置与第六节）；测试节点用同一 Key 返回 401，线上改用生产节点。账户、佣金/返点仍待商务确认。
 - 道旅技术确认：**QPS 5**，当前没有 IP 白名单。
 
 ## 二、接口和鉴权
@@ -25,13 +25,13 @@
 
 ```text
 TRAVEL_PROVIDER=rollinggo
-ROLLINGGO_API_KEY=<道旅 API Key>
-ROLLINGGO_MCP_URL=https://travelportal-api-staging.aigohotel.com/api/mcp
+ROLLINGGO_API_KEY=<道旅生产 API Key，已写入 Supabase Secrets，不落文档>
+ROLLINGGO_MCP_URL=https://mcp.rollinggo.cn/mcp
 TRAVEL_SEARCH_ENABLED=true
 ROLLINGGO_QPS=5
 ```
 
-可选：`ROLLINGGO_MCP_PROTOCOL_VERSION`、`ROLLINGGO_TIMEOUT_MS`。设置后需要重新部署 `ai-accounting`。
+可选：`ROLLINGGO_MCP_PROTOCOL_VERSION`、`ROLLINGGO_TIMEOUT_MS`。2026-12-28 已写入以上 5 项并部署 `ai-accounting` 版本 43；生产握手协商出的协议版本为 `2025-06-18`。
 
 ## 三、1.0 工具与本地实现
 
@@ -46,6 +46,7 @@ ROLLINGGO_QPS=5
 
 已对齐的字段/行为：
 
+- 取消政策筛选使用道旅生产字段 `filter.cancelPolicy`（`CANCELABLE` / `NON_CANCELABLE`）；餐食筛选使用 `WITH_BREAKFAST` / `SINGLE_BREAKFAST` / `DOUBLE_BREAKFAST` / `NO_MEAL`。本地仍接受 `BREAKFAST_INCLUDED`、`ROOM_ONLY` 等旧别名并在适配器内归一。
 - `searchHotels` 的日期可省略；省略时道旅默认明天入住 1 晚、2 位成人。工具参数仍要求同时给或同时省略入住/退房日期。
 - 搜索支持 `starRatings`、`maxPricePerNight`、`requiredTags`、`preferredBrands`、`distanceInMeters`、`size`、`nextPageToken`。
 - 房型查询支持 `mealType`、`cancelable`；本地接受标准英文枚举和常见中文别名。
@@ -101,8 +102,8 @@ ROLLINGGO_QPS=5
 
 ## 六、未完成和待确认
 
-1. 测试 API Key 尚未下发；所有真实接口尚未联调。
-2. 道旅说的“MCP 协议版本：HTTP”实际是传输方式，具体 `protocolVersion` 和 `tools/list` 仍需用 Key 实测。
+1. 2026-12-28 已用生产 Key 完成 MCP 握手（`protocolVersion=2025-06-18`）、`tools/list`（12 个工具）和本地适配器的 4 个酒店工具真实调用；登录后的 AI 工作台端到端（模型触发工具、卡片、H5 跳转、图片 CDN、移动端）仍待用户实测确认。
+2. 传输方式确认为 Streamable HTTP；生产 `tools/list` 中除 4 个酒店工具外还有 `compareHotels`、`searchMultiDateRates` 与 6 个门票工具，当前本地未暴露。
 3. “换一批/下一页”的游标恢复已实现；卡片式“换一批”按钮尚未实现。
 4. 酒店、房型、静态资料和标签卡片及预订按钮已实现；仍需在拿到测试 Key 后验证真实字段、图片 CDN 地址、H5 跳转和移动端加载。
 5. 2.0 闭环版未实现；如果以后要自动查单、取消或把道旅订单回写 `hotelmanage`，需要单独评估 OAuth、回调地址、用户授权和订单同步。

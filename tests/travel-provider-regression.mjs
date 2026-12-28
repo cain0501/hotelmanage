@@ -269,7 +269,21 @@ function makeFakeFetch({ mode = 'json', failInitialAuth = false, expireFirstSess
   assert.equal(rateCall.args.hotelId, 102906);
   assert.deepEqual(rateCall.args.dateParam, { checkInDate: '2027-01-10', checkOutDate: '2027-01-12' });
   assert.deepEqual(rateCall.args.occupancyParam, { roomCount: 1, adultCount: 2, childCount: 0 });
-  assert.deepEqual(rateCall.args.filter, { mealType: 'DOUBLE_BREAKFAST', cancelable: 'CANCELABLE' });
+  assert.deepEqual(rateCall.args.filter, { mealType: 'DOUBLE_BREAKFAST', cancelPolicy: 'CANCELABLE' });
+
+  const legacyFilterResult = await provider.checkAvailability('102906', {
+    destination: '杭州',
+    checkIn: '2027-01-10',
+    checkOut: '2027-01-12',
+    guests: 2,
+    rooms: 1,
+    mealType: 'BREAKFAST_INCLUDED',
+    cancelable: 'NON_CANCELABLE',
+  });
+  assert.equal(legacyFilterResult.ok, true);
+  const legacyFilterCall = calls.filter((call) => call.method === 'tools/call' && call.name === 'getHotelDetail').at(-1);
+  assert.deepEqual(legacyFilterCall.args.filter, { mealType: 'WITH_BREAKFAST', cancelPolicy: 'NON_CANCELABLE' });
+  assert.equal(legacyFilterCall.args.filter.cancelable, undefined, 'the live supplier expects cancelPolicy, not cancelable');
 
   const beforeWrites = calls.length;
   const confirm = await provider.confirmPrice('RP_1');
