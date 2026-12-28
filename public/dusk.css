@@ -1296,6 +1296,10 @@ input[type="file"]::file-selector-button {
   box-shadow: inset 0 1px 0 var(--color-hi), 0 16px 30px -16px color-mix(in oklab, var(--color-accent) 75%, transparent);
 }
 #appShell#appShell .travel-board-search .travel-card:first-child .travel-book-btn:hover { background: var(--color-accent-hi); color: var(--color-accent-ink) !important; text-decoration: none; transform: translateY(-1px); }
+#appShell#appShell .travel-book-btn.is-disabled,
+#appShell#appShell .travel-book-btn.is-disabled:hover { background: transparent; color: var(--color-muted) !important; text-decoration: none; cursor: default; transform: none; }
+#appShell#appShell .travel-board-search .travel-card:first-child .travel-book-btn.is-disabled,
+#appShell#appShell .travel-board-search .travel-card:first-child .travel-book-btn.is-disabled:hover { background: var(--color-fill-soft); color: var(--color-muted) !important; box-shadow: none; text-decoration: none; cursor: default; transform: none; }
 #appShell#appShell .travel-hint,
 #appShell#appShell .travel-warning,
 #appShell#appShell .travel-foot { margin: 0; font-size: var(--text-xs); line-height: 1.5; white-space: normal; }

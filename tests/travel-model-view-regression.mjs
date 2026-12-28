@@ -59,4 +59,18 @@ assert.equal(infoModel.travel_reference.hotel.provider, undefined);
 const other = { query_result: { kind: 'orders' } };
 assert.deepEqual(travelToolResultForModel(other), other);
 
+const flagged = {
+  travel_reference: {
+    kind: 'hotel_rate_plans',
+    customer_pricing: true,
+    booking_disabled: true,
+    rates: [{ room_name: '高级大床房', average_price: 468 }],
+  },
+};
+const flaggedModel = travelToolResultForModel(flagged);
+assert.equal(flagged.travel_reference.customer_pricing, true, 'the card payload keeps the customer-pricing marker');
+assert.equal(flagged.travel_reference.booking_disabled, true, 'the card payload keeps the booking-disabled marker');
+assert.equal(flaggedModel.travel_reference.customer_pricing, undefined, 'the model must not receive internal pricing-view markers');
+assert.equal(flaggedModel.travel_reference.booking_disabled, undefined, 'the model must not receive internal booking-view markers');
+
 console.log('Travel model view regression tests passed');

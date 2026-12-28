@@ -30,5 +30,7 @@ export function travelToolResultForModel(result: Record<string, unknown>): Recor
   delete copy.mini_program;
   delete copy.miniProgramInfo;
   delete copy.provider;
+  delete copy.customer_pricing;
+  delete copy.booking_disabled;
   return { ...result, travel_reference: copy };
 }

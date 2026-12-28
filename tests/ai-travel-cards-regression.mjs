@@ -124,6 +124,7 @@ const tagsResult = {
   assert.match(html, /餐食 双早/);
   assert.match(html, /退改 可免费取消/);
   assert.match(html, /查看房型并预订/);
+  assert.match(html, /<a class="travel-book-btn" href="https:\/\/rollinggo\.cn\/pages\/hotel\/detail\/index\?hotelId=102906" target="_blank" rel="noopener noreferrer">查看房型并预订<\/a>/, 'the raw-price view keeps the clickable booking link');
 
   const keywordRates = Array.from({ length: 10 }, (_, index) => ({
     ...rateResult.rates[0],
@@ -154,6 +155,19 @@ const tagsResult = {
   assert.equal((missedHtml.match(/travel-rate-card/g) || []).length, 8, 'unmatched fallback keeps the 8-card limit');
   assert.match(missedHtml, /还有 2 条报价/);
 
+  const customerRateResult = {
+    ...keywordResult,
+    booking_url: undefined,
+    customer_pricing: true,
+    booking_disabled: true,
+  };
+  const customerRateHtml = helpers.renderAssistantTravelResults([customerRateResult]);
+  assert.match(customerRateHtml, /<span class="travel-book-btn is-disabled" aria-disabled="true">联系奢隐专员预定<\/span>/, 'customer rate cards must use the non-clickable contact label');
+  assert.equal((customerRateHtml.match(/联系奢隐专员预定/g) || []).length, 10, 'every customer rate card must show the contact label');
+  assert.doesNotMatch(customerRateHtml, /查看房型并预订/, 'customer rate cards must not show the booking label');
+  assert.doesNotMatch(customerRateHtml, /<a[^>]*travel-book-btn/, 'customer rate cards must not render a booking anchor');
+  assert.doesNotMatch(customerRateHtml, /rollinggo\.cn\/pages\/hotel/, 'customer rate cards must not contain a booking URL');
+
   const otherHotel = { ...hotel, hotel_id: 'other-hotel', name: '另一家推荐酒店' };
   const targetedHtml = helpers.renderAssistantTravelResults([
     { ...searchResult, hotels: [hotel, otherHotel] },
@@ -168,6 +182,20 @@ const tagsResult = {
   ]);
   assert.doesNotMatch(unmatchedHtml, /另一家推荐酒店/, 'a rate lookup must not fall back to unrelated search results');
   assert.doesNotMatch(unmatchedHtml, /奢隐 · 酒店参考/, 'the unrelated hotel reference board should be omitted');
+}
+
+{
+  const customerSearch = {
+    ...searchResult,
+    customer_pricing: true,
+    booking_disabled: true,
+    hotels: [{ ...hotel, booking_url: undefined, mini_program: undefined }],
+  };
+  const html = helpers.renderAssistantTravelResults([customerSearch]);
+  assert.match(html, /<span class="travel-book-btn is-disabled" aria-disabled="true">联系奢隐专员预定<\/span>/, 'customer hotel cards must use the non-clickable contact label');
+  assert.doesNotMatch(html, /查看房型并预订/, 'customer hotel cards must not show the booking label');
+  assert.doesNotMatch(html, /<a[^>]*travel-book-btn/, 'customer hotel cards must not render a booking anchor');
+  assert.doesNotMatch(html, /rollinggo\.cn\/pages\/hotel/, 'customer hotel cards must not contain a booking URL');
 }
 
 {
@@ -192,6 +220,26 @@ const tagsResult = {
   assert.match(html, /12:00 前/);
   assert.match(html, /押金/);
   assert.match(html, /500 元/);
+}
+
+{
+  const html = helpers.travelStaticBoard({
+    kind: 'hotel_static_info',
+    provider: 'rollinggo',
+    live: true,
+    retrieved_at: '2027-03-11T02:00:00.000Z',
+    customer_pricing: true,
+    booking_disabled: true,
+    hotel: {
+      name: '杭州示例酒店',
+      facilities: ['停车场'],
+      policy: {},
+      booking_url: undefined,
+    },
+  });
+  assert.match(html, /<span class="travel-book-btn is-disabled" aria-disabled="true">联系奢隐专员预定<\/span>/, 'customer static hotel cards must use the non-clickable contact label');
+  assert.doesNotMatch(html, /查看房型并预订/, 'customer static hotel cards must not show the booking label');
+  assert.doesNotMatch(html, /<a[^>]*travel-book-btn/, 'customer static hotel cards must not render a booking anchor');
 }
 
 console.log('AI travel card regression tests passed');

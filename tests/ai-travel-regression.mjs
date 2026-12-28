@@ -31,8 +31,8 @@ assert.match(source, /const travelResults: Record<string, unknown>\[\] = \[\]/, 
 assert.match(source, /if \(toolResult\.travel_reference\) travelResults\.push/, 'travel tool results must be exposed to the client');
 assert.match(source, /travel_results: travelResults/, 'the final chat payload must include structured travel cards');
 assert.match(source, /if \(!result\.ok\) throw new Error/, 'failed supplier queries must not be passed off as real results');
-assert.match(source, /price_note: '以上为奢隐实时搜索返回的参考价/, 'search results must carry a reference-price disclaimer');
-assert.match(source, /price_note: 'average_price 是房型查询返回的每间夜折后含税均价参考值/, 'room-rate results must carry a reference-price disclaimer');
+assert.match(source, /price_note: '以上为当前账号可见的奢隐实时搜索参考价/, 'search results must carry a reference-price disclaimer');
+assert.match(source, /price_note: 'average_price 是当前账号可见的每间夜含税参考均价参考值/, 'room-rate results must carry a reference-price disclaimer');
 assert.match(source, /来源为奢隐、查询时间、价格为参考价/, 'assistant prompt must require source, time and reference-price disclosure');
 assert.doesNotMatch(source, /道旅|RollingGo/, 'AI prompts and tool results must not expose the upstream brand');
 assert.doesNotMatch(source, /provider: result\.provider/, 'supplier provider identifiers must not be exposed to the model');
@@ -56,5 +56,16 @@ assert.match(source, /keyword_matched: summary\.keyword_matched/, 'room-rate res
 assert.match(source, /room_keyword_filter: String\(args\.room_keyword \|\| ''\)\.trim\(\) \|\| null/, 'room-rate results must echo the keyword filter for the card UI');
 assert.match(source, /不要因为某房型不在结果中就断言酒店没有该房型/, 'the tool contract must prevent false absence claims');
 assert.match(source, /同时比较无早与含早时不要传 meal_type/, 'the travel prompt must explain multi-meal comparison');
+assert.match(source, /required_feature: TRAVEL_RAW_PRICE_FEATURE/, 'travel pricing must check the per-account raw-price permission');
+assert.match(source, /const customerTravelView = !canViewRawTravelPrice;/, 'missing raw-price permission must select the customer view');
+assert.match(source, /chatPrompt\(today, route, customerTravelView\)/, 'the prompt must know whether the request uses the customer view');
+assert.match(source, /\{ conversationId, userId: user\.id, customerTravelView \}/, 'travel tool execution must receive the customer-view flag');
+assert.match(source, /\?\s*\(result\.data \|\| \[\]\)\.map\(applyCustomerTravelHotel\)/, 'customer hotel search results must be repriced before leaving the server');
+assert.match(source, /const rates = customerTravelView \? rawRates\.map\(applyCustomerTravelRate\) : rawRates;/, 'customer room rates must be repriced before grouping and model exposure');
+assert.match(source, /customer_pricing: customerTravelView/, 'travel results must record the pricing view for permission-aware history');
+assert.match(source, /booking_disabled: customerTravelView/, 'travel results must tell the card UI when booking is disabled');
+assert.match(source, /联系奢隐专员预定/, 'customer cards and prompts must use the contact label instead of a booking link');
+assert.match(source, /不可点击的提示文案/, 'the customer prompt must state that the contact label is not clickable');
+assert.match(source, /直接引用，不要自行加价、减价、换算或反推原始供货价/, 'the prompt must prohibit the model from changing the returned price');
 
 console.log('AI travel contract tests passed');

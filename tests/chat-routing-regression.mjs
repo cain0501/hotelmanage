@@ -263,7 +263,7 @@ function assertNoTools(result, names, message) {
 
 assert.match(functionSource, /from '\.\/chat-routing\.ts'/, 'the AI function must use the routing module');
 assert.match(functionSource, /routeChatRequest\(\{/, 'the chat request must compute a route');
-assert.match(functionSource, /chatPrompt\(today, route\)/, 'the chat prompt must receive the route');
+assert.match(functionSource, /chatPrompt\(today, route, customerTravelView\)/, 'the chat prompt must receive the route and pricing view');
 assert.match(functionSource, /const selectedTools = chatTools\.filter/, 'the chat loop must expose only routed tools');
 assert.match(functionSource, /selectedTools\.length \? \{ tools: selectedTools, tool_choice: 'auto' \}/, 'the model call must use the routed tool subset');
 assert.match(functionSource, /const effectiveMaterials = route\.includeMaterials \? materials : \[\]/, 'materials must be omitted from unrelated turns');

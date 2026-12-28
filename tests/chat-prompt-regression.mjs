@@ -15,12 +15,12 @@ assert.notEqual(start, -1, 'the chat prompt builder must remain discoverable');
 assert.notEqual(end, -1, 'the chat prompt builder boundary must remain discoverable');
 let functionSource = source.slice(start, end);
 functionSource = functionSource
-  .replace('(today: string, route: ChatRoute)', '(today, route)')
+  .replace('(today: string, route: ChatRoute, customerTravelView = false)', '(today, route, customerTravelView = false)')
   .replace('(name: string)', '(name)')
   .replace('const rules: string[] = [];', 'const rules = [];');
 
 const buildChatPrompt = new Function(
-  "const travelSearchEnabled = true; const travelPromptRules = ['TRAVEL_RULE_1', 'TRAVEL_RULE_2'];\n"
+  "const travelSearchEnabled = true; const travelPromptRules = ['TRAVEL_RULE_1', 'TRAVEL_RULE_2']; const travelCustomerPromptRules = ['CUSTOMER_TRAVEL_RULE_1', 'CUSTOMER_TRAVEL_RULE_2'];\n"
   + `${functionSource}\nreturn chatPrompt;`,
 )();
 
@@ -32,6 +32,7 @@ const ALL_TOOLS = [
   'get_active_draft', 'update_active_draft', 'discard_active_draft',
 ];
 const promptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ availableToolNames: ALL_TOOLS, ...input }));
+const customerPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ availableToolNames: ALL_TOOLS, ...input }), true);
 
 {
   const prompt = promptFor({ text: '本月利润是多少？', travelEnabled: true });
@@ -93,6 +94,12 @@ const promptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ av
   assert.doesNotMatch(prompt, /必须调用 summarize_business/, 'knowledge prompts must not carry statistics rules');
   assert.doesNotMatch(prompt, /draft_accounting/, 'knowledge prompts must not carry draft rules');
   assert.doesNotMatch(prompt, /TRAVEL_RULE_1/, 'knowledge prompts must not carry travel rules');
+}
+
+{
+  const prompt = customerPromptFor({ text: '梅森酒店双卧别墅多少钱？', travelEnabled: true });
+  assert.match(prompt, /CUSTOMER_TRAVEL_RULE_1/, 'customer travel prompts must use the customer rule set');
+  assert.doesNotMatch(prompt, /\bTRAVEL_RULE_1\b/, 'customer travel prompts must not reuse the raw booking rule');
 }
 
 {
