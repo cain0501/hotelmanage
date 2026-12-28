@@ -1977,6 +1977,27 @@ function travelTagsBoard(result){
   const provider='奢隐';
   return `<section class="travel-board travel-board-tags"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 筛选标签</strong><span>可用于免费 WiFi、品牌偏好等酒店筛选</span></div><span class="travel-live">只读</span></div>${groups.size?`<div class="travel-tag-board">${Array.from(groups.entries()).map(([category,names])=>`<div class="travel-tag-group"><b>${escapeHtml(category)}</b><div class="travel-tags">${names.map(name=>`<span>${escapeHtml(name)}</span>`).join('')}</div></div>`).join('')}</div>`:'<div class="travel-empty">暂无可用筛选标签</div>'}<p class="travel-foot">标签仅用于筛选酒店，具体以奢隐返回为准。</p></section>`;
 }
+function travelSearchTarget(latest){
+  const rates=latest.get('hotel_rate_plans');
+  const info=latest.get('hotel_static_info');
+  const hotel=info&&info.hotel&&typeof info.hotel==='object'?info.hotel:{};
+  return {
+    id:String(rates?.hotel_id||hotel.hotel_id||hotel.hotelId||'').trim(),
+    name:String(rates?.hotel_name||hotel.name||'').trim(),
+  };
+}
+function travelSearchForTarget(result,target){
+  if(!target.id&&!target.name)return result;
+  const hotels=Array.isArray(result?.hotels)?result.hotels:[];
+  if(!hotels.length)return null;
+  const targetId=target.id.toLowerCase();
+  const targetName=target.name.toLowerCase();
+  const idMatch=targetId?hotels.filter(hotel=>String(hotel?.hotel_id||hotel?.hotelId||hotel?.id||'').trim().toLowerCase()===targetId):[];
+  const nameMatch=targetName?hotels.filter(hotel=>String(hotel?.name||'').trim().toLowerCase()===targetName):[];
+  const targetHotel=(idMatch.length?idMatch:nameMatch).slice(0,1);
+  if(!targetHotel.length)return null;
+  return {...result,hotels:targetHotel};
+}
 function renderAssistantTravelResults(results){
   if(!Array.isArray(results)||!results.length)return '';
   const latest=new Map();
@@ -1987,13 +2008,17 @@ function renderAssistantTravelResults(results){
   }
   if(!latest.size)return '';
   const hasPrimary=latest.has('hotel_reference_search')||latest.has('hotel_rate_plans')||latest.has('hotel_static_info');
+  const target=travelSearchTarget(latest);
   const order=['hotel_reference_search','hotel_rate_plans','hotel_static_info','hotel_search_tags'];
   const parts=[];
   for(const kind of order){
     if(kind==='hotel_search_tags'&&hasPrimary)continue;
     const result=latest.get(kind);
     if(!result)continue;
-    if(kind==='hotel_reference_search')parts.push(travelSearchBoard(result));
+    if(kind==='hotel_reference_search'){
+      const scoped=travelSearchForTarget(result,target);
+      if(scoped)parts.push(travelSearchBoard(scoped));
+    }
     else if(kind==='hotel_rate_plans')parts.push(travelRateBoard(result));
     else if(kind==='hotel_static_info')parts.push(travelStaticBoard(result));
     else parts.push(travelTagsBoard(result));

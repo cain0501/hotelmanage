@@ -1354,6 +1354,298 @@ input[type="file"]::file-selector-button {
 #appShell#appShell .assistant-query-group b { color: var(--color-accent-2); }
 #appShell#appShell .assistant-query-empty { color: var(--color-muted); }
 
+/* The AI thread is the one light room in Dusk: a bone conversation sheet inside the dark shell.
+   Travel, draft, query and analysis result cards keep their own glass material as objects on the sheet. */
+#appShell#appShell #aiView .ai-chat-pane {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: var(--color-well);
+  color: var(--color-well-ink);
+  box-shadow: var(--shadow-card);
+}
+#appShell#appShell #aiView .ai-chat-pane ::selection {
+  background: color-mix(in oklab, var(--color-accent) 38%, transparent);
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation {
+  color: var(--color-well-ink);
+  scrollbar-color: color-mix(in oklab, var(--color-well-muted) 55%, transparent) transparent;
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--color-well-muted) 55%, transparent);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation .assistant-message {
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation .assistant-message > p {
+  max-width: 78ch;
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation .assistant-message > small {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation .assistant-message > p a {
+  color: var(--color-accent-deep);
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation .assistant-message.assistant {
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation .assistant-message.empty {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation .assistant-message.user {
+  background: color-mix(in oklab, var(--color-accent) 32%, var(--color-well));
+  color: var(--color-well-ink);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-accent-deep) 18%, transparent), 0 24px 44px -32px color-mix(in oklab, var(--color-well-ink) 34%, transparent);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation .assistant-message.user > small {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-conversation .assistant-message.user > p {
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process {
+  border-top-color: var(--color-well-rule);
+  border-bottom-color: var(--color-well-rule);
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process > summary:hover {
+  background: var(--color-well-2);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-status {
+  color: var(--color-accent-deep);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-done .assistant-process-status {
+  color: var(--color-success-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-running .assistant-process-status {
+  color: var(--color-accent-deep);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-failed .assistant-process-status {
+  color: var(--color-error-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-dot {
+  border-color: color-mix(in oklab, var(--color-well-muted) 50%, transparent);
+  background: var(--color-well-2);
+  color: var(--color-accent-deep);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-done .assistant-process-dot {
+  border-color: color-mix(in oklab, var(--color-success-ink) 45%, transparent);
+  background: color-mix(in oklab, var(--color-success-ink) 12%, var(--color-well));
+  color: var(--color-success-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-running .assistant-process-dot {
+  border: 2px solid color-mix(in oklab, var(--color-accent-deep) 45%, transparent);
+  border-top-color: var(--color-accent-deep);
+  background: transparent;
+  color: transparent;
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-failed .assistant-process-dot {
+  border-color: color-mix(in oklab, var(--color-error-ink) 45%, transparent);
+  background: color-mix(in oklab, var(--color-error-ink) 12%, var(--color-well));
+  color: var(--color-error-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-elapsed {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-actions,
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-chevron {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-body {
+  border-top-color: var(--color-well-rule);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-step {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-step-mark {
+  background: var(--color-well-2);
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-step.done .assistant-process-step-mark {
+  background: var(--color-success-ink);
+  color: var(--color-well);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-step.failed .assistant-process-step-mark {
+  background: var(--color-error-ink);
+  color: var(--color-well);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-step.running .assistant-process-step-mark {
+  border: 2px solid color-mix(in oklab, var(--color-accent-deep) 45%, transparent);
+  border-top-color: var(--color-accent-deep);
+  background: transparent;
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process-error {
+  color: var(--color-error-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-feedback {
+  opacity: 1;
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-feedback .ai-feedback-btn {
+  border-color: color-mix(in oklab, var(--color-well-muted) 45%, transparent);
+  background: var(--color-well-2);
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-feedback .ai-feedback-btn:hover {
+  border-color: var(--color-accent-deep);
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-feedback .ai-feedback-btn.active {
+  border-color: var(--color-accent-deep);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-feedback .ai-feedback-status {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-knowledge {
+  background: var(--color-well-2);
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body {
+  border: 1px solid color-mix(in oklab, var(--color-well-muted) 22%, transparent);
+  background: var(--color-well-2);
+  color: var(--color-well-ink);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: 0 26px 46px -36px color-mix(in oklab, var(--color-well-ink) 36%, transparent);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body .ai-textarea {
+  border: 1px solid var(--color-well-muted);
+  background: var(--color-well);
+  color: var(--color-well-ink);
+  caret-color: var(--color-accent-deep);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body .ai-textarea:focus {
+  border-color: var(--color-accent-deep);
+  outline: 2px solid var(--color-accent-deep);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body .ai-textarea::placeholder {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body .ai-examples .text-button {
+  color: var(--color-accent-deep);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body .ai-examples .text-button:hover {
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body > .ai-entry-actions .ai-status {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body > .ai-entry-actions .ai-status.success {
+  color: var(--color-success-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body > .ai-entry-actions .ai-status.error {
+  color: var(--color-error-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body .button.quiet {
+  background: var(--color-well);
+  color: var(--color-well-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-well-muted) 45%, transparent);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body .button.quiet:hover {
+  background: var(--color-well-2);
+}
+#appShell#appShell #aiView .ai-chat-pane #toggleAssistantMaterials {
+  background: var(--color-well);
+  color: var(--color-well-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-well-muted) 50%, transparent);
+}
+#appShell#appShell #aiView .ai-chat-pane #toggleAssistantMaterials:hover {
+  background: var(--color-well-2);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body .assistant-material-box {
+  border-color: color-mix(in oklab, var(--color-well-muted) 25%, transparent);
+  background: var(--color-well);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-material-head strong {
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-material-head small,
+#appShell#appShell #aiView .ai-chat-pane .assistant-material-list {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-material-picker {
+  border-color: color-mix(in oklab, var(--color-well-muted) 45%, transparent);
+  background: var(--color-well-2);
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-material-picker input[type="file"] {
+  border-color: color-mix(in oklab, var(--color-well-muted) 35%, transparent);
+  background: var(--color-well);
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-material-picker input[type="file"]::file-selector-button {
+  background: var(--color-well-2);
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-material-row {
+  background: var(--color-well-2);
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-material-row small {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-material-row.error {
+  background: color-mix(in oklab, var(--color-error-ink) 12%, var(--color-well));
+  color: var(--color-error-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-material-row.error small {
+  color: var(--color-error-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .ai-entry-body :focus-visible,
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-process > summary:focus-visible,
+#appShell#appShell #aiView .ai-chat-pane .assistant-message:not(.assistant-analysis) .assistant-feedback button:focus-visible {
+  outline-color: var(--color-accent-deep);
+}
+#appShell#appShell #aiView .ai-chat-pane .travel-board-head strong {
+  color: var(--color-well-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .travel-board-head span {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .travel-board-head .travel-live {
+  background: var(--color-well-2);
+  color: var(--color-well-muted);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-well-muted) 35%, transparent);
+}
+#appShell#appShell #aiView .ai-chat-pane .travel-foot {
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .travel-hint {
+  color: var(--color-accent-deep);
+}
+#appShell#appShell #aiView .ai-chat-pane .travel-warning {
+  color: var(--color-error-ink);
+}
+#appShell#appShell #aiView .ai-chat-pane .travel-empty {
+  border-color: color-mix(in oklab, var(--color-well-muted) 45%, transparent);
+  background: var(--color-well-2);
+  color: var(--color-well-muted);
+}
+#appShell#appShell #aiView .ai-chat-pane .travel-card,
+#appShell#appShell #aiView .ai-chat-pane .travel-info-card,
+#appShell#appShell #aiView .ai-chat-pane .travel-tag-board,
+#appShell#appShell #aiView .ai-chat-pane .assistant-draft-artifact,
+#appShell#appShell #aiView .ai-chat-pane .assistant-query-card,
+#appShell#appShell #aiView .ai-chat-pane .ai-draft-panel {
+  background: var(--color-paper-2);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+#appShell#appShell #aiView .ai-chat-pane .assistant-message.assistant-analysis {
+  background: var(--color-paper-2) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 /* Forms, dialogs and supporting cards. */
 #appShell#appShell .formula-preview,
 #appShell#appShell .detail-amounts div,

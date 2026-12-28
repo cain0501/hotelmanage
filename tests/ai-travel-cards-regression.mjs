@@ -124,6 +124,21 @@ const tagsResult = {
   assert.match(html, /餐食 双早/);
   assert.match(html, /退改 可免费取消/);
   assert.match(html, /查看房型并预订/);
+
+  const otherHotel = { ...hotel, hotel_id: 'other-hotel', name: '另一家推荐酒店' };
+  const targetedHtml = helpers.renderAssistantTravelResults([
+    { ...searchResult, hotels: [hotel, otherHotel] },
+    rateResult,
+  ]);
+  assert.match(targetedHtml, /杭州示例酒店/);
+  assert.doesNotMatch(targetedHtml, /另一家推荐酒店/, 'a named hotel lookup must not show other recommended hotels');
+
+  const unmatchedHtml = helpers.renderAssistantTravelResults([
+    { ...searchResult, hotels: [otherHotel] },
+    rateResult,
+  ]);
+  assert.doesNotMatch(unmatchedHtml, /另一家推荐酒店/, 'a rate lookup must not fall back to unrelated search results');
+  assert.doesNotMatch(unmatchedHtml, /奢隐 · 酒店参考/, 'the unrelated hotel reference board should be omitted');
 }
 
 {
