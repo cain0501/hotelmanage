@@ -8,6 +8,7 @@ import {
 } from '../_shared/domain.ts';
 import { createTravelProvider, isTravelProviderConfigured } from './travel-provider.ts';
 import type { TravelProvider, TravelSearchRequest } from './travel-provider.ts';
+import { summarizeTravelRates } from './travel-rate-summary.ts';
 import { loadRecentTravelSearch } from './travel-state.ts';
 import type { RecentTravelSearchState } from './travel-state.ts';
 import { travelToolResultForModel } from './travel-public.ts';
@@ -33,10 +34,10 @@ const travelPromptRules = travelSearchEnabled
   ? [
     '已配置奢隐酒店实时查询（只读）。用户询问当前酒店、房态、参考价、房型、设施、政策或需要比价时，必须调用 search_travel_hotels（酒店候选和参考起价）、get_travel_hotel_tags（筛选标签）、get_travel_hotel_info（无价格静态资料）或 get_travel_hotel_rates（指定酒店房型参考价）。不得凭记忆或旧知识编造实时价格、库存、房型或预订结果。',
     'search_travel_hotels 的日期可以省略；省略时奢隐默认明天入住 1 晚、2 位成人。只有用户明确没有给出日期时才可省略，回答必须说明使用了这个默认口径。只有用户明确要求“换一批/下一页”才传 next_page_token。实时结果为零时如实说明，不要用知识库中的旧内容冒充实时结果。',
-    '查询酒店设施、政策、位置、电话、图片等不需要日期的资料时，调用 get_travel_hotel_info，不要误用 get_travel_hotel_rates。房型查询使用 get_travel_hotel_rates，并用 meal_type / cancelable 表达含早、免费取消等筛选条件；需要标签条件时先调用 get_travel_hotel_tags，再用 required_tags / preferred_brands 组合到 search_travel_hotels。',
+    '查询酒店设施、政策、位置、电话、图片等不需要日期的资料时，调用 get_travel_hotel_info，不要误用 get_travel_hotel_rates。房型查询使用 get_travel_hotel_rates：用户指定双卧、套房、海景、大床、双床等房型特征时必须传 room_keyword；同时比较无早与含早时不要传 meal_type，靠分组摘要读取各 mealAmount 档位的最低价；只有明确只查某一种餐食时才传 meal_type。不要因为结果里没有某房型就断言酒店没有，应先换 room_keyword 重查或查看 room_type_count；若 keyword_matched 为 false，要如实告诉用户未匹配到该房型，并列出实际返回的房型。需要标签条件时先调用 get_travel_hotel_tags，再用 required_tags / preferred_brands 组合到 search_travel_hotels。',
     '回答必须说明：来源为奢隐、查询时间、价格为参考价、最终以官方锁价/下单页为准；如结果带有 bookingUrl，界面会用卡片按钮打开奢隐预订页，回答不要输出原始 URL、域名或 Markdown 链接。跳转版只能在奢隐 H5 下单、付款、查单和申请取消；本系统不创建或修改订单。旅行查询结果不得当成订单、GMV、成本、收款、返佣或供应商付款，也不得用于经营统计；不得调用任何旅行工具的写操作。',
     '如果本次上下文提供 recent_travel_search 且用户明确要求“换一批/下一页”，沿用它的 query 条件并把 next_page_token 原样传给 search_travel_hotels；next_page_token 为 null 时说明已展示完毕，不要重新搜索第一页。',
-    '工具返回的结构化酒店、房型或标签结果会在界面以卡片展示；回答只需简洁说明推荐结论、日期口径、来源和参考价性质，不要逐条重复所有卡片内容。',
+    '工具返回的结构化酒店、房型或标签结果会在界面以卡片展示；回答保持简洁，不要逐条重复所有卡片内容，但用户明确询问指定房型或不同早餐档位时，要按 room_name 列出该房型对应 mealAmount 的最低参考价，不要把不同房型的最低价混在一起。',
   ]
   : [];
 
@@ -412,7 +413,7 @@ if (travelSearchEnabled) {
     type: 'function',
     function: {
       name: 'get_travel_hotel_rates',
-      description: '使用奢隐查询指定酒店在指定日期的房型套餐、参考均价、早餐和取消政策（只读）。hotel_id 必须来自 search_travel_hotels 的结果。可按 meal_type 和 cancelable 筛选。返回的 average_price 是参考均价，不是锁定价；不能创建订单或修改账务。',
+      description: '使用奢隐查询指定酒店在指定日期的房型套餐、参考均价、早餐和取消政策（只读）。hotel_id 必须来自 search_travel_hotels 的结果。返回的是按房型分组后的最低价摘要，覆盖全部房型；用户指定房型特征时必须传 room_keyword，如「双卧」「套房」「海景」「大床」「双床」，支持中英文。用户同时比较无早与含早时不要传 meal_type，直接读取各 mealAmount 档位价格；只有明确只查某一种餐食时才传 meal_type（单值）；可按 cancelable 筛选。不要因为某房型不在结果中就断言酒店没有该房型，应先用 room_keyword 重查或查看 room_type_count；若 keyword_matched 为 false，结果已回退为全部房型，请如实告诉用户未匹配到关键词并列出实际可选的房型。返回的 average_price 是每间夜含税参考均价，不是锁定价；不能创建订单或修改账务。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -423,7 +424,8 @@ if (travelSearchEnabled) {
           check_out: { type: 'string', description: '退房日期，格式 YYYY-MM-DD' },
           guests: { type: 'integer', description: '每间房成人数，默认 2' },
           rooms: { type: 'integer', description: '房间数，默认 1' },
-          meal_type: { type: 'string', description: '餐食筛选；推荐 WITH_BREAKFAST / SINGLE_BREAKFAST / DOUBLE_BREAKFAST / NO_MEAL，也接受 含早 / 双早 / 无早 等中文别名' },
+          meal_type: { type: 'string', description: '餐食筛选，只支持一个值；仅当用户明确只查某一种餐食时传入，比较无早与含早时不要传；推荐 WITH_BREAKFAST / SINGLE_BREAKFAST / DOUBLE_BREAKFAST / NO_MEAL，也接受 含早 / 双早 / 无早 等中文别名' },
+          room_keyword: { type: 'string', description: '用户指定房型特征时传入，如「双卧」「套房」「海景」「大床」，支持中英文。' },
           cancelable: { type: 'string', description: '退改筛选；推荐 CANCELABLE / NON_CANCELABLE，也接受 可免费取消 / 不可取消 等中文别名' },
         },
       },
@@ -1201,7 +1203,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
     const result = await getTravelProviderInstance().checkAvailability(hotelId, request);
     if (!result.ok) throw new Error(result.warning || '奢隐房型查询失败');
     const rates = result.data || [];
-    const shown = rates.slice(0, 20);
+    const summary = summarizeTravelRates(rates, String(args.room_keyword || ''));
     return {
       travel_reference: {
         kind: 'hotel_rate_plans',
@@ -1214,7 +1216,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
         check_out: request.checkOut,
         meal_type_filter: request.mealType || null,
         cancelable_filter: request.cancelable || null,
-        rates: shown.map((rate) => ({
+        rates: summary.rates.map((rate) => ({
           rate_plan_id: rate.providerRateId,
           room_name: rate.roomName,
           rate_plan_name: rate.ratePlanName,
@@ -1227,7 +1229,10 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
           is_on_request: rate.isOnRequest,
           room_info: rate.roomInfo,
         })),
-        truncated: rates.length > shown.length,
+        total_rate_plans: summary.total_rate_plans,
+        room_type_count: summary.room_type_count,
+        truncated: summary.truncated,
+        ...(summary.keyword_matched === undefined ? {} : { keyword_matched: summary.keyword_matched }),
         warning: result.warning || '',
         price_note: 'average_price 是房型查询返回的每间夜折后含税均价参考值，不是锁定价或最终总价；最终以锁价和下单页为准。不得写入订单、GMV、成本或收款。',
       },

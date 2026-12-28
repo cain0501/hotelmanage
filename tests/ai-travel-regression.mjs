@@ -45,5 +45,14 @@ assert.match(source, /不得调用任何旅行工具的写操作/, 'assistant pr
 assert.doesNotMatch(source, /\.createBooking\(/, 'AI function must not call supplier booking in the read-only skeleton');
 assert.doesNotMatch(source, /\.confirmPrice\(/, 'AI function must not call supplier price lock in the read-only skeleton');
 assert.doesNotMatch(source, /\.listOrders\(/, 'AI function must not call supplier orders in the read-only skeleton');
+assert.match(source, /import \{ summarizeTravelRates \} from '\.\/travel-rate-summary\.ts'/, 'room-rate summaries must use the tested local summary helper');
+assert.match(source, /room_keyword: \{ type: 'string', description: '用户指定房型特征时传入/, 'room-rate schema must accept a room keyword');
+assert.match(source, /const summary = summarizeTravelRates\(rates, String\(args\.room_keyword \|\| ''\)\)/, 'room-rate handler must summarize all rates with the keyword');
+assert.doesNotMatch(source, /rates\.slice\(0, 20\)/, 'room-rate results must not truncate before grouping');
+assert.match(source, /total_rate_plans: summary\.total_rate_plans/, 'room-rate results must expose the raw plan count');
+assert.match(source, /room_type_count: summary\.room_type_count/, 'room-rate results must expose the room-type count');
+assert.match(source, /keyword_matched: summary\.keyword_matched/, 'room-rate results must report keyword matches');
+assert.match(source, /不要因为某房型不在结果中就断言酒店没有该房型/, 'the tool contract must prevent false absence claims');
+assert.match(source, /同时比较无早与含早时不要传 meal_type/, 'the travel prompt must explain multi-meal comparison');
 
 console.log('AI travel contract tests passed');
