@@ -8,17 +8,17 @@ import type { TravelRate } from './travel-provider.ts';
  */
 
 const ROOM_KEYWORD_SYNONYMS: string[][] = [
-  ['双卧', '2间卧室', '2 间卧室', '2 bedroom', '2 bedrooms', '2-bedroom', '2-bedrooms', 'double'],
-  ['套房', 'suite'],
-  ['海景', 'sea view', 'seaview', 'sea-view'],
+  ['双卧', '两卧', '双卧室', '2间卧室', '2 间卧室', '2 bedroom', '2 bedrooms', 'two bedroom', 'two bedrooms'],
+  ['套房', 'suite', 'suites'],
+  ['海景', 'sea view', 'seaview'],
   ['大床', 'king'],
-  ['双床', 'twin'],
+  ['双床', 'twin', 'twins'],
 ];
 
 const MAX_TRAVEL_RATE_SUMMARY_ITEMS = 60;
 
 const normalizeKeyword = (value: unknown): string =>
-  String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  String(value ?? '').trim().toLowerCase().replace(/[-_/]+/g, ' ').replace(/\s+/g, ' ');
 
 export function travelRoomKeywordTerms(keyword: string): string[] {
   const normalized = normalizeKeyword(keyword);
@@ -38,7 +38,15 @@ function travelRateText(rate: TravelRate): string[] {
 function travelRateMatchesKeyword(rate: TravelRate, terms: string[]): boolean {
   if (!terms.length) return true;
   const text = travelRateText(rate);
-  return terms.some((term) => text.some((value) => value.includes(term)));
+  return terms.some((term) => text.some((value) => travelValueMatchesTerm(value, term)));
+}
+
+const ASCII_TERM = /^[a-z0-9 ]+$/;
+
+function travelValueMatchesTerm(value: string, term: string): boolean {
+  if (!ASCII_TERM.test(term)) return value.includes(term);
+  const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9])${pattern}(?=$|[^a-z0-9])`).test(value);
 }
 
 function travelRateMealAmount(rate: TravelRate): number | null {

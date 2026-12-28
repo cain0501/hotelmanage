@@ -1938,14 +1938,17 @@ function travelCancelLabel(value){
 }
 function travelRateBoard(result){
   const allRates=Array.isArray(result.rates)?result.rates:[];
-  const rates=allRates.slice(0,8);
+  const keyword=String(result.room_keyword_filter||'').trim();
+  const keywordMatched=Boolean(keyword)&&result.keyword_matched===true;
+  const keywordMissed=Boolean(keyword)&&result.keyword_matched===false;
+  const rates=keywordMatched?allRates:allRates.slice(0,8);
   const checkIn=travelMonthDay(result.check_in);
   const checkOut=travelMonthDay(result.check_out);
   const dates=checkIn&&checkOut?`${checkIn}—${checkOut}`:'';
-  const filters=[result.meal_type_filter?`餐食 ${travelMealLabel(result.meal_type_filter)}`:'',result.cancelable_filter?`退改 ${travelCancelLabel(result.cancelable_filter)}`:''].filter(Boolean).join(' · ');
+  const filters=[keyword?`房型 ${keyword}`:'',result.meal_type_filter?`餐食 ${travelMealLabel(result.meal_type_filter)}`:'',result.cancelable_filter?`退改 ${travelCancelLabel(result.cancelable_filter)}`:''].filter(Boolean).join(' · ');
   const provider='奢隐';
   const retrieved=travelTime(result.retrieved_at);
-  return `<section class="travel-board travel-board-rates"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 房型参考</strong><span>${escapeHtml([result.hotel_name,dates,filters].filter(Boolean).join(' · ')||'实时房型报价')}</span></div><span class="travel-live">${result.live?'实时':'离线'}${retrieved?` · ${escapeHtml(retrieved)}`:''}</span></div>${rates.length?`<div class="travel-scroll">${rates.map(rate=>travelRateCard(rate,result.booking_url)).join('')}</div>`:`<div class="travel-empty">这家酒店暂时没有返回可售房型，可以换日期或酒店再试。</div>`}${allRates.length>rates.length?`<p class="travel-hint">还有 ${allRates.length-rates.length} 个房型，可以让我继续筛选。</p>`:''}${result.warning?`<p class="travel-warning">${escapeHtml(result.warning)}</p>`:''}<p class="travel-foot">参考均价/晚，最终以奢隐锁价和下单页为准。</p></section>`;
+  return `<section class="travel-board travel-board-rates"><div class="travel-board-head"><div><strong>${escapeHtml(provider)} · 房型参考</strong><span>${escapeHtml([result.hotel_name,dates,filters].filter(Boolean).join(' · ')||'实时房型报价')}</span></div><span class="travel-live">${result.live?'实时':'离线'}${retrieved?` · ${escapeHtml(retrieved)}`:''}</span></div>${keywordMissed?`<p class="travel-warning">未匹配到「${escapeHtml(keyword)}」的房型，以下为全部可选房型。</p>`:''}${rates.length?`<div class="travel-scroll">${rates.map(rate=>travelRateCard(rate,result.booking_url)).join('')}</div>`:`<div class="travel-empty">这家酒店暂时没有返回可售房型，可以换日期或酒店再试。</div>`}${allRates.length>rates.length?`<p class="travel-hint">还有 ${allRates.length-rates.length} 条报价，可以让我继续筛选。</p>`:''}${result.warning?`<p class="travel-warning">${escapeHtml(result.warning)}</p>`:''}<p class="travel-foot">参考均价/晚，最终以奢隐锁价和下单页为准。</p></section>`;
 }
 function travelStaticBoard(result){
   const hotel=result.hotel&&typeof result.hotel==='object'?result.hotel:{};

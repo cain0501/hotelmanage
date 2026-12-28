@@ -125,6 +125,35 @@ const tagsResult = {
   assert.match(html, /退改 可免费取消/);
   assert.match(html, /查看房型并预订/);
 
+  const keywordRates = Array.from({ length: 10 }, (_, index) => ({
+    ...rateResult.rates[0],
+    rate_plan_id: `RP_K${index + 1}`,
+    room_name: index < 4 ? '特级别墅, 2 间卧室 (Double, Pool)' : index < 8 ? 'Grand Villa, 2 Bedrooms (Double, Pool) 2 King Beds' : 'Double Grand Pool Villa',
+    rate_plan_name: index % 2 === 0 ? '无早' : '双早',
+    average_price: 6000 + index,
+  }));
+  const keywordResult = {
+    ...rateResult,
+    meal_type_filter: null,
+    cancelable_filter: null,
+    room_keyword_filter: '双卧',
+    keyword_matched: true,
+    rates: keywordRates,
+  };
+  const keywordHtml = helpers.renderAssistantTravelResults([keywordResult]);
+  assert.match(keywordHtml, /房型 双卧/, 'the room keyword must be visible on the card board');
+  assert.equal((keywordHtml.match(/travel-rate-card/g) || []).length, 10, 'all keyword-matched rate plans must be shown');
+  assert.doesNotMatch(keywordHtml, /还有 \d+ 条报价/, 'matched rooms must not be hidden behind a card limit');
+  assert.match(keywordHtml, /特级别墅, 2 间卧室/);
+  assert.match(keywordHtml, /Grand Villa, 2 Bedrooms/);
+  assert.match(keywordHtml, /Double Grand Pool Villa/);
+
+  const missedResult = { ...keywordResult, keyword_matched: false };
+  const missedHtml = helpers.renderAssistantTravelResults([missedResult]);
+  assert.match(missedHtml, /未匹配到「双卧」的房型，以下为全部可选房型。/, 'an unmatched keyword must be disclosed above the cards');
+  assert.equal((missedHtml.match(/travel-rate-card/g) || []).length, 8, 'unmatched fallback keeps the 8-card limit');
+  assert.match(missedHtml, /还有 2 条报价/);
+
   const otherHotel = { ...hotel, hotel_id: 'other-hotel', name: '另一家推荐酒店' };
   const targetedHtml = helpers.renderAssistantTravelResults([
     { ...searchResult, hotels: [hotel, otherHotel] },
