@@ -26,6 +26,7 @@ const rate = (roomName, overrides = {}) => ({
   const summary = summarizeTravelRates(rates);
   assert.equal(summary.total_rate_plans, 7, 'total_rate_plans must count the raw rate plans');
   assert.equal(summary.room_type_count, 2, 'room_type_count must count raw room types');
+  assert.equal(summary.returned_room_count, 2, 'returned_room_count must count the room types actually returned');
   assert.equal(summary.truncated, false);
   assert.equal(summary.keyword_matched, undefined);
   assert.equal(summary.rates.length, 6, 'one rate per room, meal amount and cancellation class');
@@ -80,6 +81,7 @@ const rate = (roomName, overrides = {}) => ({
   ];
   const matched = summarizeTravelRates(rates, '双卧');
   assert.equal(matched.keyword_matched, true);
+  assert.equal(matched.returned_room_count, 2, 'returned_room_count must count only keyword-matched room types');
   assert.ok(matched.rates.some((item) => item.roomName === '特级别墅, 2 间卧室 (Double, Pool)'));
   assert.ok(matched.rates.some((item) => item.roomName === 'Two Bedroom Pool Villa'), 'English two-bedroom room names must match');
   assert.equal(matched.rates.some((item) => item.roomName === '花园泳池别墅'), false, 'full double bed is not a two-bedroom room');
@@ -102,6 +104,7 @@ const rate = (roomName, overrides = {}) => ({
   assert.equal(byKing.rates.some((item) => item.roomName === 'Parking View'), false, 'English terms must match whole words only');
   const missing = summarizeTravelRates(rates, '不存在的房型xyz');
   assert.equal(missing.keyword_matched, false, 'an unmatched keyword must be reported');
+  assert.equal(missing.returned_room_count, 9, 'fallback results must report the room types actually returned');
   assert.equal(missing.rates.length, 9, 'an unmatched keyword falls back to all room groups');
   assert.equal(missing.rates.some((item) => item.roomName === '普通房'), true);
 }
@@ -114,6 +117,7 @@ const rate = (roomName, overrides = {}) => ({
   assert.equal(summary.rates.length, 60, 'the summary is capped at 60 rate plans');
   assert.equal(summary.total_rate_plans, 61);
   assert.equal(summary.room_type_count, 61);
+  assert.equal(summary.returned_room_count, 60, 'returned_room_count must follow the 60-item cap');
   assert.equal(summary.truncated, true, 'truncated must flag the 60-item cap');
 }
 

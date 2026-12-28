@@ -108,11 +108,15 @@ export function summarizeTravelRates(rates: TravelRate[], keyword = '') {
   const roomNames = new Set(
     rawRates.map((rate) => String(rate.roomName ?? '').trim() || '未知房型')
   );
+  const returnedRoomNames = new Set(
+    shownRates.map((rate) => String(rate.roomName ?? '').trim() || '未知房型')
+  );
 
   return {
     rates: shownRates,
     total_rate_plans: rawRates.length,
     room_type_count: roomNames.size,
+    returned_room_count: returnedRoomNames.size,
     truncated: groupedRates.length > shownRates.length,
     ...(keywordMatched === undefined ? {} : { keyword_matched: keywordMatched }),
   };

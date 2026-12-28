@@ -51,6 +51,7 @@ assert.match(source, /const summary = summarizeTravelRates\(rates, String\(args\
 assert.doesNotMatch(source, /rates\.slice\(0, 20\)/, 'room-rate results must not truncate before grouping');
 assert.match(source, /total_rate_plans: summary\.total_rate_plans/, 'room-rate results must expose the raw plan count');
 assert.match(source, /room_type_count: summary\.room_type_count/, 'room-rate results must expose the room-type count');
+assert.match(source, /returned_room_count: summary\.returned_room_count/, 'room-rate results must expose the actually returned room-type count');
 assert.match(source, /keyword_matched: summary\.keyword_matched/, 'room-rate results must report keyword matches');
 assert.match(source, /room_keyword_filter: String\(args\.room_keyword \|\| ''\)\.trim\(\) \|\| null/, 'room-rate results must echo the keyword filter for the card UI');
 assert.match(source, /不要因为某房型不在结果中就断言酒店没有该房型/, 'the tool contract must prevent false absence claims');
