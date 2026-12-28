@@ -2003,7 +2003,13 @@ function renderAssistantTravelResults(results){
 function bindAssistantTravelImages(root){
   if(!root)return;
   root.querySelectorAll('img[data-travel-image]').forEach(image=>{
-    image.addEventListener('error',()=>image.remove(),{once:true});
+    const removeBrokenImage=()=>{
+      const rateMedia=image.closest('.travel-rate-media');
+      if(rateMedia){rateMedia.remove();return;}
+      image.remove();
+    };
+    image.addEventListener('error',removeBrokenImage,{once:true});
+    if(image.complete&&image.naturalWidth===0)setTimeout(removeBrokenImage,0);
   });
 }
 function renderAssistantFeedback(message){
