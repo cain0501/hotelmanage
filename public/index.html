@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Noto+Serif+SC:wght@500;600;700;900&family=Source+Han+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=20261228-103" />
+    <link rel="stylesheet" href="styles.css?v=20261229-104" />
     <style>
       #orderTable tr.unpaid-order td { background: #fff0ed; border-top-color: #f3cbc2; }
       #orderTable tr.unpaid-order:hover td { background: #ffe3dd; }
@@ -354,8 +354,9 @@
     <style>
       .admin-permission-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:14px}.admin-permission-item{display:flex;align-items:flex-start;gap:9px;padding:12px;border:1px solid #e4ded2;border-radius:8px;background:#fffdf8}.admin-permission-item input{margin-top:3px}.admin-permission-item strong{display:block;color:#244f47;font-size:12px}.admin-permission-item small{display:block;color:#8c867d;font-size:10px;line-height:1.45;margin-top:3px}.admin-user-status{display:inline-flex;padding:3px 8px;border-radius:999px;background:#f3eee5;color:#6d5b42;font-size:10px}.admin-user-status.approved{background:#e6f2e9;color:#267255}.admin-user-status.rejected,.admin-user-status.suspended{background:#f8e7e3;color:#a84d3e}.admin-user-status.pending{background:#fff1d9;color:#9b6b22}.admin-toolbar{margin-bottom:15px}
     </style>
-    <link rel="stylesheet" href="ai-workbench.css?v=20261228-103" />
-    <link rel="stylesheet" href="data-pages.css?v=20261228-103" />
+    <link rel="stylesheet" href="ai-workbench.css?v=20261229-104" />
+    <link rel="stylesheet" href="data-pages.css?v=20261229-104" />
+    <link rel="stylesheet" href="dusk.css?v=20261229-104" />
 </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -381,11 +382,22 @@
       </defs>
     </svg>
 
-    <section class="auth-shell" id="authShell">
+    <section class="auth-shell auth-login" id="authShell">
+      <div class="auth-showcase">
+        <div class="auth-brand">
+          <span class="brand-mark" aria-hidden="true">奢</span>
+          <span><strong>奢隐</strong><small>旅业工作台</small></span>
+        </div>
+        <div class="auth-copy">
+          <h2>把订单、收款和 AI 查询放在同一张工作台上。</h2>
+          <p>登录后，订单、收款、开票和其它收入会保存在云端，电脑与手机使用同一份数据。</p>
+          <div class="auth-ticker"><span>云端工作台</span><time id="authClock"></time></div>
+        </div>
+      </div>
       <div class="auth-card">
         <p class="eyebrow">HOTEL & FLIGHT · CLOUD LEDGER</p>
-        <h1>奢隐旅业助手云端登录</h1>
-        <p class="auth-lead">登录后，订单、收款、开票和其它收入会保存在 Supabase，电脑与手机使用同一份数据。</p>
+        <h1>登录</h1>
+        <p class="auth-lead">使用已审核的账号进入奢隐旅业助手。</p>
         <form id="authForm">
           <label>邮箱<input id="authEmail" type="email" autocomplete="email" required placeholder="输入登录邮箱" /></label>
           <label>密码<input id="authPassword" type="password" autocomplete="current-password" minlength="6" required placeholder="至少 6 位密码" /></label>
@@ -457,9 +469,10 @@
       <aside class="sidebar">
         <a class="brand" href="#dashboard" aria-label="奢隐旅业助手首页">
           <span class="brand-mark">奢</span>
-          <span><strong>奢隐</strong><small>SHEYIN · HOTEL OPS</small></span>
+          <span><strong>奢隐</strong><small>旅业工作台</small></span>
         </a>
         <nav class="main-nav" aria-label="主导航">
+          <span class="nav-marker" id="navMarker" aria-hidden="true"></span>
           <button class="nav-item" data-view="ai"><svg class="nav-svg" aria-hidden="true"><use href="#icon-spark"></use></svg><span class="nav-label">AI 工作台</span></button>
           <div class="nav-group-label">业务</div>
           <button class="nav-item active" data-view="dashboard"><svg class="nav-svg" aria-hidden="true"><use href="#icon-dashboard"></use></svg><span class="nav-label">经营总览</span></button>
@@ -488,7 +501,7 @@
           <p>工作台状态</p>
           <small id="cloudStatus">云端同步准备中</small>
           <small id="currentUserEmail"></small>
-          <small class="app-version">版本 20261228-103</small>
+          <small class="app-version">版本 20261229-104</small>
           <button class="text-button sidebar-action" id="migrateLocalData" type="button">上传本地数据</button>
           <button class="text-button sidebar-action" id="signOut" type="button">退出登录</button>
         </div>
@@ -940,12 +953,13 @@
     </style>
 
     <template id="emptyState"><div class="empty-state">暂无记录</div></template>
-<script src="vendor/supabase/supabase-js.min.js?v=20261228-103"></script>
-<script src="vendor/xlsx/xlsx.full.min.js?v=20261228-103"></script>
-<script src="vendor/mammoth/mammoth.browser.min.js?v=20261228-103"></script>
-<script src="vendor/echarts/echarts.min.js?v=20261228-103"></script>
-    <script src="shared/domain.js?v=20261228-103"></script>
-    <script src="shared/calculator.js?v=20261228-103"></script>
-    <script src="app.js?v=20261228-103"></script>
+<script src="vendor/supabase/supabase-js.min.js?v=20261229-104"></script>
+<script src="vendor/xlsx/xlsx.full.min.js?v=20261229-104"></script>
+<script src="vendor/mammoth/mammoth.browser.min.js?v=20261229-104"></script>
+<script src="vendor/echarts/echarts.min.js?v=20261229-104"></script>
+    <script src="shared/domain.js?v=20261229-104"></script>
+    <script src="shared/calculator.js?v=20261229-104"></script>
+    <script src="app.js?v=20261229-104"></script>
+    <script src="dusk-motion.js?v=20261229-104"></script>
   </body>
 </html>
