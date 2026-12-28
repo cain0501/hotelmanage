@@ -81,6 +81,29 @@ assert.match(appSource, /item\?\.customer_pricing!==true/, 'legacy messages with
 assert.match(appSource, /assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\)\.slice\(-12\)/, 'hidden travel history must not render in the conversation');
 assert.match(appSource, /visibleHistory=assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\)/, 'hidden travel history must not be sent back to the model');
 
+const hiddenStart = appSource.indexOf('function assistantMessageHiddenFromTravelPricing(');
+const hiddenEnd = appSource.indexOf('\nconst memoryKindText', hiddenStart);
+assert.notEqual(hiddenStart, -1, 'the legacy-history visibility helper must remain discoverable');
+assert.notEqual(hiddenEnd, -1, 'the legacy-history visibility helper boundary must remain discoverable');
+const hiddenSource = appSource.slice(hiddenStart, hiddenEnd);
+const buildHiddenCheck = (canViewRaw) => new Function(
+  'canFeature',
+  'assistantMessageMetadata',
+  `${hiddenSource}\nreturn assistantMessageHiddenFromTravelPricing;`,
+)(() => canViewRaw, (message) => message.metadata || {});
+const customerHidden = buildHiddenCheck(false);
+const rawHidden = buildHiddenCheck(true);
+const legacyRawMessage = { role: 'assistant', metadata: { travel_results: [{ kind: 'hotel_rate_plans', rates: [{ average_price: 5982 }] }] } };
+const customerPricedMessage = { role: 'assistant', metadata: { travel_results: [{ kind: 'hotel_rate_plans', customer_pricing: true }] } };
+const rawPricedMessage = { role: 'assistant', metadata: { travel_results: [{ kind: 'hotel_rate_plans', customer_pricing: false }] } };
+assert.equal(customerHidden(legacyRawMessage), true, 'legacy raw travel messages must be hidden from accounts without raw-price permission');
+assert.equal(customerHidden(customerPricedMessage), false, 'new customer-priced travel messages must stay visible');
+assert.equal(customerHidden(rawPricedMessage), true, 'raw travel results must stay hidden from customer accounts');
+assert.equal(customerHidden({ role: 'user', metadata: { travel_results: [{}] } }), false, 'user messages are not filtered by travel pricing');
+assert.equal(customerHidden({ role: 'assistant', metadata: {} }), false, 'ordinary assistant messages must stay visible');
+assert.equal(rawHidden(legacyRawMessage), false, 'accounts with raw-price permission keep legacy travel history');
+assert.equal(rawHidden(rawPricedMessage), false, 'accounts with raw-price permission keep raw travel messages');
+
 const indexHtml = await readFile(resolve(root, 'public/index.html'), 'utf8');
 assert.match(indexHtml, /app\.js\?v=20261229-108/, 'the new customer UI must load a fresh client bundle');
 const duskCss = await readFile(resolve(root, 'public/dusk.css'), 'utf8');
