@@ -937,6 +937,17 @@ input[type="file"]::file-selector-button {
 #appShell#appShell .admin-user-status.rejected,
 #appShell#appShell .admin-user-status.suspended { background: color-mix(in oklab, var(--color-error) 16%, transparent); color: var(--color-error); }
 #appShell#appShell .admin-user-status.pending { background: color-mix(in oklab, var(--color-accent-2) 16%, transparent); color: var(--color-accent-2); }
+#appShell#appShell .admin-toolbar-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); align-items: center; }
+#appShell#appShell .admin-create-panel { margin-bottom: var(--space-sm); }
+#appShell#appShell .admin-create-note { margin: 0; padding: 0 var(--space-lg) var(--space-sm); line-height: 1.6; }
+#appShell#appShell .admin-create-form { display: grid; gap: var(--space-sm); }
+#appShell#appShell .admin-create-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-sm) var(--space-md); }
+#appShell#appShell .admin-create-grid label { display: grid; gap: 6px; color: var(--color-muted); font-size: var(--text-xs); }
+#appShell#appShell .admin-create-grid input { width: 100%; }
+#appShell#appShell .admin-create-feature-head { display: grid; gap: 4px; }
+#appShell#appShell .admin-create-feature-head strong { color: var(--color-ink); font-size: var(--text-sm); }
+#appShell#appShell .admin-create-feature-head small { color: var(--color-muted); font-size: var(--text-xs); line-height: 1.6; }
+#appShell#appShell .admin-create-feature-list { display: grid; gap: var(--space-2xs); max-height: 260px; overflow: auto; padding: var(--space-xs); border: 1px solid var(--color-line-soft); border-radius: var(--radius-inner); background: var(--color-fill-soft); }
 
 /* AI workbench. */
 #appShell#appShell #aiView { background: transparent; color: var(--color-ink); }

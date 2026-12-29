@@ -1712,6 +1712,7 @@ byId('resetForm').addEventListener('submit',event=>{event.preventDefault();reque
 byId('resetBackToLogin').addEventListener('click',()=>showResetUI(false));
 byId('recoveryForm').addEventListener('submit',event=>{event.preventDefault();updatePasswordFromRecovery();});
 byId('changePasswordForm').addEventListener('submit',event=>{event.preventDefault();changePassword();});
+byId('adminCreateUserForm').addEventListener('submit',event=>{event.preventDefault();createAdminUser();});
 byId('aiSettingsForm').addEventListener('submit',event=>{event.preventDefault();saveAiSettings();});
 byId('memoryForm')?.addEventListener('submit',saveManualMemory);
  byId('aiProvider').addEventListener('change',event=>{if(event.target.value==='deepseek'){byId('aiBaseUrl').value='https://api.deepseek.com';if(!byId('aiModel').value||byId('aiModel').value==='gpt-4o-mini')byId('aiModel').value='deepseek-flash';}else if(event.target.value==='openai-compatible'){byId('aiBaseUrl').value='https://api.openai.com/v1';if(byId('aiModel').value==='deepseek-flash')byId('aiModel').value='gpt-4o-mini';}else{byId('aiBaseUrl').value='';}});
@@ -2542,7 +2543,7 @@ function renderAdminUsers(){
   const table=byId('adminUserTable');if(!table)return;
   table.innerHTML=adminUsers.map(user=>`<tr><td><strong>${escapeHtml(user.email||user.user_id)}</strong><small>${escapeHtml(user.display_name||'')}</small></td><td>${user.role==='admin'?'管理员':'普通用户'}</td><td><span class="admin-user-status ${adminStatusClass(user.account_status)}">${featureText(user.account_status)}</span></td><td>${escapeHtml(String(user.created_at||'').slice(0,16).replace('T',' '))}</td><td class="row-actions">${user.role!=='admin'&&user.account_status==='pending'?`<button class="button quiet" data-admin-status="approved" data-admin-user="${user.user_id}">通过</button><button class="button quiet danger" data-admin-status="rejected" data-admin-user="${user.user_id}">拒绝</button>`:''}${user.role!=='admin'&&user.account_status==='approved'?`<button class="button quiet danger" data-admin-status="suspended" data-admin-user="${user.user_id}">暂停</button>`:''}${user.role!=='admin'&&user.account_status!=='approved'?`<button class="button quiet" data-admin-status="approved" data-admin-user="${user.user_id}">通过</button>`:''}${user.role!=='admin'?`<button class="button quiet" data-admin-permissions="${user.user_id}">权限</button>`:''}</td></tr>`).join('')||'<tr><td colspan="5"><div class="empty-state">暂无注册用户</div></td></tr>';
 }
-function auditActionLabel(action){return ({account_approved:'通过审核',account_rejected:'拒绝注册',account_suspended:'暂停账号',permissions_updated:'更新功能权限'})[action]||action||'未知操作';}
+function auditActionLabel(action){return ({account_created:'直接开通账号',account_approved:'通过审核',account_rejected:'拒绝注册',account_suspended:'暂停账号',permissions_updated:'更新功能权限'})[action]||action||'未知操作';}
 function renderAdminAuditLogs(logs=[]){
   const table=byId('adminAuditTable');if(!table)return;
   table.innerHTML=logs.map(log=>`<tr><td>${escapeHtml(String(log.created_at||'').slice(0,16).replace('T',' '))}</td><td>${escapeHtml(log.actor_user_id||'管理员')}</td><td>${escapeHtml(log.target_user_id||'—')}</td><td>${escapeHtml(auditActionLabel(log.action))}</td></tr>`).join('')||'<tr><td colspan="4"><div class="empty-state">暂无管理员操作记录</div></td></tr>';
@@ -2560,8 +2561,49 @@ async function loadAdminUsers(){
   if(error){if(status){status.textContent=error.message;status.className='ai-status error';}return;}
   adminUsers=data||[];renderAdminUsers();if(status){status.textContent=`共 ${adminUsers.length} 个账号`;status.className='ai-status success';}
 }
+async function openAdminCreateUser(){
+  if(currentProfile?.role!=='admin'||!supabaseClient)return;
+  byId('adminPermissionPanel').hidden=true;selectedAdminUserId=null;
+  const panel=byId('adminCreateUserPanel');if(!panel)return;panel.hidden=false;
+  byId('adminCreateUserForm')?.reset();
+  const status=byId('adminCreateUserStatus');if(status){status.textContent='';status.className='ai-status';}
+  const list=byId('adminCreateUserFeatures');if(list)list.innerHTML='<span class="ai-status">正在读取权限项…</span>';
+  const {data,error}=await supabaseClient.from('feature_catalog').select('feature_key,label,description,default_enabled,sort_order').order('sort_order');
+  if(error){if(list)list.innerHTML='';if(status){status.textContent=error.message;status.className='ai-status error';}return;}
+  if(list)list.innerHTML=(data||[]).map(feature=>`<label class="admin-permission-item"><input type="checkbox" data-admin-create-feature="${escapeHtml(feature.feature_key)}" ${feature.default_enabled?'checked':''}><span><strong>${escapeHtml(feature.label)}</strong><small>${escapeHtml(feature.description||feature.feature_key)}</small></span></label>`).join('');
+  byId('adminCreateEmail')?.focus();
+}
+function closeAdminCreateUser(){
+  byId('adminCreateUserForm')?.reset();
+  const panel=byId('adminCreateUserPanel');if(panel)panel.hidden=true;
+}
+async function createAdminUser(){
+  if(currentProfile?.role!=='admin'||!supabaseClient)return;
+  const email=byId('adminCreateEmail').value.trim(),displayName=byId('adminCreateDisplayName').value.trim(),password=byId('adminCreatePassword').value,confirmation=byId('adminCreatePasswordConfirm').value,status=byId('adminCreateUserStatus'),button=byId('adminCreateUserSubmit');
+  if(!email){status.textContent='请填写邮箱。';status.className='ai-status error';return;}
+  if(password.length<6){status.textContent='初始密码至少需要 6 位。';status.className='ai-status error';return;}
+  if(password!==confirmation){status.textContent='两次输入的初始密码不一致。';status.className='ai-status error';return;}
+  const features=[...document.querySelectorAll('[data-admin-create-feature]:checked')].map(input=>input.dataset.adminCreateFeature);
+  status.textContent='正在开通账号…';status.className='ai-status';button.disabled=true;
+  try{
+    const {data:sessionData}=await supabaseClient.auth.getSession();
+    const response=await fetch(`${SUPABASE_URL}/functions/v1/admin-users`,{method:'POST',headers:{Authorization:`Bearer ${sessionData.session?.access_token||''}`,'Content-Type':'application/json'},body:JSON.stringify({action:'create_user',email,password,display_name:displayName,features})});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||'开通账号失败');
+    byId('adminCreateUserForm').reset();
+    status.textContent=`账号已开通：${result.data?.email||email}（普通用户 / 已通过）。请把邮箱和初始密码交给对方，并提醒登录后在“设置 → 账号安全”修改密码。`;
+    status.className='ai-status success';
+    await loadAdminUsers();
+    await loadAdminAuditLogs();
+  }catch(error){
+    status.textContent=error.message;status.className='ai-status error';
+  }finally{
+    button.disabled=false;
+  }
+}
 async function openAdminPermissions(userId){
   const user=adminUsers.find(item=>item.user_id===userId);if(!user)return;
+  const createPanel=byId('adminCreateUserPanel');if(createPanel)createPanel.hidden=true;
   selectedAdminUserId=userId;byId('adminPermissionPanel').hidden=false;byId('adminPermissionTitle').textContent=`功能权限 · ${user.email}`;
   const [featuresResult,permissionsResult]=await Promise.all([supabaseClient.from('feature_catalog').select('feature_key,label,description,sort_order').order('sort_order'),supabaseClient.from('user_feature_permissions').select('feature_key,enabled').eq('user_id',userId)]);
   if(featuresResult.error||permissionsResult.error){byId('adminPermissionStatus').textContent=featuresResult.error?.message||permissionsResult.error?.message;return;}
@@ -2760,6 +2802,8 @@ function handleDocumentClick(event){
   if(statusButton){updateAdminUserStatus(statusButton.dataset.adminUser,statusButton.dataset.adminStatus);return;}
   const permissionButton=closest('[data-admin-permissions]');
   if(permissionButton){openAdminPermissions(permissionButton.dataset.adminPermissions);return;}
+  if(target.id==='openAdminCreateUser'){openAdminCreateUser();return;}
+  if(target.id==='closeAdminCreateUser'){closeAdminCreateUser();return;}
   if(target.id==='refreshAdminUsers'){loadAdminUsers();return;}
   if(target.id==='closeAdminPermission'){byId('adminPermissionPanel').hidden=true;selectedAdminUserId=null;return;}
   if(target.id==='saveAdminPermissions'){saveAdminPermissions();return;}
