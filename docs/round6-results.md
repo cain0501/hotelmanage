@@ -500,3 +500,58 @@
 - 保留状态：上次 A、B、第 2 节、第 3 节、第 4 节所有具体反例和对照继续通过；正常新增、明确补充草稿、直接粘贴单据流程保留。
 - 外部限制单列：真实模型端到端、第二真实授权渠道、真实库存数据和线上网络未验收；RollingGo 当前无明确库存余量时仍不能自动转订单草稿。与本次本地代码阻塞项分开记录，未伪造库存或渠道。
 - 交付：实现提交 `00ef988` 后仅追加本记录，保留原分支交 Codex 再次独立复审；未 push、未部署、未并入 preview/main。
+
+## 第六轮第四次返工复审（recheck-4：统一只读判断）
+
+- 复审依据：`origin/main` 的 `262ac95 docs: 第六轮第四次返工复审与只读规则一致性检查`，即 `docs/round6-recheck-4.md`；副本 `E:\hotelmanage-round6-evidence-20261230-2346\round6-recheck-4-origin-main.txt`。复审确认上次指定用例通过，但材料识别持有更完整的只读表达而普通聊天使用另一套规则，导致 11 条既有表达仍能触发草稿。
+- 起止范围：`900c2fc` → 本轮返工。实现提交 `c3b0368`（`fix: unify read-only intent across chat and material drafting`），交付记录随后单独提交。分支仍为 `round6-execution`，未 push、未部署、未调用真实模型、未操作生产库。
+- 本轮只改服务端只读规则与测试；前端资源、路由工具名、持久化入口未新增版本，保持 `app.js?v=20261230-135`、`hotels.js?v=123`、`journal.js?v=122`、`ai-workbench.css?v=20261230-123`。无 SQL 变更。
+- 修改/新增文件：`supabase/functions/ai-accounting/order-directive.ts`（新增，统一剥离订单字段）、`read-only-intent.ts`（新增，唯一只读规则与决策）、`chat-routing.ts`、`material-intent.ts`、`business-context-guard.ts`、`tests/round6-agent-tool-loop-regression.mjs`、`tests/material-draft-regression.mjs`。
+
+### 改前失败证据
+
+- `recheck4-readonly-fail-before-fix.log` 记录了扩展后的固定表失败，包含复审列出的 11 条表达在四种条件（前后置 × 无工具/模型强求 `draft_accounting`）下全部生成草稿并写入 `order_intake_drafts(status=pending)`：
+  - 只读与分析：`只读`、`仅分析`、`只分析`、`只做分析`；
+  - 不生成草稿：`不生成草稿`；
+  - 不保存：`暂不保存`、`先不保存`、`不用保存`、`不要保存`；
+  - 只识别：`仅识别`、`只识别`。
+- 改前同一日志还复现：附件文本为同一单据、正文仅“只读”时，普通路径虽不自动生成但仍暴露建单工具；模型主动提出建单会写入；传入 `material_action=order_draft` 时，无工具调用也可生成草稿。已有 pending 草稿时，“只读 + 酒店改成新酒店”配合模型提出 `update_active_draft` 仍发生更新。
+- 改前两份规则来源：`material-intent.ts` 的 `READ_ONLY_REQUEST_PATTERN` 覆盖 27 条固定表达但只决定“是否强制材料建单”，且显式材料动作先返回；`chat-routing.ts` 另维护 `NO_WRITE_QUERY`/`PRECONDITION_CHECK`/`DUPLICATE_QUERY`，漏掉 11 条表达，`index.ts` 的四层守卫只能依赖这份不完整的 `writeBlocked`。
+
+### 修复：唯一规则、唯一字段剥离、唯一决定
+
+1. **统一字段剥离**（`order-directive.ts`）
+   - 将结构化订单字段表及 `splitOrderFieldSheet` 从聊天路由移出并由普通聊天、材料识别共同使用；`orderDirectiveText` 先去除完整订单字段行，再只对剩余用户指令分类。
+   - 字段表补入“备注/订单备注”，因此酒店名、金额、备注里的“只读/仅分析/不保存”等值不会被当作指令；附件正文也不传入只读分类器。
+2. **唯一只读规则**（`read-only-intent.ts`）
+   - 将原 `material-intent.ts` 的 27 条固定表达、原聊天路由的通用拒绝表达、先决查重表达、查重表达和显式新增表达集中到共享模块；`EXPLICIT_NEW_ORDER` 与 `DUPLICATE_QUERY` 也移到该模块，其他模块不得再保留同名规则。
+   - `resolveReadOnlyIntent(rawText)` 先剥离订单字段，再返回 `explicitRefusal`、`preconditionCheck`、`explicitNewOrder`、`explicitNewAllowed`、`duplicateInquiry` 与最终 `writeBlocked`；`writeBlocked = 明确拒绝 || 先决查重 || (查重询问 && 非明确允许新增)`。
+   - `chat-routing.ts` 改为只调用 `resolveReadOnlyIntent(text)`，删除本地只读/查重/先决/显式新增正则；`material-intent.ts` 删除本地 `READ_ONLY_REQUEST_PATTERN`，改为同一函数；`business-context-guard.ts` 的显式新增也改用共享定义。
+3. **快捷动作、已有草稿与四层守卫共用同一决定**
+   - `isMaterialOrderDraftRequest` 先执行共享只读决定，拒绝为真时 `material_action=order_draft` 也不能强制生成；只有未拒绝时才由明确动作或订单草稿措辞触发。
+   - `index.ts` 原有路由工具选择、`executeChatTool` 分发、文本/材料自动兜底、草稿持久化四层守卫不需要第二套判断，全部读取共享结果产生的 `route.writeBlocked`。
+   - 查重询问、只读拒绝、先决查重不暴露建单/修改/草稿编辑工具；模型强行提出写入工具时在分发层失败；无工具路径不再走 `text_fallback` 或材料 fallback；不产生 `order_intake_drafts` insert/update。
+
+### 改后固定表回归
+
+- 固定表独立硬编码 27 条历史只读表达（不从实现正则生成），另保留「只核对，先不要录入」「新增订单前先查重」「新增前先查重，不要录入」「这单录过吗」四个复合/先决用例。
+- 主表：27 条固定表达 + 4 个复合/先决用例（均要求拒绝）与「新增订单，GMV 见下方」、直接粘贴完整单据两个允许对照，分别覆盖前缀/后缀 × 模型无工具/模型强求 `draft_accounting`，共 33 行 × 4 条件。拒绝组断言无草稿、无草稿表写入、无建单工具、无订单/流水写入 RPC；允许组仍生成并插入 pending 草稿。
+- 附件路径：27 条固定表达 × 正文普通发送/`material_action=order_draft` × 模型无工具/强求建单，共 108 组；正文仅只读指令、附件文本为同一订单时均无草稿、无草稿写入，也不暴露建单工具；另增“请根据已上传的订单材料生成订单草稿 + order_draft”的允许对照，仍能生成并写入 pending。
+- 已有草稿路径：27 条固定表达分别与「酒店改成新酒店」同发并让模型提出 `update_active_draft`，断言原 pending 草稿 id、status、payload 字节等价保留，无 update/insert，工具调用失败；既有不依赖读只读的“新建前查重”拒绝和正常“酒店改成新酒店”补充对照继续通过。
+- 字段值隔离：`tests/material-draft-regression.mjs` 验证同一完整单据的酒店名/备注含“只读，仅分析”时，明确“请生成订单草稿”的材料请求仍可建单；只有字段表外真实指令为“只读”时才拒绝。
+- 通过证据：`recheck4-agent-final.log`、`recheck4-unit-final.log`、`recheck4-browser-final.log`。
+
+### 本轮最终验证
+
+| 验证 | 结果 | 证据 |
+|---|---|---|
+| `node --experimental-strip-types --test tests/*.mjs` | 通过，49/49，零跳过，exit 0 | `recheck4-unit-final.log` |
+| `node --experimental-strip-types tests/round6-agent-tool-loop-regression.mjs` | 通过；27 条固定表、主表 132 组、附件 108 组、已有草稿 27 组与全部允许对照 | `recheck4-agent-final.log` |
+| `node scripts/check-round2-browser.mjs` | 通过，exit 0；既有 A/B、权限边界和 R6 浏览器组保持通过 | `recheck4-browser-final.log` |
+| `node node_modules/typescript/bin/tsc -p tsconfig.round6.json` | 通过，exit 0；仅覆盖供应商适配器范围，非整个 Edge Function 类型检查 | `recheck4-typecheck-final.log` |
+| SQL 复跑三脚本 | 全部通过，exit 0；无 SQL 变更 | `recheck4-check-reconcile-sql.log`、`recheck4-check-round2-sql.log`、`recheck4-check-round3-audit-sql.log` |
+| `git diff --check` | 通过 | 最终本地输出 |
+
+- 保留状态：A/B、第 2 节意图优先级、第 3 节拒绝对象、第 4 节权限边界、正常新增/补充/材料建单继续通过。
+- 外部限制单列：真实模型端到端、第二真实授权价格来源、真实库存和线上网络仍未验收；RollingGo 无明确余量时实时报价仍不能自动转订单草稿。本次只修复本地只读规则一致性。
+- 交付：实现提交 `c3b0368` 后仅追加本记录，保留原分支交 Codex 再次独立复审；未 push、未部署、未并入 preview/main。
