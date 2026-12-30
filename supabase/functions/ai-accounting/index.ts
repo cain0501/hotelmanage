@@ -11,7 +11,7 @@ import type { TravelProvider, TravelSearchRequest } from './travel-provider.ts';
 import { travelChannelStatuses } from './travel-channels.ts';
 import { verifyBusinessContext } from './business-context.ts';
 import { summarizeTravelRates } from './travel-rate-summary.ts';
-import { TRAVEL_RAW_PRICE_FEATURE, applyCustomerTravelHotel, applyCustomerTravelRate } from './travel-customer-pricing.ts';
+import { TRAVEL_RAW_PRICE_FEATURE, applyCustomerTravelHotel, applyCustomerTravelRate, shapeTravelRateResult } from './travel-customer-pricing.ts';
 import { loadRecentTravelSearch } from './travel-state.ts';
 import type { RecentTravelSearchState } from './travel-state.ts';
 import { travelToolResultForModel } from './travel-public.ts';
@@ -1324,19 +1324,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
         meal_type_filter: request.mealType || null,
         cancelable_filter: request.cancelable || null,
         room_keyword_filter: String(args.room_keyword || '').trim() || null,
-        rates: summary.rates.map((rate) => ({
-          rate_plan_id: rate.providerRateId,
-          room_name: rate.roomName,
-          rate_plan_name: rate.ratePlanName,
-          bed_type: rate.bedTypeDescription,
-          average_price: rate.amount,
-          currency: rate.currency,
-          meal_plan: rate.mealPlan,
-          meal_amount: rate.mealAmount,
-          cancel_policy: rate.cancellationPolicy,
-          is_on_request: rate.isOnRequest,
-          room_info: rate.roomInfo,
-        })),
+        rates: summary.rates.map((rate) => shapeTravelRateResult(rate, customerTravelView)),
         total_rate_plans: summary.total_rate_plans,
         room_type_count: summary.room_type_count,
         returned_room_count: summary.returned_room_count,
@@ -1345,7 +1333,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
         customer_pricing: customerTravelView,
         booking_disabled: customerTravelView,
         warning: result.warning || '',
-        price_note: 'average_price 是当前账号可见的每间夜含税参考均价参考值，不是锁定价或最终总价；请直接引用，不要自行加价、减价或换算；最终以官方锁价为准。不得写入订单、GMV、成本或收款。',
+        price_note: 'average_price 是当前账号可见的每间夜含税参考均价参考值，不是锁定价、最终总价或当然的渠道成本。只有 price_nature=channel_cost_reference 且 cost_basis_available=true 时，才可作为成本待核参考；customer_reference 不得写入订单成本，也不能除以加价比例反推。is_on_request 缺失表示需人工确认状态未知，不能当作 false；inventory_status 缺失/unknown 表示库存未确认，inventory_status=known 且 inventory_remaining 明确时才可判断剩余库存。所有参考价均不得直接写入订单、GMV、成本或收款。',
         channel_id: result.provider,
         channel_label: '奢隐主渠道',
         channels: travelChannelStatuses(),

@@ -310,6 +310,22 @@ GMV / 售价：24300
     }
   }
 
+  for (const query of ['这笔是不是录过了', '帮忙核实下是否已经录入']) {
+    for (const placement of ['prefix', 'suffix']) {
+      for (const travelEnabled of [false, true]) {
+        for (const activeDraft of [null, { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } }]) {
+          const text = placement === 'prefix' ? `${query}\n${pastedOrder}` : `${pastedOrder}\n${query}`;
+          const result = route({ text, travelEnabled, activeDraft });
+          assert.ok(result.intents.includes('business_query'), `${placement} duplicate question "${query}" (travel=${travelEnabled}) must route to business query`);
+          assert.ok(result.toolNames.includes('find_duplicate_orders'), `${placement} "${query}" must expose find_duplicate_orders`);
+          assert.equal(result.orderIntake, false, `${placement} "${query}" must not become a new order`);
+          assert.equal(result.draftIntakeAmbiguous, false, `${placement} "${query}" must not ask to replace a draft before checking duplicates`);
+          assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft', 'search_travel_hotels', 'get_travel_hotel_rates', 'get_travel_hotel_info'], `${placement} "${query}" must not expose draft or travel tools`);
+        }
+      }
+    }
+  }
+
   const activeDraft = { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } };
   const ambiguous = route({ text: pastedOrder, activeDraft, travelEnabled: false });
   assert.equal(ambiguous.draftIntakeAmbiguous, true, 'a full new sheet paste with an active draft must ask before replacing it');
@@ -317,6 +333,7 @@ GMV / 售价：24300
   assert.equal(ambiguous.includeActiveDraft, true);
   const explicitReplacement = route({ text: `新建订单。\n${pastedOrder}`, activeDraft, travelEnabled: false });
   assert.ok(explicitReplacement.toolNames.includes('draft_accounting'), 'an explicit new-order command may replace the active draft');
+  assert.ok(!explicitReplacement.intents.includes('business_query'), 'an explicit new-order command must remain an intake rather than a duplicate query');
   const costEdit = route({ text: '成本改成23000', activeDraft, travelEnabled: false });
   assert.deepEqual(costEdit.intents, ['draft_edit'], 'a short field change must edit the active draft');
   assert.ok(costEdit.toolNames.includes('update_active_draft'));

@@ -122,6 +122,13 @@ export type TravelRate = {
   amount: number;
   isFinalPrice: boolean;
   isOnRequest?: boolean;
+  /**
+   * Supplier inventory, when explicitly returned. Current RollingGo room-rate
+   * responses do not include a room count, so callers must leave this unknown.
+   * `inventoryStatus: 'known'` without an integer remaining count is still unknown.
+   */
+  inventoryStatus?: 'known' | 'unknown';
+  inventoryRemaining?: number;
   roomInfo?: TravelRoomInfo;
   expiresAt?: string;
 };

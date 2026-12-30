@@ -2,6 +2,7 @@ import type { TravelHotel, TravelRate } from './travel-provider.ts';
 
 export const TRAVEL_RAW_PRICE_FEATURE = 'travel.raw_price';
 export const CUSTOMER_TRAVEL_MARKUP_RATE = 0.07;
+export type TravelRatePriceNature = 'channel_cost_reference' | 'customer_reference';
 
 /**
  * Customer-facing travel prices are derived only at the Edge Function
@@ -31,6 +32,51 @@ export function applyCustomerTravelRate<T extends TravelRate>(rate: T): T {
     ...rate,
     amount: customerTravelAmount(rate.amount),
     hotel: applyCustomerTravelHotel(rate.hotel),
+  };
+}
+
+/**
+ * Price nature is decided at the privileged boundary. The browser must never
+ * derive it from an amount or reverse the customer markup to guess cost.
+ */
+export function travelRatePriceBasis(customerPricing: boolean): {
+  price_nature: TravelRatePriceNature;
+  cost_basis_available: boolean;
+} {
+  return {
+    price_nature: customerPricing ? 'customer_reference' : 'channel_cost_reference',
+    cost_basis_available: !customerPricing,
+  };
+}
+
+/**
+ * Serialize a visible rate for the browser and the model. `rate` must already
+ * be in the caller's price view (applyCustomerTravelRate for customer accounts).
+ * Missing supplier fields remain unknown/null so they are never turned into
+ * "false" or "in stock" by the next layer.
+ */
+export function shapeTravelRateResult(rate: TravelRate, customerPricing: boolean) {
+  const inventoryRemaining = typeof rate.inventoryRemaining === 'number'
+    && Number.isInteger(rate.inventoryRemaining)
+    && rate.inventoryRemaining >= 0
+    ? rate.inventoryRemaining
+    : null;
+  const inventoryKnown = rate.inventoryStatus === 'known' && inventoryRemaining !== null;
+  return {
+    rate_plan_id: rate.providerRateId,
+    room_name: rate.roomName,
+    rate_plan_name: rate.ratePlanName,
+    bed_type: rate.bedTypeDescription,
+    average_price: rate.amount,
+    currency: rate.currency,
+    meal_plan: rate.mealPlan,
+    meal_amount: rate.mealAmount,
+    cancel_policy: rate.cancellationPolicy,
+    is_on_request: typeof rate.isOnRequest === 'boolean' ? rate.isOnRequest : null,
+    inventory_status: inventoryKnown ? 'known' : 'unknown',
+    inventory_remaining: inventoryKnown ? inventoryRemaining : null,
+    room_info: rate.roomInfo,
+    ...travelRatePriceBasis(customerPricing),
   };
 }
 

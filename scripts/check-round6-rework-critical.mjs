@@ -1,6 +1,40 @@
 import assert from 'node:assert/strict';
+import { applyCustomerTravelRate, shapeTravelRateResult } from '../supabase/functions/ai-accounting/travel-customer-pricing.ts';
 
 // Round 6 rework critical regressions (R6-01 to R6-03).
+const reworkRawQuoteRate = {
+  providerRateId: 'RP-RECHECK-COST', hotel: { provider: 'rollinggo', providerHotelId: '900001', name: '加价验证酒店', bookingUrl: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=900001' },
+  roomName: '双卧套房', ratePlanName: '含双早', mealPlan: '含双早', cancellationPolicy: '不可取消', currency: 'CNY',
+  amount: 1000, isFinalPrice: false, isOnRequest: false,
+};
+const reworkRawKnownRate = { ...reworkRawQuoteRate, providerRateId: 'RP-RECHECK-RAW', inventoryStatus: 'known', inventoryRemaining: 20 };
+const travelRateResultForTest = (rate, { customerPricing = false, rooms = 1, nights = 1 } = {}) => {
+  const checkIn = '2027-03-11';
+  const checkOut = new Date(Date.parse(`${checkIn}T00:00:00Z`) + nights * 86400000).toISOString().slice(0, 10);
+  return {
+    kind: 'hotel_rate_plans', provider: 'rollinggo', live: true, retrieved_at: '2027-01-01T02:00:00.000Z',
+    hotel_id: '900001', hotel_name: '加价验证酒店', booking_url: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=900001',
+    check_in: checkIn, check_out: checkOut, nights, rooms, guests: 2, children: 0, child_ages: [],
+    channel_id: 'rollinggo', channel_label: '奢隐主渠道', customer_pricing: customerPricing, booking_disabled: customerPricing,
+    channels: [], rates: [rate],
+  };
+};
+const reworkCustomerPricedResult = travelRateResultForTest(shapeTravelRateResult(applyCustomerTravelRate(reworkRawQuoteRate), true), { customerPricing: true });
+const reworkRawPricedResult = travelRateResultForTest(shapeTravelRateResult(reworkRawKnownRate, false));
+const reworkRawMultiResult = travelRateResultForTest(shapeTravelRateResult(reworkRawKnownRate, false), { rooms: 2, nights: 3 });
+const reworkStockUnknownResult = travelRateResultForTest(shapeTravelRateResult(reworkRawQuoteRate, false));
+const reworkRequestUnknownRate = { ...reworkRawQuoteRate };
+delete reworkRequestUnknownRate.isOnRequest;
+const reworkRequestUnknownResult = travelRateResultForTest(shapeTravelRateResult(reworkRequestUnknownRate, false));
+const reworkLegacyPricedResult = {
+  ...reworkCustomerPricedResult,
+  rates: reworkCustomerPricedResult.rates.map(rate => {
+    const legacy = { ...rate };
+    delete legacy.price_nature;
+    delete legacy.cost_basis_available;
+    return legacy;
+  }),
+};
 export async function checkRound6ReworkCritical(page) {
   const r601 = await page.evaluate(async () => {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -278,7 +312,7 @@ export async function checkRound6ReworkCritical(page) {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const saved = { quote: travelQuote, draft: aiDraft, status: byId('aiAccountingStatus').textContent, statusClass: byId('aiAccountingStatus').className };
     const future = travelQuoteDefaultValidUntil();
-    const basePlan = { rate_plan_id: 'RP-REWORK', room_name: '双卧套房', average_price: 1200, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消', is_on_request: false, hotel_id: 'H1', hotel_name: '示例酒店', check_in: '2027-03-11', check_out: '2027-03-13', nights: 2, rooms: 2, retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: assistantConversationId, scope: 'rework' };
+    const basePlan = { rate_plan_id: 'RP-REWORK', room_name: '双卧套房', average_price: 1200, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消', is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 10, hotel_id: 'H1', hotel_name: '示例酒店', check_in: '2027-03-11', check_out: '2027-03-13', nights: 2, rooms: 2, retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: assistantConversationId, scope: 'rework' };
     const out = {};
     try {
       aiDraft = null;
@@ -341,7 +375,7 @@ export async function checkRound6ReworkCritical(page) {
     };
     const out = {};
     const future = travelQuoteDefaultValidUntil();
-    const base = { rate_plan_id: 'RP-FX', room_name: '双卧套房', average_price: 1200, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消', is_on_request: false, hotel_id: 'FX1', hotel_name: '外汇报价酒店', check_in: '2027-03-11', check_out: '2027-03-13', nights: 2, rooms: 2, retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: assistantConversationId, scope: 'fx' };
+    const base = { rate_plan_id: 'RP-FX', room_name: '双卧套房', average_price: 1200, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消', is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 10, hotel_id: 'FX1', hotel_name: '外汇报价酒店', check_in: '2027-03-11', check_out: '2027-03-13', nights: 2, rooms: 2, retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: assistantConversationId, scope: 'fx' };
     try {
       aiDraft = null;
       travelQuote = { plan: base, price: 200, currency: 'USD', validUntil: future, note: '含税参考价' };
@@ -418,6 +452,313 @@ export async function checkRound6ReworkCritical(page) {
   assert.match(r602ForeignDisplay.draftStatus, /币种|换算|汇率|人民币/);
   console.log('R6-02 rework: foreign-currency preview/copy/export/image keep USD and cannot create a CNY draft; profit is never mixed across currencies');
 
+  const r6a = await page.evaluate(async ({ customerResult, rawResult, rawMultiResult, legacyResult }) => {
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const saved = {
+      quote: travelQuote, draft: aiDraft, selection: new Map(travelCompareSelection), conversationId: assistantConversationId,
+      status: byId('aiAccountingStatus').textContent, statusClass: byId('aiAccountingStatus').className,
+      quoteStatus: byId('travelQuoteStatus').textContent, quoteStatusClass: byId('travelQuoteStatus').className,
+      price: byId('travelQuotePrice').value, currency: byId('travelQuoteCurrency').value, validUntil: byId('travelQuoteValidUntil').value, note: byId('travelQuoteNote').value,
+    };
+    const out = {};
+    const container = document.createElement('div');
+    container.id = 'round6-a-cost-fixture';
+    document.body.appendChild(container);
+    const runCase = async (result, price) => {
+      aiDraft = null; travelQuote = null; travelCompareSelection.clear();
+      const dialog = byId('travelQuoteDialog'); if (dialog.open) dialog.close();
+      container.innerHTML = renderAssistantTravelResults([result]);
+      const compare = container.querySelector('[data-compare-travel-rate]');
+      if (!compare) return { missingCompare: true };
+      compare.click(); await sleep(0);
+      const payload = JSON.parse(compare.dataset.comparePayload || '{}');
+      container.querySelector('[data-open-travel-quote]')?.click(); await sleep(0);
+      if (travelQuote) {
+        byId('travelQuotePrice').value = String(price);
+        byId('travelQuotePrice').dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      const current = currentTravelQuoteView();
+      const preview = byId('travelQuotePreview').innerText;
+      const planBefore = travelQuote?.plan ? { ...travelQuote.plan } : null;
+      await createOrderDraftFromTravelQuote(); await sleep(0);
+      const draft = aiDraft ? {
+        gmv: aiDraft.data?.order?.gmv ?? null, cost: aiDraft.data?.order?.cost ?? null, id: aiDraft.id ?? null,
+      } : null;
+      const snapshot = {
+        dialogOpen: byId('travelQuoteDialog').open, payload, planBefore, viewOk: current.ok, costKnown: current.costKnown,
+        inventoryKnown: current.inventoryKnown, preview, draft, status: byId('aiAccountingStatus').textContent, quoteStatus: byId('travelQuoteStatus').textContent,
+      };
+      if (dialog.open) dialog.close();
+      aiDraft = null; travelQuote = null; travelCompareSelection.clear();
+      return snapshot;
+    };
+    try {
+      out.customer = await runCase(customerResult, 1500);
+      out.legacy = await runCase(legacyResult, 1500);
+      out.raw = await runCase(rawResult, 1500);
+      out.rawMulti = await runCase(rawMultiResult, 9000);
+    } finally {
+      container.remove(); travelQuote = saved.quote; aiDraft = saved.draft;
+      travelCompareSelection.clear(); for (const [key, value] of saved.selection) travelCompareSelection.set(key, value);
+      assistantConversationId = saved.conversationId;
+      byId('aiAccountingStatus').textContent = saved.status; byId('aiAccountingStatus').className = saved.statusClass;
+      byId('travelQuoteStatus').textContent = saved.quoteStatus; byId('travelQuoteStatus').className = saved.quoteStatusClass;
+      byId('travelQuotePrice').value = saved.price; byId('travelQuoteCurrency').value = saved.currency;
+      byId('travelQuoteValidUntil').value = saved.validUntil; byId('travelQuoteNote').value = saved.note;
+      byId('travelQuoteDialog')?.close();
+      if (aiDraft) renderAiDraft(); else resetAiDraftUi();
+    }
+    return out;
+  }, { customerResult: reworkCustomerPricedResult, rawResult: reworkRawPricedResult, rawMultiResult: reworkRawMultiResult, legacyResult: reworkLegacyPricedResult });
+
+  assert.equal(r6a.customer.draft, null, 'A: the server-marked customer reference price must not become a draft cost');
+  assert.match(r6a.customer.quoteStatus + r6a.customer.status, /渠道成本|参考价|原价权限|成本核实/, 'A: blocked customer pricing must explain that channel cost must be verified by a permissioned user');
+  assert.equal(r6a.customer.costKnown, false, 'A: a customer-reference plan must not be treated as known channel cost');
+  assert.equal(r6a.customer.planBefore?.average_price, 1070, 'A: the customer-visible 1.07x reference stays intact for display and is not divided back');
+  assert.equal(r6a.customer.planBefore?.price_nature, 'customer_reference', 'A: compare must preserve the server price nature');
+  assert.equal(r6a.customer.planBefore?.cost_basis_available, false);
+  assert.equal(r6a.customer.payload?.price_nature, 'customer_reference', 'A: server price nature must flow through the real comparison button');
+  assert.match(r6a.customer.preview, /库存未确认/, 'B: customer preview must disclose unknown stock');
+  assert.equal(r6a.legacy.draft, null, 'A: a historical plan without a price-source marker must fail closed');
+  assert.match(r6a.legacy.quoteStatus + r6a.legacy.status, /价格来源|渠道成本|参考价|核实/);
+  assert.equal(r6a.raw.draft?.cost, 1000, 'A: a permissioned channel-cost reference still produces the raw 1000 cost');
+  assert.equal(r6a.raw.draft?.gmv, 1500);
+  assert.equal(r6a.raw.draft?.id, null, 'A: creating a quote draft must still not save it');
+  assert.equal(r6a.rawMulti.draft?.cost, 6000, 'A: raw channel cost must multiply by nights and rooms');
+  assert.equal(r6a.rawMulti.draft?.gmv, 9000);
+  console.log('A rework: customer 1.07x reference is preserved but blocked from cost; legacy missing source fails closed; raw 1000 cost and multi-room/night cost remain correct');
+
+  const r6b = await page.evaluate(async ({ rawResult }) => {
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const withTimeout = (promise, label, ms = 3000) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`B timeout: ${label}`)), ms))]);
+    const saved = {
+      conversations: assistantConversations, conversationId: assistantConversationId, messages: assistantMessages, context: assistantContext,
+      pending: assistantPendingAction, materials: assistantMaterials, workspace: assistantWorkspaceAvailable, activeView, from: supabaseClient.from,
+      confirm: window.confirm, quote: travelQuote, draft: aiDraft, selection: new Map(travelCompareSelection), user: currentUser, epoch: sessionEpoch,
+      status: byId('aiAccountingStatus').textContent, statusClass: byId('aiAccountingStatus').className,
+      quoteStatus: byId('travelQuoteStatus').textContent, quoteStatusClass: byId('travelQuoteStatus').className,
+      cache: new Map(assistantConversationCache), composer: new Map(assistantComposerDrafts),
+    };
+    const conversationA = { id: 'life-A', title: '方案 A', status: 'active', summary: '' };
+    const conversationB = { id: 'life-B', title: '方案 B', status: 'active', summary: '' };
+    const messageA = [{ id: 'life-a-msg', role: 'user', content: 'A 旧消息', metadata: {}, created_at: '2027-01-01T00:00:00Z' }];
+    const messageB = [{ id: 'life-b-msg', role: 'user', content: 'B 保留消息', metadata: {}, created_at: '2027-01-01T00:00:00Z' }];
+    const state = { clearCalls: [], deferred: [], discardCalls: [] };
+    const rowsFor = conversationId => conversationId === 'life-B' ? messageB : conversationId === 'life-A' ? messageA : [];
+    const from = table => {
+      const q = { table, conversationId: '', operation: 'select', filters: {} };
+      const chain = {
+        select() { return chain; },
+        eq(column, value) { q.filters[column] = value; if (column === 'conversation_id') q.conversationId = value; return chain; },
+        order() { return chain; }, lt() { return chain; }, gt() { return chain; }, range() { return chain; },
+        in() { return Promise.resolve({ data: [], error: null }); },
+        limit() { return table === 'assistant_messages' ? Promise.resolve({ data: rowsFor(q.conversationId).slice(), error: null }) : chain; },
+        maybeSingle() { return Promise.resolve({ data: null, error: null }); },
+        single() { return Promise.resolve({ data: null, error: null }); },
+        insert() { return Promise.resolve({ data: null, error: null }); },
+        upsert() { return Promise.resolve({ data: null, error: null }); },
+        delete() { q.operation = 'delete'; return chain; },
+        update() { q.operation = 'update'; return chain; },
+        then(resolve, reject) {
+          if (q.operation === 'delete' || q.operation === 'update') {
+            state.clearCalls.push({ table, operation: q.operation, filters: { ...q.filters } });
+            if (table === 'order_intake_drafts') state.discardCalls.push({ ...q.filters });
+            if (table === 'assistant_messages') return new Promise(done => state.deferred.push(() => done({ data: null, error: null }))).then(resolve, reject);
+            return Promise.resolve({ data: null, error: null }).then(resolve, reject);
+          }
+          return Promise.resolve({ data: table === 'assistant_messages' ? rowsFor(q.conversationId).slice() : [], error: null }).then(resolve, reject);
+        },
+      };
+      return chain;
+    };
+    const basePlan = {
+      rate_plan_id: 'RP-LIFE-A', room_name: '双卧套房', average_price: 1200, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消',
+      is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 5,
+      hotel_id: 'LIFE-H', hotel_name: '方案酒店', check_in: '2027-03-11', check_out: '2027-03-12', nights: 1, rooms: 1,
+      retrieved_at: '2027-01-01T02:00:00.000Z', account_id: saved.user.id, scope: 'life',
+    };
+    const entry = (conversationId, ratePlanId, hotelName) => ({ ...basePlan, rate_plan_id: ratePlanId, conversation_id: conversationId, hotel_name: hotelName });
+    const out = {};
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    try {
+      showView('ai'); currentUser = saved.user; sessionEpoch = saved.epoch; window.confirm = () => true;
+      assistantConversations = [conversationA, conversationB]; assistantWorkspaceAvailable = true;
+      assistantConversationId = 'life-A'; assistantMessages = messageA.slice(); assistantContext = {}; assistantPendingAction = null; assistantMaterials = [];
+      travelCompareSelection.clear();
+      const aEntry = entry('life-A', 'RP-LIFE-A', 'A 酒店');
+      const bEntry = entry('life-B', 'RP-LIFE-B', 'B 酒店');
+      travelCompareSelection.set('life-key-A', aEntry);
+      travelCompareSelection.set('life-key-B', bEntry);
+      supabaseClient.from = from;
+      if (byId('travelQuoteDialog').open) byId('travelQuoteDialog').close();
+      travelQuote = null; aiDraft = null;
+      openTravelQuoteDialog(); await sleep(0);
+      out.before = {
+        size: travelCompareSelection.size, quotePlan: travelQuote?.plan?.rate_plan_id || null, dialogOpen: byId('travelQuoteDialog').open,
+      };
+      const clearA = clearAssistantConversation();
+      await sleep(0);
+      await withTimeout(switchAssistantConversation('life-B'), 'switch B');
+      if (byId('travelQuoteDialog').open) byId('travelQuoteDialog').close();
+      travelQuote = null;
+      openTravelQuoteDialog(); await sleep(0);
+      out.beforeClearResolves = { quotePlan: travelQuote?.plan?.rate_plan_id || null, dialogOpen: byId('travelQuoteDialog').open, size: travelCompareSelection.size };
+      for (const release of state.deferred.splice(0)) release();
+      await withTimeout(clearA, 'clear A'); await sleep(20);
+      out.after = {
+        active: assistantConversationId, messages: assistantMessages.map(message => message.content),
+        cacheB: assistantConversationCache.get(assistantCacheKey(currentUser.id, 'life-B'))?.messages?.map(message => message.content) || [],
+        keys: [...travelCompareSelection.keys()], quotePlan: travelQuote?.plan?.rate_plan_id || null, quoteConversation: travelQuote?.plan?.conversation_id || '',
+        dialogOpen: byId('travelQuoteDialog').open, discardCalls: state.discardCalls.map(call => call.conversation_id),
+      };
+      if (byId('travelQuoteDialog').open) byId('travelQuoteDialog').close();
+      travelQuote = null;
+      await withTimeout(switchAssistantConversation('life-A'), 'switch A');
+      assistantMessages = [];
+      container.innerHTML = renderAssistantTravelResults([rawResult]);
+      const compare = container.querySelector('[data-compare-travel-rate]');
+      out.afterReturnA = {
+        selectedForA: [...travelCompareSelection.values()].filter(item => item.conversation_id === 'life-A').length,
+        pressed: compare?.getAttribute('aria-pressed') || '', label: compare?.textContent || '', messages: assistantMessages.map(message => message.content),
+      };
+      openTravelQuoteDialog(); await sleep(0);
+      out.afterReturnA.quotePlan = travelQuote?.plan?.rate_plan_id || null;
+      out.afterReturnA.dialogOpen = byId('travelQuoteDialog').open;
+      out.afterReturnA.status = byId('aiAccountingStatus').textContent;
+    } finally {
+      currentUser = saved.user; sessionEpoch = saved.epoch; window.confirm = saved.confirm; supabaseClient.from = saved.from;
+      assistantConversations = saved.conversations; assistantConversationId = saved.conversationId; assistantMessages = saved.messages;
+      assistantContext = saved.context; assistantPendingAction = saved.pending; assistantMaterials = saved.materials; assistantWorkspaceAvailable = saved.workspace;
+      travelCompareSelection.clear(); for (const [key, value] of saved.selection) travelCompareSelection.set(key, value);
+      travelQuote = saved.quote; aiDraft = saved.draft;
+      assistantConversationCache.clear(); for (const [key, value] of saved.cache) assistantConversationCache.set(key, value);
+      assistantComposerDrafts.clear(); for (const [key, value] of saved.composer) assistantComposerDrafts.set(key, value);
+      byId('aiAccountingStatus').textContent = saved.status; byId('aiAccountingStatus').className = saved.statusClass;
+      byId('travelQuoteStatus').textContent = saved.quoteStatus; byId('travelQuoteStatus').className = saved.quoteStatusClass;
+      byId('travelQuoteDialog')?.close(); container.remove();
+      if (aiDraft) renderAiDraft(); else resetAiDraftUi();
+      renderAssistantConversation(); renderAssistantConversationHistory(); showView(saved.activeView);
+    }
+    return out;
+  }, { rawResult: reworkRawPricedResult });
+
+  assert.equal(r6b.before.quotePlan, 'RP-LIFE-A');
+  assert.equal(r6b.beforeClearResolves.quotePlan, 'RP-LIFE-B', 'B: opening B while A clear is pending must quote B');
+  assert.deepEqual(r6b.after.keys, ['life-key-B'], 'B: clearing A must remove only A comparison entries');
+  assert.equal(r6b.after.quotePlan, 'RP-LIFE-B', 'B: A cleanup must not clear B quote state');
+  assert.equal(r6b.after.quoteConversation, 'life-B');
+  assert.equal(r6b.after.dialogOpen, true, 'B: the open B quote dialog must remain open');
+  assert.deepEqual(r6b.after.messages, ['B 保留消息'], 'B: clearing A must preserve B messages');
+  assert.deepEqual(r6b.after.cacheB, ['B 保留消息']);
+  assert.deepEqual(r6b.after.discardCalls, ['life-A'], 'B: clear still discards only A pending drafts');
+  assert.equal(r6b.afterReturnA.selectedForA, 0, 'B: A selection must stay cleared after returning to A');
+  assert.equal(r6b.afterReturnA.pressed, 'false', 'B: a fresh result in cleared A must render as not selected');
+  assert.doesNotMatch(r6b.afterReturnA.label, /已加入比较/);
+  assert.equal(r6b.afterReturnA.dialogOpen, false, 'B: an old A plan must not be quotable after clear');
+  assert.match(r6b.afterReturnA.status, /没有已选择的报价方案/);
+  assert.deepEqual(r6b.afterReturnA.messages, [], 'B: returning to cleared A must not restore old messages');
+  console.log('B rework: clearing A removes A comparison/quote state, preserves B quote/messages, and old A plans cannot reappear');
+
+  const r6bStock = await page.evaluate(async ({ stockResult, requestUnknownResult }) => {
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const saved = {
+      quote: travelQuote, draft: aiDraft, selection: new Map(travelCompareSelection), conversationId: assistantConversationId,
+      status: byId('aiAccountingStatus').textContent, statusClass: byId('aiAccountingStatus').className,
+      quoteStatus: byId('travelQuoteStatus').textContent, quoteStatusClass: byId('travelQuoteStatus').className,
+      copy: copyAssistantText, createUrl: URL.createObjectURL, anchorClick: HTMLAnchorElement.prototype.click,
+      toBlob: HTMLCanvasElement.prototype.toBlob, fillText: CanvasRenderingContext2D.prototype.fillText,
+      price: byId('travelQuotePrice').value, currency: byId('travelQuoteCurrency').value, validUntil: byId('travelQuoteValidUntil').value, note: byId('travelQuoteNote').value,
+    };
+    const out = {};
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const openCase = async result => {
+      aiDraft = null; travelQuote = null; travelCompareSelection.clear();
+      if (byId('travelQuoteDialog').open) byId('travelQuoteDialog').close();
+      container.innerHTML = renderAssistantTravelResults([result]);
+      container.querySelector('[data-compare-travel-rate]')?.click(); await sleep(0);
+      container.querySelector('[data-open-travel-quote]')?.click(); await sleep(0);
+      byId('travelQuotePrice').value = '1500';
+      byId('travelQuotePrice').dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    try {
+      await openCase(stockResult);
+      const stockView = currentTravelQuoteView();
+      out.stock = {
+        viewOk: stockView.ok, inventoryKnown: stockView.inventoryKnown, onRequestConfirmed: stockView.onRequestConfirmed,
+        preview: byId('travelQuotePreview').innerText, plain: stockView.ok ? travelQuotePlainText(stockView.view) : '',
+      };
+      const copied = [];
+      copyAssistantText = async text => { copied.push(String(text)); return true; };
+      byId('travelQuoteDialog').querySelector('[data-copy-travel-quote]').click(); await sleep(0);
+      out.stock.copy = copied[0] || '';
+      let blob = null, download = '';
+      URL.createObjectURL = value => { blob = value; return 'blob:stock-quote-test'; };
+      HTMLAnchorElement.prototype.click = function click() { download = this.download; };
+      byId('travelQuoteDialog').querySelector('[data-export-travel-quote]').click(); await sleep(0);
+      out.stock.exportText = blob ? await blob.text() : '';
+      out.stock.exportName = download;
+      const drawn = [];
+      CanvasRenderingContext2D.prototype.fillText = function fillText(text, ...rest) {
+        if (this.canvas?.width === 1240) drawn.push(String(text));
+        return saved.fillText.call(this, text, ...rest);
+      };
+      HTMLCanvasElement.prototype.toBlob = function toBlob(callback) { callback(new Blob(['synthetic-stock-png'], { type: 'image/png' })); };
+      blob = null; download = '';
+      byId('travelQuoteDialog').querySelector('[data-download-travel-quote-image]').click(); await sleep(20);
+      out.stock.imageText = drawn.join('\n');
+      out.stock.imageName = download;
+      out.stock.imageBlobType = blob?.type || '';
+      await createOrderDraftFromTravelQuote(); await sleep(0);
+      out.stock.draft = aiDraft ? { cost: aiDraft.data?.order?.cost ?? null, gmv: aiDraft.data?.order?.gmv ?? null } : null;
+      out.stock.status = byId('aiAccountingStatus').textContent;
+
+      await openCase(requestUnknownResult);
+      const requestView = currentTravelQuoteView();
+      out.requestUnknown = {
+        viewOk: requestView.ok, onRequestKnown: requestView.onRequestKnown, onRequestConfirmed: requestView.onRequestConfirmed,
+        preview: byId('travelQuotePreview').innerText, plain: requestView.ok ? travelQuotePlainText(requestView.view) : '',
+      };
+      await createOrderDraftFromTravelQuote(); await sleep(0);
+      out.requestUnknown.draft = aiDraft ? { cost: aiDraft.data?.order?.cost ?? null } : null;
+      out.requestUnknown.status = byId('aiAccountingStatus').textContent;
+    } finally {
+      copyAssistantText = saved.copy; URL.createObjectURL = saved.createUrl; HTMLAnchorElement.prototype.click = saved.anchorClick;
+      HTMLCanvasElement.prototype.toBlob = saved.toBlob; CanvasRenderingContext2D.prototype.fillText = saved.fillText;
+      travelQuote = saved.quote; aiDraft = saved.draft; travelCompareSelection.clear(); for (const [key, value] of saved.selection) travelCompareSelection.set(key, value);
+      assistantConversationId = saved.conversationId;
+      byId('aiAccountingStatus').textContent = saved.status; byId('aiAccountingStatus').className = saved.statusClass;
+      byId('travelQuoteStatus').textContent = saved.quoteStatus; byId('travelQuoteStatus').className = saved.quoteStatusClass;
+      byId('travelQuotePrice').value = saved.price; byId('travelQuoteCurrency').value = saved.currency;
+      byId('travelQuoteValidUntil').value = saved.validUntil; byId('travelQuoteNote').value = saved.note;
+      byId('travelQuoteDialog')?.close(); container.remove();
+      if (aiDraft) renderAiDraft(); else resetAiDraftUi();
+    }
+    return out;
+  }, { stockResult: reworkStockUnknownResult, requestUnknownResult: reworkRequestUnknownResult });
+
+  assert.equal(r6bStock.stock.viewOk, true, 'B: valid pricing can still be presented when stock is unknown');
+  assert.equal(r6bStock.stock.inventoryKnown, false);
+  assert.equal(r6bStock.stock.onRequestConfirmed, true, 'B: explicit is_on_request=false is preserved, separately from stock');
+  assert.match(r6bStock.stock.preview, /库存未确认/, 'B: unknown inventory must show in the preview');
+  assert.match(r6bStock.stock.plain, /库存未确认/, 'B: unknown inventory must show in plain text');
+  assert.match(r6bStock.stock.copy, /库存未确认/, 'B: unknown inventory must survive customer copy');
+  assert.match(r6bStock.stock.exportText, /库存未确认/, 'B: unknown inventory must survive text export');
+  assert.match(r6bStock.stock.imageText, /库存未确认/, 'B: unknown inventory must be drawn into the customer image');
+  assert.match(r6bStock.stock.exportName, /^customer-quote-\d{8}\.txt$/);
+  assert.match(r6bStock.stock.imageName, /^customer-quote-\d{8}\.png$/);
+  assert.equal(r6bStock.stock.imageBlobType, 'image/png');
+  assert.equal(r6bStock.stock.draft, null, 'B: unknown stock must not create an order draft');
+  assert.match(r6bStock.stock.status, /库存未确认/, 'B: draft refusal must identify unknown stock');
+  assert.equal(r6bStock.requestUnknown.viewOk, true);
+  assert.equal(r6bStock.requestUnknown.onRequestConfirmed, false, 'B: a missing is_on_request must never be treated as false');
+  assert.match(r6bStock.requestUnknown.preview, /是否需人工确认尚未返回/, 'B: missing manual-confirmation state must be disclosed');
+  assert.match(r6bStock.requestUnknown.plain, /是否需人工确认尚未返回/);
+  assert.equal(r6bStock.requestUnknown.draft, null, 'B: unknown manual-confirmation state must not create an order draft');
+  assert.match(r6bStock.requestUnknown.status, /人工确认/, 'B: draft refusal must identify the missing manual-confirmation state');
+  console.log('B rework: unknown stock is disclosed in preview/copy/export/image and blocks drafts; explicit false is not inferred from missing is_on_request');
+
   const r603 = await page.evaluate(async () => {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const saved = {
@@ -431,7 +772,7 @@ export async function checkRound6ReworkCritical(page) {
     document.body.appendChild(container);
     try {
       assistantConversationId = 'rework-A';
-      const base = { rate_plan_id: 'RP-SHARED', room_name: '双卧套房', average_price: 1200, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消', is_on_request: false, hotel_id: 'H1', hotel_name: '示例酒店', check_in: '2027-03-11', check_out: '2027-03-13', nights: 2, rooms: 2, retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: 'rework-A', scope: 'base' };
+      const base = { rate_plan_id: 'RP-SHARED', room_name: '双卧套房', average_price: 1200, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消', is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 10, hotel_id: 'H1', hotel_name: '示例酒店', check_in: '2027-03-11', check_out: '2027-03-13', nights: 2, rooms: 2, retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: 'rework-A', scope: 'base' };
       travelCompareSelection.clear();
       travelCompareSelection.set('A', { ...base, rate_plan_id: 'A', account_id: currentUser.id, conversation_id: 'rework-A', hotel_name: 'A 酒店', room_name: 'A 房型', scope: 'A' });
       travelCompareSelection.set('B', { ...base, rate_plan_id: 'B', account_id: currentUser.id, conversation_id: 'rework-A', hotel_name: 'B 酒店', room_name: 'B 房型', scope: 'B' });
@@ -563,7 +904,7 @@ export async function checkRound6ReworkCritical(page) {
       createUrl: URL.createObjectURL, anchorClick: HTMLAnchorElement.prototype.click,
     };
     const out = {};
-    const base = { rate_plan_id: 'RP-EXTRA', room_name: '双卧套房', average_price: 500, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消', is_on_request: false, hotel_id: 'H2', hotel_name: '新报价酒店', check_in: '2027-03-11', check_out: '2027-03-13', nights: 2, rooms: 1, retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: 'rework-A', scope: 'extra' };
+    const base = { rate_plan_id: 'RP-EXTRA', room_name: '双卧套房', average_price: 500, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消', is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 10, hotel_id: 'H2', hotel_name: '新报价酒店', check_in: '2027-03-11', check_out: '2027-03-13', nights: 2, rooms: 1, retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: 'rework-A', scope: 'extra' };
     try {
       assistantConversationId = 'rework-A';
       const future = travelQuoteDefaultValidUntil();

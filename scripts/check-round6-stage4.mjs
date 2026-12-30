@@ -6,11 +6,11 @@ const rateResult = {
   kind: 'hotel_rate_plans', provider: 'rollinggo', live: true, retrieved_at: '2027-01-01T02:00:00.000Z',
   hotel_id: '102906', hotel_name: '杭州西溪示例酒店', booking_url: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=102906',
   check_in: '2027-03-11', check_out: '2027-03-12', nights: 1, rooms: 1,
-  channel_id: 'rollinggo', channel_label: '奢隐主渠道', customer_pricing: true, booking_disabled: false,
+  channel_id: 'rollinggo', channel_label: '奢隐主渠道', customer_pricing: false, booking_disabled: false,
   channels: [{ id: 'rollinggo', label: '奢隐主渠道', kind: 'hotel', state: 'available', enabled: true, reason: '只读参考价', commissionRule: '' }],
   rates: [
-    { rate_plan_id: 'RP_1', room_name: '双卧套房', average_price: 6243, currency: 'CNY', meal_plan: '含双早', cancel_policy: '入住前 1 天可免费取消', is_on_request: false },
-    { rate_plan_id: 'RP_2', room_name: '酒店起价房型', average_price: 2447.33, currency: 'CNY', meal_plan: '无早', cancel_policy: '不可取消', is_on_request: true },
+    { rate_plan_id: 'RP_1', room_name: '双卧套房', average_price: 6243, currency: 'CNY', meal_plan: '含双早', cancel_policy: '入住前 1 天可免费取消', is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 5 },
+    { rate_plan_id: 'RP_2', room_name: '酒店起价房型', average_price: 2447.33, currency: 'CNY', meal_plan: '无早', cancel_policy: '不可取消', is_on_request: true, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'unknown', inventory_remaining: null },
   ],
 };
 

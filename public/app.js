@@ -2425,7 +2425,8 @@ function travelRateCard(rate,bookingUrl,bookingDisabled){
       <h4>${escapeHtml(roomName)}</h4>
       ${!bookingDisabled&&planName&&planName!==roomName?`<small>${escapeHtml(planName)}</small>`:''}
       <p class="travel-rate-sub">${escapeHtml([...sub,roomSize].filter(Boolean).join(' · ')||'餐食与退改以下单页为准')}</p>
-      ${rate?.is_on_request?'<span class="travel-pill warn">需人工确认</span>':''}
+      ${rate?.is_on_request===true?'<span class="travel-pill warn">需人工确认</span>':typeof rate?.is_on_request!=='boolean'?'<span class="travel-pill warn">需确认状态未知</span>':''}
+      ${rate?.inventory_status!=='known'?'<span class="travel-pill warn">库存未确认</span>':''}
     </div>
     <div class="travel-rate-amount"><b>${escapeHtml(priceText)}</b>${Number.isFinite(amount)?'<span> / 晚</span>':''}${travelBookButton(bookingUrl,'查看房型并预订',bookingDisabled)}</div>
   </article>`;
@@ -2466,7 +2467,9 @@ function travelRateComparisonHtml(result,rates){
     const raw=rate.average_price;
     const amount=raw===null||raw===undefined||String(raw).trim()===''?NaN:Number(raw);
     const hasAmount=Number.isFinite(amount)&&amount>0;
-    const meal=[rate.meal_plan,rate.is_on_request?'需人工确认':''].filter(Boolean).join(' · ')||'未返回';
+    const requestLabel=rate.is_on_request===true?'需人工确认':typeof rate.is_on_request!=='boolean'?'需人工确认状态未知':'';
+    const stockLabel=rate.inventory_status==='known'?`剩余 ${Number(rate.inventory_remaining)} 间`:'库存未确认';
+    const meal=[rate.meal_plan,requestLabel].filter(Boolean).join(' · ')||'未返回';
     return [
       channelLabel,rate.room_name||'房型',meal,
       hasAmount?travelMoney(amount,rate.currency):'—',
@@ -2474,7 +2477,7 @@ function travelRateComparisonHtml(result,rates){
       rate.cancel_policy||'未返回',
       '未知（未配置规则）',
       retrieved,
-      rate.is_on_request?'需人工确认，不能当作可订':'参考价，非锁定',
+      `${rate.is_on_request===true?'需人工确认，不能当作可订':typeof rate.is_on_request!=='boolean'?'需人工确认状态未知，不能当作可订':'参考价，非锁定'} · ${stockLabel}`,
     ];
   });
   const table=globalThis.AssistantMarkdown?.tableHtml?globalThis.AssistantMarkdown.tableHtml({
@@ -2497,7 +2500,10 @@ function travelRateComparisonHtml(result,rates){
     const selected=typeof travelCompareSelection!=='undefined'&&travelCompareSelection.has(key);
     const comparePayload=JSON.stringify({rate_plan_id:rate.rate_plan_id||rateKey,room_name:rate.room_name||'',
       average_price:rate.average_price??null,currency:rate.currency||'',meal_plan:rate.meal_plan||'',cancel_policy:rate.cancel_policy||'',
-      is_on_request:Boolean(rate.is_on_request),hotel_id:result.hotel_id||'',hotel_name:result.hotel_name||'',check_in:result.check_in||'',
+      price_nature:rate.price_nature||'',cost_basis_available:rate.cost_basis_available===true,
+      inventory_status:rate.inventory_status||'unknown',inventory_remaining:Number.isInteger(rate.inventory_remaining)?rate.inventory_remaining:null,
+      is_on_request:typeof rate.is_on_request==='boolean'?rate.is_on_request:null,
+      hotel_id:result.hotel_id||'',hotel_name:result.hotel_name||'',check_in:result.check_in||'',
       check_out:result.check_out||'',nights,rooms,guests:result.guests??null,children:result.children??null,child_ages:Array.isArray(result.child_ages)?result.child_ages:[],
       meal_type_filter:result.meal_type_filter??null,cancelable_filter:result.cancelable_filter??null,room_keyword_filter:result.room_keyword_filter??null,
       retrieved_at:result.retrieved_at||'',channel_label:channelLabel,account_id:accountId,conversation_id:conversationId,scope});
@@ -2521,6 +2527,21 @@ function travelQuoteCurrentCandidates(){
   const accountId=currentUser?.id||'',conversationId=assistantConversationId||'';
   return [...travelCompareSelection.entries()].map(([key,entry])=>({key,...(entry||{})})).filter(entry=>entry.account_id===accountId&&entry.conversation_id===conversationId);
 }
+function clearTravelQuoteStateForConversation(userId,conversationId){
+  if(!userId||!conversationId)return {selectionRemoved:false,quoteRemoved:false};
+  const matches=(entry,entryUserId,entryConversationId)=>entry&&entry.account_id===userId&&String(entry.conversation_id||'')===String(conversationId);
+  let selectionRemoved=false,hadCandidates=false;
+  for(const [key,entry] of [...travelCompareSelection.entries()]){
+    if(matches(entry,userId,conversationId)){hadCandidates=true;travelCompareSelection.delete(key);selectionRemoved=true;}
+  }
+  const quoteRemoved=matches(travelQuote?.plan,userId,conversationId);
+  const onTarget=String(assistantConversationId||'')===String(conversationId);
+  if(quoteRemoved){travelQuote=null;byId('travelQuoteDialog')?.close();}
+  if(onTarget&&(quoteRemoved||(hadCandidates&&!travelQuoteCurrentCandidates().length))){
+    const picker=byId('travelQuotePicker');if(picker){picker.hidden=true;picker.innerHTML='';}
+  }
+  return {selectionRemoved,quoteRemoved};
+}
 function ensureTravelQuoteCurrencyOption(code){
   const select=byId('travelQuoteCurrency');if(!select||!code)return;
   if(![...select.options].some(option=>option.value===code)){const option=document.createElement('option');option.value=code;option.textContent=code;select.appendChild(option);}
@@ -2542,11 +2563,20 @@ function currentTravelQuoteView(){
   if(Date.now()-retrievedMs>24*60*60*1000)return {ok:false,error:'供应商查价时间已超过 24 小时，请重新查价，不能仅延长报价有效期'};
   const total=Math.round(price*100)/100;
   if(!(total>0))return {ok:false,error:'对客总价必须大于 0'};
-  const average=Number(plan.average_price),costKnown=Number.isFinite(average)&&average>0;
-  const notes=[plan.is_on_request?'该房型需人工确认，价格与库存以最终确认为准。':'',!costKnown?'价格信息待复核，请重新查价确认。':''].filter(Boolean).join(' ');
-  return {ok:true,costKnown,view:{
+  const average=Number(plan.average_price),costBasisAvailable=plan.price_nature==='channel_cost_reference'&&plan.cost_basis_available===true;
+  const costKnown=costBasisAvailable&&Number.isFinite(average)&&average>0;
+  const rooms=Number(plan.rooms)||1;
+  const inventoryKnown=plan.inventory_status==='known'&&Number.isInteger(plan.inventory_remaining)&&plan.inventory_remaining>=0;
+  const inventoryEnough=inventoryKnown&&plan.inventory_remaining>=rooms;
+  const onRequestKnown=typeof plan.is_on_request==='boolean',onRequestConfirmed=onRequestKnown&&plan.is_on_request===false;
+  const notes=[
+    plan.is_on_request===true?'该房型需人工确认，价格与库存以最终确认为准。':!onRequestKnown?'该房型是否需人工确认尚未返回，价格与库存以最终确认为准。':'',
+    !inventoryKnown?'库存未确认，剩余库存与可订状态以最终确认为准。':!inventoryEnough?`当前返回的剩余库存不足以覆盖 ${rooms} 间，请重新查价或减少间数。`:'',
+    !costKnown?'价格为参考价，最终以确认为准。':'',
+  ].filter(Boolean).join(' ');
+  return {ok:true,costKnown,costBasisAvailable,inventoryKnown,inventoryEnough,onRequestKnown,onRequestConfirmed,view:{
     hotel_name:String(plan.hotel_name||'酒店待确认'),room_name:String(plan.room_name||'房型待确认'),
-    check_in:checkIn,check_out:checkOut,nights:Number(plan.nights)||travelNightCount(plan),rooms:Number(plan.rooms)||1,
+    check_in:checkIn,check_out:checkOut,nights:Number(plan.nights)||travelNightCount(plan),rooms,
     meal_plan:String(plan.meal_plan||'以确认单为准'),cancel_policy:String(plan.cancel_policy||'以确认单为准'),
     total,currency,valid_until:String(travelQuote.validUntil),query_time:String(plan.retrieved_at||''),
     note:String(travelQuote.note||'').trim().slice(0,160),generated_at:chinaToday(),availability_note:notes,
@@ -2603,7 +2633,7 @@ function showTravelQuotePicker(candidates){
     const currency=travelQuoteCurrency(entry.currency)||'币种待确认',retrieved=travelTime(entry.retrieved_at)||entry.retrieved_at||'查价时间未知';
     return `<button type="button" class="travel-quote-choice" data-select-travel-quote="${escapeHtml(entry.key)}">
       <strong>${escapeHtml(entry.hotel_name||'酒店待确认')} · ${escapeHtml(entry.room_name||'房型待确认')}</strong>
-      <span>${escapeHtml(entry.check_in||'')} 至 ${escapeHtml(entry.check_out||'')} · ${Number(entry.rooms)||1} 间 ${Number(entry.nights)||1} 晚 · 餐食 ${escapeHtml(entry.meal_plan||'以确认单为准')} · 取消 ${escapeHtml(entry.cancel_policy||'以确认单为准')} · ${escapeHtml(currency)} · 查价 ${escapeHtml(retrieved)}</span>
+      <span>${escapeHtml(entry.check_in||'')} 至 ${escapeHtml(entry.check_out||'')} · ${Number(entry.rooms)||1} 间 ${Number(entry.nights)||1} 晚 · 餐食 ${escapeHtml(entry.meal_plan||'以确认单为准')} · 取消 ${escapeHtml(entry.cancel_policy||'以确认单为准')} · 需确认 ${entry.is_on_request===true?'是':entry.is_on_request===false?'否':'未知'} · 库存 ${entry.inventory_status==='known'?`${Number(entry.inventory_remaining)} 间`:'未确认'} · ${escapeHtml(currency)} · 查价 ${escapeHtml(retrieved)}</span>
     </button>`;
   }).join('');
   if(status){status.textContent='多选时必须明确选择一个方案，不能默认取第一项。';status.className='ai-status';}
@@ -2689,8 +2719,12 @@ async function createOrderDraftFromTravelQuote(){
   if(costCurrency!==view.currency){fail(`对客报价币种 ${view.currency} 与渠道成本币种 ${costCurrency} 不一致，未核算前不能转单。`);return false;}
   const ledgerCurrency='CNY';
   if(view.currency!==ledgerCurrency){fail(`当前账本仅支持 ${ledgerCurrency}；${view.currency} 报价须先完成汇率换算并再次确认，系统不会自动换算或改写币种。`);return false;}
+  if(plan.price_nature!=='channel_cost_reference'||plan.cost_basis_available!==true){fail('当前方案显示的是对客参考价，没有可核实的渠道成本，不能作为订单成本转单。请由具备原价查看权限的人员核实渠道成本后再建单。');return false;}
   if(!current.costKnown){fail('渠道成本价未返回，不能生成订单草稿；请重新查价。');return false;}
-  if(plan.is_on_request){fail('该房型需人工确认，不能直接转录为已确认订单草稿；请先重新查价确认。');return false;}
+  if(plan.is_on_request===true){fail('该房型需人工确认，不能直接转录为已确认订单草稿；请先重新查价确认。');return false;}
+  if(!current.onRequestConfirmed){fail('该房型是否需人工确认尚未返回，不能直接转录为订单草稿；请先重新查价确认。');return false;}
+  if(!current.inventoryKnown){fail('库存未确认，不能直接转录为订单草稿；请先重新查价并向供应商确认剩余库存。');return false;}
+  if(!current.inventoryEnough){fail(`当前返回的剩余库存 ${plan.inventory_remaining} 间不足以覆盖 ${view.rooms} 间，请重新查价或减少间数后再转单。`);return false;}
   const snapshot=travelQuote,checkoutKey=assistantCacheKey(currentUser?.id||'',snapshot.plan.conversation_id||''),clearVersion=currentAssistantClearVersion(checkoutKey);
   if(aiDraft){
     if(!window.confirm('当前对话已有待确认草稿。继续会用此报价替换当前草稿，并放弃原待确认草稿；是否继续？'))return false;
@@ -3309,6 +3343,7 @@ async function clearAssistantConversation(){
     if(stillOnTarget()){const status=byId('aiAccountingStatus');if(status){status.textContent=`清空失败：${failure.message||failure}`;status.className='ai-status error';}}
     return false;
   }
+  clearTravelQuoteStateForConversation(userId,conversationId);
   const discardResult=await discardPendingOrderDraftsForConversation(conversationId,userId);
   if(!discardResult.ok){
     if(stillOnTarget()){const status=byId('aiAccountingStatus');if(status){status.textContent=`消息已清空，但当前 AI 草稿放弃失败：${discardResult.error?.message||discardResult.error||'请重试'}`;status.className='ai-status error';}}

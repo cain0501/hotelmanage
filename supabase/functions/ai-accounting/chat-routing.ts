@@ -90,7 +90,7 @@ const BATCH_ACTION = /(统一|批量|替换|批改)/i;
 const ORDER_SPECIFIC = /(已有订单|原有订单|台账|所有订单|全部订单)/i;
 const DATA_CHANGE_FIELD = /(订单|渠道|供应商|酒店|航司|城市|航线|预订人|客户|付款平台|确认号|票号|状态|日期|金额|房间数|晚数|备注|取消政策|付款截止)/i;
 const STRONG_QUERY = /(未付款|未收款|待收款|待付款|待返佣|待开票|重复订单|查重|查重复|订单详情|订单列表|订单数|订单量|已收款订单|已付款订单|已开票订单|未开票订单|已确认订单|待确认订单|已取消订单|GMV|gmv|利润|毛利|营收|营业额|房晚|佣金|其它收入|其他收入|支出|应收|应付|欠款|排名|报表|流水|业绩)/i;
-const DUPLICATE_QUERY = /(查重|查重复|查一下.{0,12}重复|有没有.{0,6}重复|是否.{0,6}重复|订单.{0,6}重复|重复订单|重复预订|重复录入|重复的.{0,4}(?:订单|预订)|同一订单|同一笔订单|撞单)/i;
+const DUPLICATE_QUERY = /(查重|查重复|查一下.{0,12}重复|有没有.{0,6}重复|是否.{0,6}重复|订单.{0,6}重复|重复订单|重复预订|重复录入|重复的.{0,4}(?:订单|预订)|同一订单|同一笔订单|撞单|(?:这笔|该笔|此单|这个订单|这份订单|订单).{0,12}(?:是不是|是否|有没有).{0,10}(?:已经)?(?:录过|录入|录了|登记过|登记|入账|记过|记入)|(?:核实|核对|确认|检查|查询|查).{0,16}(?:是否|是不是|有没有).{0,10}(?:已经)?(?:录入|录过|录了|登记过|登记|入账|记过|重复)|(?:是否|是不是).{0,8}(?:已经)?(?:录入|录过|登记过|入账))/i;
 const TIME_TERMS = /(本月|上月|这个月|上个月|今天|昨天|本周|上周|今年|去年|\d{4}年|\d{1,2}月|本季度|上季度|本年度|上年度)/i;
 const QUERY_ACTION = /(查|查询|看一下|看看|统计|汇总|算一下|算出|列表|明细|报表|多少|多少钱|几笔|数量|排名|情况|怎么样)/i;
 const BUSINESS_NOUN = /(订单|客户|供应商|预订人|房间|房态?|付款|收款|发票|佣金|返佣|收入|支出|成本|价格|利润|租金)/i;
@@ -196,7 +196,7 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   const orderIntake = orderFieldCount >= 3 && !queryRequest && !draftIntakeAmbiguous;
   const activeDraftAssignment = Boolean(activeDraft) && !queryRequest && ORDER_FIELD_ASSIGNMENT.test(normalized);
   const activeDraftSupplement = Boolean(activeDraft) && activeDraftAssignment && !queryRequest && !explicitBatch && !explicitNewOrder && !draftIntakeAmbiguous;
-  const accountingRequest = accountingStrong || (accountingFact && !queryContext) || (orderIntake && !activeDraftSupplement);
+  const accountingRequest = (accountingStrong && !strongQuery) || (accountingFact && !queryContext) || (orderIntake && !activeDraftSupplement);
   const dataChangeCommand = explicitBatch
     || (ORDER_SPECIFIC.test(normalized) && EDIT_WORDS.test(dataChangeText))
     || (!activeDraft && EDIT_WORDS.test(dataChangeText) && DATA_CHANGE_FIELD.test(normalized));

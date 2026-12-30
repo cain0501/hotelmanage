@@ -434,20 +434,21 @@ export class RollingGoTravelProvider implements TravelProvider {
     if (nights === null) throw new Error('入住或退房日期格式无效，应为 YYYY-MM-DD');
     if (nights < 1 || nights > 30) throw new Error('入住晚数需在 1-30 之间');
 
-    const args: Rec = {
-      dateParam: { checkInDate: checkIn, checkOutDate: checkOut },
-      occupancyParam: {
-        roomCount: clampInt(request.rooms, 1, 1, 10),
-        adultCount: clampInt(request.guests, 2, 1, 10),
-        childCount: clampInt(request.children, 0, 0, 8),
-      },
+    const occupancyParam: Rec = {
+      roomCount: clampInt(request.rooms, 1, 1, 10),
+      adultCount: clampInt(request.guests, 2, 1, 10),
+      childCount: clampInt(request.children, 0, 0, 8),
     };
     if (Array.isArray(request.childAges) && request.childAges.length) {
-      args.occupancyParam.childAges = request.childAges
+      occupancyParam.childAges = request.childAges
         .map(value => clampInt(value, -1, 0, 17))
         .filter(value => value >= 0)
         .slice(0, 8);
     }
+    const args: Rec = {
+      dateParam: { checkInDate: checkIn, checkOutDate: checkOut },
+      occupancyParam,
+    };
     if (this.international && request.currency) {
       args.localeParam = { language: 'zh', currency: request.currency };
     }
@@ -508,15 +509,16 @@ export class RollingGoTravelProvider implements TravelProvider {
     try {
       const toolResult = await this.callTool('getHotelSearchTags', {});
       const payload = assertBusinessSuccess(extractToolPayload(toolResult));
-      const tags = Array.isArray(payload.tags)
-        ? payload.tags.filter(isRecord).map((item) => ({
+      const payloadRecord = isRecord(payload) ? payload : {};
+      const tags = Array.isArray(payloadRecord.tags)
+        ? payloadRecord.tags.filter(isRecord).map((item) => ({
             name: asString(item.name) || '',
             category: asString(item.category),
           })).filter((item) => item.name)
         : [];
-      const usage = isRecord(payload.usageGuide) ? {
-        tagUsage: asString(payload.usageGuide.tagUsage),
-        exampleRequest: asString(payload.usageGuide.exampleRequest),
+      const usage = isRecord(payloadRecord.usageGuide) ? {
+        tagUsage: asString(payloadRecord.usageGuide.tagUsage),
+        exampleRequest: asString(payloadRecord.usageGuide.exampleRequest),
       } : undefined;
       return {
         ok: true,
