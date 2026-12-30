@@ -141,6 +141,7 @@ let pendingImport = null;
 const pendingPaymentOperations = new Map();
 
 const byId = id => document.getElementById(id);
+function round6PerfMark(name){try{performance.mark(`r6:${name}`);}catch{}}
 const materialEmailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const materialMobilePattern = /(?:\+?86[\s-]?)?1[3-9]\d{9}/g;
 const materialLandlinePattern = /(?:\+?\d{1,3}[\s-]?)?0\d{2,3}[\s-]?\d{7,8}(?:[\s-]?(?:转|ext\.?)[\s-]?\d{1,6})?/gi;
@@ -954,6 +955,7 @@ async function loadCloudData({ allowMigration=true, silent=false }={}) {
     }
     firstScreenPreview=null;
     cloudReady = true;
+    round6PerfMark('summary-ready');
     saveLocalOrders(); saveLocalOtherIncomes();
     setSyncStatus(`云端数据 · ${orders.length} 笔订单`, 'synced');
     renderAll();
@@ -980,10 +982,12 @@ async function loadFirstScreenPreview(userId,epoch){
     if(!isSessionCurrent(userId,epoch)||cloudReady)return;
     firstScreenPreview={userId,epoch,today,until,orders:(data||[]).map(rowToOrder).filter(order=>!isFailedOrder(order)),loadedAt:Date.now(),error:''};
     if(activeView==='home')journal.renderHome();
+    round6PerfMark('first-data');
   }catch(error){
     if(!isSessionCurrent(userId,epoch)||cloudReady)return;
     firstScreenPreview={userId,epoch,today,until,orders:[],loadedAt:Date.now(),error:error?.message||'近期预订读取失败'};
     if(activeView==='home')journal.renderHome();
+    round6PerfMark('first-data');
   }
 }
 function applyRealtimeOrderChange(payload, context = null) {
@@ -1154,6 +1158,7 @@ async function handleSession(session, authEvent='') {
     return;
   }
   const sessionKey=session?.user?.id||'guest';if(sessionKey===lastHandledSessionKey)return;lastHandledSessionKey=sessionKey;
+  round6PerfMark('identity-start');
   sessionEpoch+=1;
   clearSessionScopedState();
   orders=[];otherIncomes=[];ledgerTransactions=[];ledgerAvailable=false;ledgerDataMode='legacy';ledgerDataMessage='';qualityActions={};qualityActionsCloudAvailable=false;
@@ -1177,6 +1182,7 @@ async function handleSession(session, authEvent='') {
       showApprovalUI(true);
       return;
     }
+    round6PerfMark('identity-ready');
     if(canFeature('dashboard.view'))showView('home');
     else byId('homeView').textContent='正在加载可用功能…';
     showApprovalUI(false); setSyncStatus('正在读取云端数据…', 'syncing');
@@ -1190,6 +1196,7 @@ async function handleSession(session, authEvent='') {
     startAccountStatusMonitor();
     applyFeatureVisibility();
     if(!canFeature('dashboard.view')){const fallback=Object.entries(featureForView).find(([view,feature])=>view!=='admin'&&canFeature(feature));if(fallback)showView(fallback[0]);}
+    round6PerfMark('full-ready');
   } catch (error) { if(!isSessionCurrent(runUserId,runEpoch))return; cloudReady=false; setSyncStatus(`云端连接失败：${error.message}`, 'sync-error'); window.alert(`云端数据库还未准备好或连接失败：${error.message}\n\n请先完成最新的多用户权限迁移。`); renderAll(); }
 }
 async function signIn() {
