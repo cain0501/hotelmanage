@@ -23,7 +23,7 @@ export function structuredLabelKey(value: unknown): string {
 }
 
 const STRUCTURED_ORDER_LABELS = new Set(STRUCTURED_ORDER_LABEL_LIST.map(structuredLabelKey));
-const STRUCTURED_ORDER_LINE = /^[ \t]*(?:\d+[.、)]\s*|[-*•]\s*)?([^:\n]{1,42}?)\s*:\s*(.*)$/gm;
+const STRUCTURED_ORDER_LINE = /^[ \t]*(?:\d+[.、)][ \t]*|[-*•][ \t]*)?([^:\r\n]{1,42}?)[ \t]*:[ \t]*(.*)$/gm;
 
 export function splitOrderFieldSheet(normalized: string) {
   const fields: Array<{ key: string; label: string; value: string }> = [];

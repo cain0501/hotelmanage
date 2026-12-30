@@ -254,6 +254,15 @@ const draftOrderArgs = {
     check_out_date: '2027-01-10', rooms: 3, nights: 6, gmv: 24300, cost: 22667, guest_names: '甲、乙、丙',
   },
 };
+// Independent fixed table of the historical material read-only phrasings.
+const ESTABLISHED_READ_ONLY_PHRASES = [
+  '只读', '仅分析', '只分析', '只做分析',
+  '先不建单', '不要建单', '不用建单', '别建单',
+  '不要生成草稿', '别生成草稿', '不生成草稿', '先不要生成草稿', '暂不生成草稿',
+  '先不录入', '不要录入', '先不要录入',
+  '暂不保存', '先不保存', '不用保存', '不要保存',
+  '仅识别', '只识别', '只核对', '仅核对', '只查重', '仅查重', '先查重',
+];
 
 const cases = [];
 
@@ -572,14 +581,7 @@ for (const prefix of ['新增前先查重，不要录入', '这单录过吗']) {
   const failures = [];
   const check = (condition, label) => { if (!condition) failures.push(label); };
   // Independent fixed table: do not derive these from the implementation regex.
-  const establishedReadOnly = [
-    '只读', '仅分析', '只分析', '只做分析',
-    '先不建单', '不要建单', '不用建单', '别建单',
-    '不要生成草稿', '别生成草稿', '不生成草稿', '先不要生成草稿', '暂不生成草稿',
-    '先不录入', '不要录入', '先不要录入',
-    '暂不保存', '先不保存', '不用保存', '不要保存',
-    '仅识别', '只识别', '只核对', '仅核对', '只查重', '仅查重', '先查重',
-  ];
+  const establishedReadOnly = ESTABLISHED_READ_ONLY_PHRASES;
   assert.equal(establishedReadOnly.length, 27, 'the fixed historical read-only table must keep all 27 literal phrasings');
   const rows = [
     ...establishedReadOnly.map(text => ({ text, allowDraft: false, queryTool: 'find_duplicate_orders' })),
@@ -714,6 +716,114 @@ for (const prefix of ['新增前先查重，不要录入', '这单录过吗']) {
   }
   assert.deepEqual(failures, [], failures.join('\n'));
   console.log('Recheck-4: all 27 historical read-only phrasings plus combined directives use one shared decision across routing, dispatch, text fallback, attachment fallback, material quick action, existing drafts and persistence; normal new-order and active-draft update controls still pass');
+}
+
+// Recheck-5: an empty field at the end of a field sheet must end at its own
+// line. It must never swallow the next user instruction before read-only
+// classification, including with CRLF or an ASCII colon.
+{
+  const failures = [];
+  const check = (condition, label) => { if (!condition) failures.push(label); };
+  const runRefusal = async (text, modelMode) => {
+    const state = baseState();
+    const result = await runScenario({
+      state, body: baseBody(text, null),
+      toolCalls: modelMode === 'propose-draft' ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+      finalAnswer: '收到，暂不生成草稿。',
+    });
+    return { state, result };
+  };
+  const expectNoDraft = (state, result, label, modelMode) => {
+    check(result.body.data.draft === null, `${label}: must not return a draft`);
+    check(!state.writes.some(write => write.table === 'order_intake_drafts' && ['insert', 'update'].includes(write.operation)), `${label}: must not write order_intake_drafts`);
+    check(!toolNames(state.modelRequests[0]).includes('draft_accounting'), `${label}: must not expose draft_accounting`);
+    check(!state.rpcCalls.some(call => ['save_order_with_ledger', 'commit_import_batch'].includes(call.name)), `${label}: must not call order/ledger write RPC`);
+    if (modelMode === 'propose-draft') check(result.body.tool_calls[0]?.status === 'failed', `${label}: model draft attempt must fail`);
+  };
+  const expectAllowedDraft = (state, result, label) => {
+    check(Boolean(result.body.data.draft), `${label}: allowed flow must return a draft`);
+    check(state.writes.some(write => write.table === 'order_intake_drafts' && write.operation === 'insert' && write.status === 'pending'), `${label}: allowed flow must insert one pending draft`);
+  };
+
+  for (const instruction of ESTABLISHED_READ_ONLY_PHRASES) {
+    for (const eol of ['\n', '\r\n']) {
+      for (const modelMode of ['no-tool', 'propose-draft']) {
+        const text = `${routingSheet}${eol}备注：${eol}${instruction}`;
+        const { state, result } = await runRefusal(text, modelMode);
+        expectNoDraft(state, result, `empty remark (${eol === '\r\n' ? 'CRLF' : 'LF'}) "${instruction}" / ${modelMode}`, modelMode);
+      }
+    }
+  }
+
+  // Colon styles, line endings, and other empty labels must all terminate at
+  // the field line rather than consume the instruction on the following line.
+  const emptyFieldVariants = ['备注:', '入住人：', '入住人:', '供应商：', '供应商:', '订单备注：', '订单备注:'];
+  const representativeInstructions = ['只读', '仅核对', '这单录过吗'];
+  for (const emptyField of emptyFieldVariants) {
+    for (const eol of ['\n', '\r\n']) {
+      for (const instruction of representativeInstructions) {
+        for (const modelMode of ['no-tool', 'propose-draft']) {
+          const text = `${routingSheet}${eol}${emptyField}${eol}${instruction}`;
+          const { state, result } = await runRefusal(text, modelMode);
+          expectNoDraft(state, result, `empty field "${emptyField}" (${eol === '\r\n' ? 'CRLF' : 'LF'}) "${instruction}" / ${modelMode}`, modelMode);
+        }
+      }
+    }
+  }
+
+  for (const modelMode of ['no-tool', 'propose-draft']) {
+    // A refusal phrase inside a field value is data, not a top-level instruction.
+    {
+      const state = baseState();
+      const result = await runScenario({
+        state, body: baseBody(`${routingSheet}\n备注：不要生成草稿`, null),
+        toolCalls: modelMode === 'propose-draft' ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+        finalAnswer: '收到，暂不生成草稿。',
+      });
+      expectAllowedDraft(state, result, `remark field value "不要生成草稿" / ${modelMode}`);
+    }
+    // Empty field followed by an ordinary explicit new-order instruction.
+    for (const eol of ['\n', '\r\n']) {
+      const state = baseState();
+      const result = await runScenario({
+        state, body: baseBody(`${routingSheet}${eol}备注：${eol}新增订单，GMV 见下方`, null),
+        toolCalls: modelMode === 'propose-draft' ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+        finalAnswer: '收到。',
+      });
+      expectAllowedDraft(state, result, `empty remark then allowed new order (${eol === '\r\n' ? 'CRLF' : 'LF'}) / ${modelMode}`);
+    }
+    // A pure paste with an empty trailing field still behaves as a new order.
+    {
+      const state = baseState();
+      const result = await runScenario({
+        state, body: baseBody(`${routingSheet}\n备注：`, null),
+        toolCalls: modelMode === 'propose-draft' ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+        finalAnswer: '收到。',
+      });
+      expectAllowedDraft(state, result, `pure paste with empty trailing field / ${modelMode}`);
+    }
+  }
+
+  // An existing-draft supplement must still be recognized after an empty field.
+  for (const eol of ['\n', '\r\n']) {
+    const controlDraft = {
+      id: `empty-field-control-${eol === '\r\n' ? 'crlf' : 'lf'}`, user_id: 'user-a', conversation_id: 'conv-round6', status: 'pending', intent: 'order',
+      normalized_payload: { intent: 'order', order: { supplier: '旧酒店', gmv: 777, cost: 500 } },
+      source_material_names: [], expires_at: '2099-01-01T00:00:00.000Z', updated_at: '2027-01-01T00:00:00.000Z',
+    };
+    const state = baseState({ drafts: [controlDraft] });
+    const result = await runScenario({
+      state, body: baseBody(`备注：${eol}入住人：${eol}供应商：${eol}酒店改成新酒店`, null),
+      toolCalls: [{ name: 'update_active_draft', arguments: { changes: { supplier: '新酒店' } } }],
+      finalAnswer: '已更新当前草稿。',
+    });
+    const label = `empty remark then active-draft supplement (${eol === '\r\n' ? 'CRLF' : 'LF'})`;
+    check(result.body.tool_calls[0]?.status === 'completed', `${label}: supplement must execute`);
+    check(state.writes.some(write => write.table === 'order_intake_drafts' && write.operation === 'update'), `${label}: supplement must persist the update`);
+    check(state.drafts[0]?.normalized_payload?.order?.supplier === '新酒店', `${label}: supplement must modify the existing draft`);
+  }
+  assert.deepEqual(failures, [], failures.join('\n'));
+  console.log('Recheck-5: empty field lines no longer consume the next instruction; 27 phrasings with LF/CRLF, Chinese/ASCII colons, other empty fields, both model behaviours, field-value control, allowed new-order controls and active-draft supplement all pass');
 }
 
 assert.equal(cases.length, 6);
