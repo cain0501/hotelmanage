@@ -247,7 +247,7 @@
 ## 第六轮复审返工（R6-01 至 R6-07）
 
 - 复审依据：`origin/main` 的 `953096b docs: 第六轮独立复审和七项返工验收`，即 `docs/round6-review.md`；本地 UTF-16 副本 `E:\hotelmanage-round6-evidence-20261230-2346\round6-review-origin-main.txt`。复审原结论为“暂不通过”，本分支按 R6-01 至 R6-07 逐项返工。
-- 起止范围：`1cb57ff`（阶段 5）→ `b4bdfba`（本次返工，包含本记录）。后续复审若继续返工，应在本节追加新提交，不覆盖以下证据。
+- 起止范围：`1cb57ff`（阶段 5）→ 本轮返工交付。全部代码与测试在实现提交 `b6175ed` 中；其后的提交仅补充本交付记录，最终 HEAD 以交付回复和 `git log` 为准。后续复审若继续返工，应在本节追加新提交，不覆盖以下证据。
 - 返工分支：`round6-execution`。未 push、未部署、未调用真实模型或新增付费渠道、未操作生产库。
 - 返工后的前端缓存版本：`app.js?v=20261230-133`、`hotels.js?v=123`、`ai-workbench.css?v=20261230-123`。`journal.js` 本轮未改，保持 `122`。
 - 修改文件：`public/app.js`、`public/hotels.js`、`public/index.html`、`public/ai-workbench.css`、`scripts/check-round2-browser.mjs`、`scripts/check-round6-stage1.mjs`、`scripts/check-round6-stage4.mjs`、`scripts/check-round6-rework-critical.mjs`（新增）、`supabase/functions/ai-accounting/chat-routing.ts`、`travel-channels.ts`、`travel-provider.ts`、`rollinggo-provider.ts`、`index.ts`、`business-context.ts`（新增）、`tests/chat-routing-regression.mjs`、`tests/round6-concurrency-cover-regression.mjs`、`tests/round6-travel-channels-regression.mjs`、`tests/round6-travel-comparison-regression.mjs`、`tests/round6-business-context-regression.mjs`、`tests/round6-business-context-server-regression.mjs`（新增），以及同步缓存版本断言的 5 个既有测试。
