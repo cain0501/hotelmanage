@@ -20,7 +20,7 @@ functionSource = functionSource
   .replace('const rules: string[] = [];', 'const rules = [];');
 
 const buildChatPrompt = new Function(
-  "const travelSearchEnabled = true; const travelPromptRules = ['TRAVEL_RULE_1', 'TRAVEL_RULE_2']; const travelCustomerPromptRules = ['CUSTOMER_TRAVEL_RULE_1', 'CUSTOMER_TRAVEL_RULE_2'];\n"
+  "const travelSearchEnabled = true; const travelChannelQueryEnabled = true; const travelPromptRules = ['TRAVEL_RULE_1', 'TRAVEL_RULE_2']; const travelCustomerPromptRules = ['CUSTOMER_TRAVEL_RULE_1', 'CUSTOMER_TRAVEL_RULE_2']; const travelComparisonBaseRules = ['COMPARE_RULE_1']; const travelComparisonBookingRule = 'COMPARE_BOOKING_RULE'; const travelComparisonCustomerRule = 'COMPARE_CUSTOMER_RULE';\n"
   + `${functionSource}\nreturn chatPrompt;`,
 )();
 
@@ -29,6 +29,7 @@ const ALL_TOOLS = [
   'find_supplier_payables', 'find_commission_outstanding', 'find_invoice_issues',
   'find_duplicate_orders', 'search_other_income', 'search_knowledge', 'draft_memory',
   'draft_accounting', 'get_travel_hotel_tags', 'search_travel_hotels', 'get_travel_hotel_info', 'get_travel_hotel_rates',
+  'compare_travel_hotels', 'search_travel_flights', 'search_travel_activities',
   'get_active_draft', 'update_active_draft', 'discard_active_draft',
 ];
 const promptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ availableToolNames: ALL_TOOLS, ...input }));
@@ -100,6 +101,15 @@ const customerPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequ
   const prompt = customerPromptFor({ text: '梅森酒店双卧别墅多少钱？', travelEnabled: true });
   assert.match(prompt, /CUSTOMER_TRAVEL_RULE_1/, 'customer travel prompts must use the customer rule set');
   assert.doesNotMatch(prompt, /\bTRAVEL_RULE_1\b/, 'customer travel prompts must not reuse the raw booking rule');
+  assert.match(prompt, /COMPARE_CUSTOMER_RULE/, 'customer comparison prompts must carry the customer price boundary');
+  assert.doesNotMatch(prompt, /COMPARE_BOOKING_RULE/, 'customer prompts must not use the raw comparison rule');
+}
+
+{
+  const prompt = promptFor({ text: '下周三广州飞曼谷的机票多少钱？', travelEnabled: true });
+  assert.match(prompt, /COMPARE_RULE_1/, 'flight requests must carry the multi-source travel rules');
+  assert.match(prompt, /COMPARE_BOOKING_RULE/, 'raw flight prompts must carry the read-only reference rule');
+  assert.doesNotMatch(prompt, /必须调用 summarize_business/, 'flight prompts must stay focused');
 }
 
 {

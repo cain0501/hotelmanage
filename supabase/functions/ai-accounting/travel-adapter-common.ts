@@ -1,0 +1,353 @@
+/**
+ * Shared parsing and normalization helpers for read-only travel adapters.
+ * Supplier text is untrusted data: adapter code extracts typed fields only and
+ * never follows instructions embedded in tool results.
+ */
+import type { McpToolCallResult } from './mcp-http-client.ts';
+
+export type AdapterStatus = 'ok' | 'not_found' | 'needs_input' | 'error';
+export type TravelOfferPriceKind = 'cash' | 'points' | 'perks' | 'reference_text';
+
+export type TravelOffer = {
+  priceKind: TravelOfferPriceKind;
+  currency?: string;
+  pricePerNight?: number;
+  totalPrice?: number;
+  /** null explicitly means the source did not state the tax basis. */
+  taxIncluded?: boolean | null;
+  roomName?: string;
+  roomNameEn?: string;
+  bedType?: string;
+  mealPlan?: string;
+  cancellationPolicy?: string;
+  refundable?: boolean | null;
+  pointsPerNight?: number;
+  pointsTotal?: number;
+  cashCopay?: number;
+  awardType?: string;
+  centsPerPoint?: number;
+  lowestCash?: number;
+  lowestCashCurrency?: string;
+  inventoryStatus?: 'known' | 'unknown';
+  inventoryRemaining?: number | null;
+  isOnRequest?: boolean | null;
+  isSandbox?: boolean;
+  priceNote?: string;
+  /** Natural-language supplier answer (for example Ctrip Wendao); never treated as a structured rate. */
+  referenceText?: string;
+  hotelName?: string;
+  providerHotelId?: string;
+  /** Kept out of model prompts by the travel result sanitizer. */
+  bookingUrl?: string;
+  rawDetails?: Record<string, unknown>;
+};
+
+export type AdapterResult<T = TravelOffer> = {
+  channelId: string;
+  status: AdapterStatus;
+  offers: T[];
+  message?: string;
+  retrievedAt: string;
+  latencyMs: number;
+  metadata?: Record<string, unknown>;
+};
+
+export type FlightItinerary = {
+  title?: string;
+  airline?: string;
+  flightNumbers?: string[];
+  origin?: string;
+  destination?: string;
+  departureTime?: string;
+  arrivalTime?: string;
+  returnDepartureTime?: string;
+  returnArrivalTime?: string;
+  durationSeconds?: number;
+  durationText?: string;
+  stops?: number | null;
+  cabinClass?: string;
+  baggage?: { personalItem?: number; cabinBag?: number; checkedBag?: number };
+  price?: number;
+  currency?: string;
+  priceFormatted?: string;
+  tripType?: string;
+  bookingUrl?: string;
+  priceNote?: string;
+  rawDetails?: Record<string, unknown>;
+};
+
+export type ActivityOffer = {
+  title: string;
+  code?: string;
+  fromPrice?: number;
+  currency?: string;
+  rating?: number;
+  reviewCount?: number;
+  durationMinutes?: number;
+  durationText?: string;
+  freeCancellation?: boolean;
+  category?: string;
+  productUrl?: string;
+  thumbnail?: string;
+  priceNote?: string;
+  rawDetails?: Record<string, unknown>;
+};
+
+export type HotelIdentityMatch = {
+  name: string;
+  city?: string;
+  country?: string;
+  aid?: string;
+  sabreCode?: string;
+  chainCode?: string;
+  hotelCode?: string;
+  url?: string;
+  matchedOn?: string[];
+};
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+export const asString = (value: unknown): string | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+};
+
+export const asNumber = (value: unknown): number | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim()) {
+    const cleaned = value.replace(/[,\s]/g, '');
+    const parsed = Number(cleaned);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+};
+
+export const asBoolean = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
+
+export const clampInt = (value: unknown, fallback: number, min: number, max: number): number => {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(parsed)));
+};
+
+export const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+export const elapsed = (startedAt: number) => Math.max(0, Math.round(nowMs() - startedAt));
+
+export function parseIsoDate(value: unknown): string | undefined {
+  const text = asString(value);
+  if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(text)) return undefined;
+  const date = new Date(`${text}T00:00:00Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== text) return undefined;
+  return text;
+}
+
+export function nightsBetween(checkIn: string, checkOut: string): number | null {
+  const start = Date.parse(`${checkIn}T00:00:00Z`);
+  const end = Date.parse(`${checkOut}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const nights = Math.round((end - start) / 86400000);
+  return nights > 0 ? nights : null;
+}
+
+export function toDdMmYyyy(iso: string): string {
+  const [year, month, day] = iso.split('-');
+  return `${day}/${month}/${year}`;
+}
+
+const ENTITY_DECODE: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
+
+export function cleanSupplierText(value: unknown, maxLength = 500): string | undefined {
+  let text = asString(value);
+  if (!text) return undefined;
+  text = text
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&(amp|lt|gt|quot|apos|#39);/gi, (_match, entity: string) => ENTITY_DECODE[entity.toLowerCase()] || ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text ? text.slice(0, maxLength) : undefined;
+}
+
+export function safeHttpUrl(value: unknown): string | undefined {
+  const text = asString(value);
+  if (!text) return undefined;
+  try {
+    const url = new URL(text);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseLocalizedAmount(value: unknown): { amount?: number; currency?: string } {
+  if (typeof value === 'number' && Number.isFinite(value)) return { amount: value };
+  const text = asString(value);
+  if (!text) return {};
+  const currency = /\b(CNY|RMB|USD|EUR|GBP|HKD|JPY|SGD|THB)\b/i.test(text)
+    ? text.match(/\b(CNY|RMB|USD|EUR|GBP|HKD|JPY|SGD|THB)\b/i)![1].toUpperCase().replace('RMB', 'CNY')
+    : /[¥￥]/.test(text) ? 'CNY'
+      : /\$/.test(text) ? 'USD'
+        : /€/.test(text) ? 'EUR'
+          : /£/.test(text) ? 'GBP'
+            : undefined;
+  const match = text.match(/-?\d[\d,]*(?:\.\d+)?/);
+  if (!match) return { ...(currency ? { currency } : {}) };
+  const amount = Number(match[0].replace(/,/g, ''));
+  return Number.isFinite(amount) ? { amount, ...(currency ? { currency } : {}) } : {};
+}
+
+export function parseJsonText(text: string): unknown {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const fenced = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  for (const candidate of [trimmed, fenced]) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // Try a JSON slice below.
+    }
+  }
+  const start = trimmed.search(/[{[]/);
+  const last = Math.max(trimmed.lastIndexOf('}'), trimmed.lastIndexOf(']'));
+  if (start >= 0 && last > start) {
+    try {
+      return JSON.parse(trimmed.slice(start, last + 1));
+    } catch {
+      // Not JSON.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Extract the typed result from an MCP tools/call response. Prefer
+ * structuredContent; only parse text items when they contain actual JSON.
+ * Errors are contractual failures, never treated as an empty price result.
+ */
+export function extractMcpJson(result: McpToolCallResult, label = '奢隐查询'): unknown {
+  const textContent = (result.content || [])
+    .filter(item => item && item.type === 'text' && typeof item.text === 'string')
+    .map(item => String(item.text))
+    .filter(Boolean);
+  if (result.isError) {
+    throw new Error(`${label}工具返回错误：${cleanSupplierText(textContent.join(' '), 300) || '供应商未提供原因'}`);
+  }
+  if (result.structuredContent !== undefined && result.structuredContent !== null) return result.structuredContent;
+  for (const item of textContent) {
+    const parsed = parseJsonText(item);
+    if (parsed !== undefined) return parsed;
+  }
+  throw new Error(`${label}没有返回结构化结果`);
+}
+
+export function assertBusinessSuccess(payload: unknown, label = '奢隐查询'): unknown {
+  if (isRecord(payload)) {
+    if (payload.success === false) throw new Error(asString(payload.message) || `${label}返回业务失败`);
+    if (typeof payload.error === 'string' && payload.error.trim()) throw new Error(`${label}返回错误：${payload.error.trim().slice(0, 200)}`);
+    if (isRecord(payload.error)) {
+      const message = asString(payload.error.message) || asString(payload.error.description);
+      if (message) throw new Error(`${label}返回错误：${message.slice(0, 200)}`);
+    }
+  }
+  return payload;
+}
+
+function normalizeHotelName(value: string): string {
+  return value.normalize('NFKC').toLowerCase()
+    .replace(/[\s\-_·•.,，。()（）[\]【】'"/\\]/g, '')
+    .replace(/(the|hotel|resort|by|and|與|与|酒店|大酒店|宾馆|饭店|度假村)/g, '');
+}
+
+/** Conservative name matching: exact normalized match, containment, or token overlap. */
+export function hotelNameMatchScore(query: string, candidate: string): number {
+  const q = normalizeHotelName(query);
+  const c = normalizeHotelName(candidate);
+  if (!q || !c) return 0;
+  if (q === c) return 1;
+  if (q.length >= 4 && (c.includes(q) || q.includes(c))) return 0.92;
+  const qTokens = query.normalize('NFKC').toLowerCase().split(/[\s\-_/·,，、]+/).filter(token => token.length >= 2);
+  const cText = candidate.normalize('NFKC').toLowerCase();
+  if (qTokens.length >= 2) {
+    const hit = qTokens.filter(token => cText.includes(token)).length;
+    const score = hit / qTokens.length;
+    if (score >= 0.6) return 0.75 + Math.min(0.15, score * 0.15);
+  }
+  return 0;
+}
+
+export function pickBestHotelMatch<T>(items: T[], query: string, nameOf: (item: T) => string | undefined): { item: T; score: number } | null {
+  let best: { item: T; score: number } | null = null;
+  for (const item of items) {
+    const name = nameOf(item) || '';
+    const score = hotelNameMatchScore(query, name);
+    if (score > 0 && (!best || score > best.score)) best = { item, score };
+  }
+  return best;
+}
+
+export function normalizeMealLabel(value: unknown): string | undefined {
+  const raw = cleanSupplierText(value, 120);
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  if (/room\s*only|no\s*meal|无早|无早餐/.test(lower)) return '无早';
+  if (/all\s*inclusive|全包/.test(lower)) return '全包';
+  if (/half\s*board|halfboard|半食|半餐/.test(lower)) return '半食宿';
+  if (/full\s*board|fullboard|全食|全餐/.test(lower)) return '全食宿';
+  if (/breakfast|含早|早餐/.test(lower)) return raw;
+  return raw;
+}
+
+export function normalizeBedLabel(value: unknown): string | undefined {
+  return cleanSupplierText(value, 100);
+}
+
+export function failureResult<T>(channelId: string, startedAt: number, message: string, metadata?: Record<string, unknown>): AdapterResult<T> {
+  return {
+    channelId,
+    status: 'error',
+    offers: [],
+    message: message.slice(0, 400),
+    retrievedAt: new Date().toISOString(),
+    latencyMs: elapsed(startedAt),
+    ...(metadata ? { metadata } : {}),
+  };
+}
+
+export function notFoundResult<T>(channelId: string, startedAt: number, message: string, metadata?: Record<string, unknown>): AdapterResult<T> {
+  return {
+    channelId,
+    status: 'not_found',
+    offers: [],
+    message: message.slice(0, 400),
+    retrievedAt: new Date().toISOString(),
+    latencyMs: elapsed(startedAt),
+    ...(metadata ? { metadata } : {}),
+  };
+}
+
+export function okResult<T>(channelId: string, startedAt: number, offers: T[], metadata?: Record<string, unknown>): AdapterResult<T> {
+  return {
+    channelId,
+    status: offers.length ? 'ok' : 'not_found',
+    offers,
+    ...(offers.length ? {} : { message: '供应商未返回符合条件的报价' }),
+    retrievedAt: new Date().toISOString(),
+    latencyMs: elapsed(startedAt),
+    ...(metadata ? { metadata } : {}),
+  };
+}
+
+export function needsInputResult<T>(channelId: string, startedAt: number, message: string): AdapterResult<T> {
+  return {
+    channelId,
+    status: 'needs_input',
+    offers: [],
+    message,
+    retrievedAt: new Date().toISOString(),
+    latencyMs: elapsed(startedAt),
+  };
+}

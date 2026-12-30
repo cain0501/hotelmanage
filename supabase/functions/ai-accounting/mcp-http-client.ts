@@ -13,6 +13,22 @@ export type McpToolCallResult = {
   [key: string]: unknown;
 };
 
+export type McpListedTool = {
+  name?: string;
+  title?: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export type McpToolsListResult = {
+  tools?: McpListedTool[];
+  nextCursor?: string;
+  [key: string]: unknown;
+};
+
 type JsonRpcError = {
   code?: number;
   message?: string;
@@ -34,6 +50,8 @@ export type McpHttpClientOptions = {
   clientName?: string;
   clientVersion?: string;
   fetchImpl?: typeof fetch;
+  /** Supplier endpoints must stay fixed; redirects are rejected unless explicitly allowed. */
+  allowRedirects?: boolean;
 };
 
 export class McpHttpError extends Error {
@@ -90,6 +108,7 @@ export class McpHttpClient {
   private readonly clientName: string;
   private readonly clientVersion: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly allowRedirects: boolean;
 
   private sessionId: string | null = null;
   private negotiatedProtocolVersion: string | null = null;
@@ -104,6 +123,7 @@ export class McpHttpClient {
     this.clientName = options.clientName || 'shayin-travel';
     this.clientVersion = options.clientVersion || '0.1.0';
     this.fetchImpl = options.fetchImpl || fetch;
+    this.allowRedirects = options.allowRedirects === true;
   }
 
   private headersFor(withSession: boolean, withProtocol: boolean): Record<string, string> {
@@ -128,10 +148,14 @@ export class McpHttpClient {
         headers: this.headersFor(withSession, withProtocol),
         body: JSON.stringify(payload),
         signal: controller.signal,
+        redirect: this.allowRedirects ? 'follow' : 'error',
       });
     } catch (error) {
       if (controller.signal.aborted) {
         throw new Error(`奢隐酒店查询 请求超时（${this.timeoutMs}ms）`);
+      }
+      if (!this.allowRedirects && error instanceof TypeError) {
+        throw new Error('奢隐查询服务返回了重定向，已阻止请求以防凭据被转发到其他地址');
       }
       throw error;
     } finally {
@@ -248,5 +272,45 @@ export class McpHttpClient {
       }
       throw error;
     }
+  }
+
+  /**
+   * Read the tool catalogue. This performs a real MCP initialize handshake and
+   * proves transport/credential reachability without calling a billable tool.
+   */
+  async listTools(cursor?: string): Promise<McpToolsListResult> {
+    const invoke = async (): Promise<McpToolsListResult> => {
+      await this.ensureInitialized();
+      const params = cursor ? { cursor } : {};
+      const { message } = await this.rpc('tools/list', params, { withSession: true, withProtocol: true });
+      if (!message?.result || typeof message.result !== 'object') {
+        throw new Error('奢隐查询服务 tools/list 没有返回有效结果');
+      }
+      return message.result as McpToolsListResult;
+    };
+
+    try {
+      return await invoke();
+    } catch (error) {
+      if (error instanceof McpHttpError && error.status === 404 && this.sessionId) {
+        this.resetSession();
+        return invoke();
+      }
+      throw error;
+    }
+  }
+
+  /** Read every tool page with a hard page bound so a broken cursor cannot loop forever. */
+  async listAllTools(maxPages = 5): Promise<McpListedTool[]> {
+    const safeMax = Math.min(10, Math.max(1, Math.trunc(maxPages)));
+    const tools: McpListedTool[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < safeMax; page += 1) {
+      const result = await this.listTools(cursor);
+      if (Array.isArray(result.tools)) tools.push(...result.tools);
+      cursor = typeof result.nextCursor === 'string' && result.nextCursor ? result.nextCursor : undefined;
+      if (!cursor) return tools;
+    }
+    return tools;
   }
 }

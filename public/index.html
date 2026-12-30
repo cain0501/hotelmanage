@@ -357,6 +357,7 @@
 <link rel="stylesheet" href="ai-workbench.css?v=20261230-123" />
     <link rel="stylesheet" href="data-pages.css?v=20261230-117" />
     <link rel="stylesheet" href="journal.css?v=125" />
+    <link rel="stylesheet" href="travel-channels.css?v=20261231-101" />
 </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -800,6 +801,27 @@
                <div class="ai-entry-actions"><span id="changePasswordMessage" class="ai-status" role="status"></span><button class="button primary" type="submit">修改密码</button></div>
              </form>
            </section>
+           <section class="panel admin-only ai-channel-panel" id="aiChannelPanel" hidden>
+             <div class="ai-channel-head">
+               <div>
+                 <p class="eyebrow">TRAVEL CHANNELS · ADMIN</p>
+                 <h2>AI 渠道管理</h2>
+                 <p>统一管理旅行查价渠道、真实连接测试和默认比价范围。API Key 与 Token 只保存在 Supabase Edge Functions 的服务端 Secrets；这里只显示是否已配置，不显示、不回传任何密钥值。</p>
+               </div>
+               <div class="ai-channel-head-actions">
+                 <button class="button quiet" id="refreshTravelChannels" type="button">刷新状态</button>
+               </div>
+             </div>
+             <div id="travelChannelSummary" class="ai-channel-summary" aria-live="polite"></div>
+             <div id="travelChannelSchemaNotice" class="ai-channel-notice" hidden></div>
+             <div id="travelChannelStatus" class="ai-status ai-channel-status" role="status"></div>
+             <div id="travelChannelList" class="ai-channel-grid" aria-live="polite"></div>
+             <div class="ai-channel-savebar">
+               <span id="travelChannelDirty" class="ai-channel-dirty">设置来自服务端当前状态。</span>
+               <button class="button primary" id="saveTravelChannels" type="button" disabled>保存渠道设置</button>
+             </div>
+             <p class="ai-channel-foot">仅管理员可见并能修改。连接测试会实际请求服务端的只读工具列表（问道为一次只读摘要查询），可能产生供应商调用或额度消耗；不会调用预订、支付、锁价或取消接口。</p>
+           </section>
           </section>
 
           <section class="view admin-view" id="adminView">
@@ -967,6 +989,14 @@
       </form>
     </dialog>
 
+    <dialog id="channelSecretDialog" class="modal channel-secret-dialog">
+      <div class="ai-channel-secret-shell">
+        <div class="modal-head"><div><p class="eyebrow">SERVER SECRETS</p><h2 id="channelSecretTitle">配置服务端密钥</h2></div><button class="icon-button" type="button" data-close="channelSecretDialog" aria-label="关闭密钥配置说明">×</button></div>
+        <div id="channelSecretBody" class="ai-channel-secret-body"></div>
+        <div class="ai-entry-actions"><span id="channelSecretStatus" class="ai-status" role="status"></span><button class="button quiet" type="button" data-close="channelSecretDialog">关闭</button></div>
+      </div>
+    </dialog>
+
     <dialog id="calculatorDialog" class="modal calculator-modal">
       <div class="calculator">
         <div class="calculator-head"><div><p class="eyebrow">QUICK CALCULATOR</p><h2 id="calculatorTitle">金额计算</h2></div><button class="icon-button" type="button" data-close="calculatorDialog" aria-label="关闭">×</button></div>
@@ -1048,7 +1078,8 @@
 <script src="hotels.js?v=123"></script>
 <script src="operations.js?v=121"></script>
 <script src="journal.js?v=122"></script>
-<script src="app.js?v=20261230-135"></script>
+<script src="app.js?v=20261231-136"></script>
+    <script src="travel-channels.js?v=20261231-101"></script>
     <script src="dusk-motion.js?v=20261230-117"></script>
   </body>
 </html>

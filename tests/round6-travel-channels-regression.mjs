@@ -6,9 +6,12 @@ import { travelChannelStatuses } from '../supabase/functions/ai-accounting/trave
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const indexSource = await readFile(resolve(root, 'supabase/functions/ai-accounting/index.ts'), 'utf8');
-assert.match(indexSource, /channels: travelChannelStatuses\(\)/, 'travel results must carry the channel disclosure table');
-assert.match(indexSource, /nights,\s+rooms: request\.rooms\|\|1/, 'rate results must expose the stay basis for full-stay estimates');
-assert.match(indexSource, /channel_id: result\.provider/, 'rate/search results must identify the returned channel');
+assert.doesNotMatch(indexSource, /channels: travelChannelStatuses\(\)/, 'ordinary travel results must not attach the full unconnected-channel catalogue');
+assert.match(indexSource, /channels_mode: selection\.mode|runTravelHotelComparison/, 'ordinary travel results must use the admin-filtered comparison service');
+assert.match(indexSource, /runTravelFlightComparison/, 'flight comparison must be wired into the AI tool loop');
+assert.match(indexSource, /runTravelActivityComparison/, 'activity comparison must be wired into the AI tool loop');
+assert.match(indexSource, /channel_id: result\.provider/, 'legacy single-channel results must keep identifying the returned channel internally');
+assert.match(indexSource, /nights,\s+rooms: request\.rooms\|\|1/, 'legacy rate results must keep exposing the stay basis for full-stay estimates');
 
 const env = values => name => values[name];
 const configured = travelChannelStatuses(env({
@@ -16,36 +19,52 @@ const configured = travelChannelStatuses(env({
   ROLLINGGO_API_KEY: 'synthetic-key',
   TRAVEL_SEARCH_ENABLED: 'true',
 }));
-assert.equal(configured[0].id, 'rollinggo');
-assert.equal(configured[0].state, 'available');
-assert.equal(configured[0].enabled, true);
-assert.match(configured[0].reason, /只读参考价/);
-assert.equal(configured[0].commissionRule, '', 'an unknown commission rule must not become zero');
-assert.equal(configured[0].adapterImplemented, true, 'only the existing read-only RollingGo adapter is implemented');
-assert.equal(configured[0].interfaceConfirmed, true);
-assert.equal(configured[0].credentialsConfigured, true);
+const byId = new Map(configured.map(channel => [channel.id, channel]));
+assert.equal(byId.get('rollinggo').id, 'rollinggo');
+assert.equal(byId.get('rollinggo').state, 'available');
+assert.equal(byId.get('rollinggo').enabled, true);
+assert.match(byId.get('rollinggo').reason, /只读参考价/);
+assert.equal(byId.get('rollinggo').commissionRule, '', 'an unknown commission rule must not become zero');
+assert.equal(byId.get('rollinggo').adapterImplemented, true);
+assert.equal(byId.get('rollinggo').interfaceConfirmed, true);
+assert.equal(byId.get('rollinggo').credentialsConfigured, true);
+
 const ids = configured.map(channel => channel.id);
 for (const id of ['trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'tripdeals', 'kiwi', 'viator']) {
   assert.ok(ids.includes(id), `channel ${id} must be listed`);
 }
 assert.equal(new Set(ids).size, ids.length, 'channel ids must be unique');
-for (const channel of configured.slice(1)) {
-  assert.equal(channel.enabled, false, `unverified channel ${channel.id} must stay disabled`);
-  assert.notEqual(channel.state, 'available');
+
+for (const id of ['trivago', 'skiplagged', 'mytour', 'kiwi', 'viator']) {
+  const channel = byId.get(id);
+  assert.equal(channel.state, 'available', `${id} is a keyless, implemented read-only channel`);
+  assert.equal(channel.enabled, true);
+  assert.equal(channel.adapterImplemented, true);
+  assert.equal(channel.interfaceConfirmed, true);
+  assert.equal(channel.credentialsConfigured, true);
   assert.equal(channel.commissionRule, '');
-  assert.ok(channel.reason.length > 0);
-  assert.equal(channel.adapterImplemented, false, `unverified channel ${channel.id} must not claim an implemented adapter`);
-  assert.equal(channel.interfaceConfirmed, false, `unverified channel ${channel.id} must not claim a confirmed interface`);
-  assert.equal(channel.credentialsConfigured, false);
-  assert.ok(channel.blockers.length > 0);
+  assert.equal(channel.credentialKind, 'none');
 }
-assert.equal(configured.find(channel => channel.id === 'mytour').state, 'missing_authorization');
-assert.equal(configured.find(channel => channel.id === 'trivago').state, 'missing_interface');
-assert.equal(configured.find(channel => channel.id === 'skiplagged').state, 'missing_interface');
-assert.equal(configured.find(channel => channel.id === 'liteapi').state, 'missing_credentials');
-assert.equal(configured.find(channel => channel.id === 'directrate').state, 'missing_credentials');
-assert.equal(configured.find(channel => channel.id === 'kiwi').kind, 'flight');
-assert.equal(configured.find(channel => channel.id === 'viator').kind, 'activity');
+assert.equal(byId.get('mytour').isHelper, true, 'MyTour only resolves hotel identity');
+assert.equal(byId.get('mytour').isDefault, false, 'a helper must not participate in price comparison');
+assert.equal(byId.get('skiplagged').capabilities.includes('flight_search'), true, 'Skiplagged covers flights as well as hotels');
+assert.equal(byId.get('kiwi').kind, 'flight');
+assert.equal(byId.get('viator').kind, 'activity');
+
+for (const id of ['liteapi', 'directrate', 'ctrip']) {
+  const channel = byId.get(id);
+  assert.equal(channel.state, 'missing_credentials');
+  assert.equal(channel.enabled, false);
+  assert.equal(channel.adapterImplemented, true);
+  assert.equal(channel.interfaceConfirmed, true);
+  assert.equal(channel.credentialsConfigured, false);
+  assert.equal(channel.commissionRule, '');
+}
+assert.equal(byId.get('flybest').state, 'missing_authorization');
+assert.equal(byId.get('flybest').credentialKind, 'oauth');
+assert.equal(byId.get('tripdeals').state, 'unavailable');
+assert.equal(byId.get('tripdeals').adapterImplemented, false);
+assert.match(byId.get('tripdeals').reason, /工具列表为空|暂停/);
 
 const unconfigured = travelChannelStatuses(env({ TRAVEL_PROVIDER: 'rollinggo' }));
 assert.equal(unconfigured[0].state, 'missing_authorization');
@@ -55,12 +74,21 @@ const disabled = travelChannelStatuses(env({ TRAVEL_PROVIDER: 'rollinggo', ROLLI
 assert.equal(disabled[0].state, 'disabled');
 assert.equal(disabled[0].enabled, false);
 
-const switchIgnored = travelChannelStatuses(env({
-  TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'x',
-  TRAVEL_CHANNEL_MYTOUR_ENABLED: 'true',
-}));
-const mytour = switchIgnored.find(channel => channel.id === 'mytour');
-assert.equal(mytour.enabled, false, 'an environment switch without an adapter must not enable a channel');
-assert.match(mytour.reason, /没有服务端适配器/);
+const keylessDisabled = travelChannelStatuses(env({ TRAVEL_CHANNEL_TRIVAGO_ENABLED: 'false' }));
+assert.equal(keylessDisabled.find(channel => channel.id === 'trivago').state, 'disabled');
+assert.equal(keylessDisabled.find(channel => channel.id === 'trivago').enabled, false);
 
-console.log('Round 6 travel channel status/disclosure regression tests passed');
+const keyedConfigured = travelChannelStatuses(env({
+  LITEAPI_API_KEY: 'sand_synthetic-key',
+  DIRECTRATE_API_KEY: 'synthetic-direct-key',
+  CTRIP_WENDAO_TOKEN: 'synthetic-ctrip-token',
+}));
+assert.equal(keyedConfigured.find(channel => channel.id === 'liteapi').state, 'available');
+assert.equal(keyedConfigured.find(channel => channel.id === 'liteapi').sandbox, true, 'sandbox prefix must be disclosed without returning the key');
+assert.equal(keyedConfigured.find(channel => channel.id === 'directrate').state, 'available');
+assert.equal(keyedConfigured.find(channel => channel.id === 'ctrip').state, 'available');
+
+const flybestAuthorized = travelChannelStatuses(env({}), { authorized: { flybest: true } });
+assert.equal(flybestAuthorized.find(channel => channel.id === 'flybest').state, 'available');
+
+console.log('Travel channel capabilities, keyless availability, credential/authorization blockers and helper boundaries passed');

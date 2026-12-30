@@ -2511,7 +2511,7 @@ function travelRateComparisonHtml(result,rates){
     return `<button type="button" class="travel-compare-btn" data-compare-travel-rate="${escapeHtml(key)}" data-compare-payload="${escapeHtml(comparePayload)}" data-compare-label="加入比较 · ${escapeHtml(String(rate.room_name||'房型'))}" aria-pressed="${selected?'true':'false'}">${selected?'已加入比较':`加入比较 · ${escapeHtml(String(rate.room_name||'房型'))}`}</button>`;
   }).join('');
   return `<details class="travel-channel-compare" open><summary>渠道状态与参考价（内部）</summary>
-    <p class="travel-compare-note">当前只有「${escapeHtml(channelLabel)}」返回参考价；其它渠道未接通，不构成多渠道比价，也不能据此宣称全网最低或节省金额。全程预估按 ${nights} 晚 × ${rooms} 间计算，佣金规则未知时不填零。</p>
+    <p class="travel-compare-note">本次是「${escapeHtml(channelLabel)}」的单渠道房型明细，不是多源比价结论；多源比价请查看同一条回答中的多源对比卡片。全程预估按 ${nights} 晚 × ${rooms} 间计算，佣金规则未知时不填零。</p>
     ${table}
     <div class="travel-compare-actions"><button type="button" class="travel-compare-btn" data-requery-travel="${escapeHtml(requeryPayload)}">重新查价</button><button type="button" class="travel-compare-btn" data-open-travel-quote>生成客户报价</button>${compare}</div>
     ${statusTable?`<details class="travel-channel-status" open><summary>其它渠道状态</summary>${statusTable}</details>`:''}
@@ -3111,7 +3111,7 @@ async function runAssistantChat(question,materialAction='',target={}){
     if(currentAssistantClearVersion(requestKey)!==clearVersion)return;
     await autoTitleAssistantConversation(question,data,targetConversationId,targetUserId);
     if(active){
-      status.textContent=data.analysis?'统计完成，结果已加入对话。':Array.isArray(data.query_results)&&data.query_results.length?'查询完成，明细已加入对话。':Array.isArray(data.travel_results)&&data.travel_results.length?'酒店查询完成，卡片已加入对话。':data.pending_action?'已生成批量修改预览，请确认后执行。':data.memory_draft?'已生成记忆草稿，请确认是否保存。':data.draft&&aiDraftIntents.has(data.draft.intent)?'已生成草稿，不会自动保存；请核对后填入表单并手动保存。':'回答完成。';status.className='ai-status success';
+      status.textContent=data.analysis?'统计完成，结果已加入对话。':Array.isArray(data.query_results)&&data.query_results.length?'查询完成，明细已加入对话。':Array.isArray(data.travel_results)&&data.travel_results.length?'旅行查询完成，卡片已加入对话。':data.pending_action?'已生成批量修改预览，请确认后执行。':data.memory_draft?'已生成记忆草稿，请确认是否保存。':data.draft&&aiDraftIntents.has(data.draft.intent)?'已生成草稿，不会自动保存；请核对后填入表单并手动保存。':'回答完成。';status.className='ai-status success';
     }
   }catch(error){
     if(currentAssistantClearVersion(requestKey)!==clearVersion)return;

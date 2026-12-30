@@ -25,6 +25,9 @@ const ALL_TOOLS = [
   'search_travel_hotels',
   'get_travel_hotel_info',
   'get_travel_hotel_rates',
+  'compare_travel_hotels',
+  'search_travel_flights',
+  'search_travel_activities',
   'get_active_draft',
   'update_active_draft',
   'discard_active_draft',
@@ -201,7 +204,7 @@ function assertNoTools(result, names, message) {
 {
   const enabled = route({ text: '厦门W酒店今天多少钱？', travelEnabled: true });
   assert.deepEqual(enabled.intents, ['travel']);
-  assert.deepEqual(enabled.toolNames.sort(), ['get_travel_hotel_rates', 'get_travel_hotel_tags', 'get_travel_hotel_info', 'search_travel_hotels'].sort());
+  assert.deepEqual(enabled.toolNames.sort(), ['get_travel_hotel_rates', 'get_travel_hotel_tags', 'get_travel_hotel_info', 'search_travel_hotels', 'compare_travel_hotels'].sort());
   assert.equal(enabled.includeMaterials, false);
 
   const disabled = route({ text: '厦门W酒店今天多少钱？', travelEnabled: false, availableToolNames: ALL_TOOLS });

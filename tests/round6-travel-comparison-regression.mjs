@@ -54,7 +54,8 @@ assert.match(html, /未实现/);
 assert.match(html, /data-requery-travel="[^"]*102906/);
 assert.match(html, /data-compare-travel-rate="[^"]*RP_1"/);
 assert.match(html, /需人工确认，不能当作可订/);
-assert.match(html, /不能据此宣称全网最低或节省金额/);
+assert.match(html, /不是多源比价结论/);
+assert.match(html, /多源比价请查看同一条回答中的多源对比卡片/);
 assert.doesNotMatch(html, /RollingGo|道旅/, 'user-facing comparison copy must not expose the upstream brand');
 assert.doesNotMatch(html, /¥0<\/b>/, 'unknown or missing amounts must not be shown as zero');
 
