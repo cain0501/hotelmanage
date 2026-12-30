@@ -290,3 +290,39 @@ body #appShell[data-page=ai] .main-content{height:calc(100dvh - 64px);padding-bo
  #appShell .mobile-order-card .mobile-order-head{margin-bottom:5px}
  #appShell .mobile-order-card .mobile-order-actions{margin-top:5px}
 }
+
+/* Full chat and side assistant share a comparison list sized to the message. */
+#aiView .assistant-travel .travel-board-rates{
+  container:offers / inline-size;
+  min-width:0;width:100%;gap:0;border:1px solid var(--line);
+  border-radius:12px;overflow:hidden;background:var(--paper);color:var(--ink)
+}
+.travel-board-rates .travel-board-head{padding:15px 16px;background:#f4efe4;flex-wrap:wrap;gap:6px}
+.travel-board-rates .travel-board-head strong{font:600 16px var(--serif)}
+.travel-board-rates .travel-board-head span{font-size:12px;color:#63594c;overflow-wrap:anywhere}
+.travel-offers{min-width:0}
+#aiView .travel-offers .travel-rate-card{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;
+  min-width:0;padding:14px 16px;border:0;border-bottom:1px solid var(--line);
+  border-radius:0;box-shadow:none;background:transparent
+}
+#aiView .travel-rate-card:has(.travel-rate-media){grid-template-columns:104px minmax(0,1fr) auto}
+.travel-rate-media{width:104px;height:78px;overflow:hidden;border-radius:7px;background:var(--canvas)}
+.travel-rate-media img{display:block;width:100%;height:100%;object-fit:cover}
+#aiView .travel-rate-card .travel-card-body{padding:0;gap:5px;align-items:start;overflow-wrap:anywhere}
+#aiView .travel-rate-card h4{display:block;min-height:0;font:600 15px/1.45 var(--serif);color:var(--ink)}
+#aiView .travel-rate-card :is(.travel-rate-sub,small){font:12px/1.55 var(--font-body);margin:0;min-height:0;color:#665d50}
+.travel-rate-amount{text-align:right;font:12px var(--font-body);color:var(--muted)}
+.travel-rate-amount b{font:600 21px var(--serif);color:#86591f;font-variant-numeric:tabular-nums}
+.travel-rate-amount .travel-book-btn{display:flex;font-size:12px;margin-top:5px}
+.travel-rate-amount .is-disabled{background:transparent;color:var(--muted)!important;padding:0;min-height:0}
+.travel-board-rates :is(.travel-foot,.travel-hint,.travel-warning,.travel-empty){margin:0;padding:10px 16px;font:12px/1.5 var(--font-body)}
+@container offers (max-width:520px){
+  #aiView .travel-offers .travel-rate-card{grid-template-columns:minmax(0,1fr);gap:8px 10px;padding:12px}
+  #aiView .travel-rate-card:has(.travel-rate-media){grid-template-columns:74px minmax(0,1fr)}
+  .travel-rate-media{width:74px;height:66px;align-self:start}
+  .travel-rate-amount{grid-column:1/-1;text-align:left;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+  .travel-rate-amount .travel-book-btn{margin:0 0 0 auto}
+  .travel-rate-amount b{font-size:18px}
+  .travel-board-rates .travel-board-head{padding:12px}
+}

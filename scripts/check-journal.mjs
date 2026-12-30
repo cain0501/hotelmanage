@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 export async function checkJournal(page) {
   assert.equal(await page.evaluate(()=>activeView),'home');
   assert.equal(await page.locator('script[data-vendor="echarts"]').count(),0);
+  await checkRateLayout(page);
+  await page.click('[data-view="home"]');
   const original=await page.evaluate(()=>orders);
   const seed=async(count,offset=0)=>page.evaluate(({sample,count,offset})=>{
     const serviceDate=new Date(Date.parse(chinaToday())+offset*86400000).toISOString().slice(0,10);
@@ -100,4 +102,41 @@ export async function checkJournal(page) {
   console.log('Hotel lookup deduplication, confirmation, no cross-city cover, transient supplier URL, cash filter and board passed');
   await page.evaluate(rows=>{orders=rows;renderAll();showView('home');},original);
   console.log('Journal: arrival layouts, cancelled exclusion, details, calendar, reservation dates and shared AI draft passed');
+}
+
+async function checkRateLayout(page){
+  const origin='https://image-cdn.rollinggo.cn';
+  await page.route(origin+'/**',route=>route.request().url().endsWith('broken.jpg')?route.abort():
+    route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="2400"><rect width="100%" height="100%" fill="#46645a"/><text x="800" y="1300" text-anchor="middle" fill="white" font-size="300">TEST</text></svg>'}));
+  await page.click('[data-view="ai"]');
+  for(const width of [1366,390,820]){
+    await page.setViewportSize({width,height:850});
+    await page.evaluate(origin=>{
+      const rates=['room.jpg','room.jpg','','broken.jpg'].map((src,i)=>({
+        room_name:'特级别墅，2 间卧室 (Double, Pool)',meal_plan:i===0?'含双早':'不含早餐',
+        average_price:[6243,6190,6100,null][i],currency:'CNY',cancel_policy:'不可免费取消',bed_type:'2 双人床',
+        room_info:src?{imageUrl:origin+'/'+src}:{}
+      }));
+      const thread=byId('assistantConversation');
+      thread.innerHTML='<div class="assistant-thread-inner"><article class="assistant-message assistant assistant-has-travel">'+renderAssistantTravelResults([{kind:'hotel_rate_plans',hotel_name:'测试酒店',check_in:'2027-01-27',check_out:'2027-01-30',booking_disabled:true,live:true,rates}])+'</article></div>';
+      bindAssistantTravelImages(thread);
+      thread.querySelectorAll('img').forEach(img=>img.loading='eager');
+      thread.scrollTop=0;
+    },origin);
+    await page.waitForFunction(()=>document.querySelectorAll('.travel-rate-media').length===2&&
+      [...document.querySelectorAll('.travel-rate-media img')].every(img=>img.naturalHeight===2400),null,{timeout:4000});
+    const board=page.locator('.travel-board-rates');
+    const sizes=await board.evaluate(b=>Array.from(b.querySelectorAll('.travel-rate-card'),row=>[row.offsetHeight,row.scrollWidth-row.clientWidth,row.querySelector('img')?.height||0]));
+    assert.equal(sizes.length,4);
+    assert.ok(sizes.every(([h,overflow,image])=>h<225&&overflow<=1&&image<=78),JSON.stringify(sizes));
+    assert.doesNotMatch(await board.innerText(),/¥0\b/);
+    console.log(width,sizes);
+    if(process.env.RATE_PREVIEW){
+      await page.setViewportSize({width,height:1480});
+      await board.screenshot({path:'output/offer-'+width+'.png'});
+    }
+  }
+  await page.unroute(origin+'/**');
+  await page.evaluate(()=>renderAssistantConversation());
+  await page.setViewportSize({width:1366,height:900});
 }
