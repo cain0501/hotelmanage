@@ -46,3 +46,12 @@
 7. 在 Supabase SQL Editor 执行 `supabase/assistant-memory-migration.sql`，启用 AI 记忆表；“AI 记忆”页面中的内容只有手动保存或对话确认后才会生效。
 
 默认按 OpenAI 兼容接口调用，DeepSeek 可填写 `https://api.deepseek.com`。模型配置只保存接口地址、模型名和开关，密钥由 Edge Function Secret 管理。
+
+## AI 旅行渠道（第七轮）
+
+已接入 Muse 技能包中的 11 个旅行渠道：道旅 RollingGo、Trivago、Skiplagged、SVAMI/MyTour、FlyBest、LiteAPI、Directrate、携程问道、Trip Deals、Kiwi、Viator。酒店、机票和活动查询均为服务端只读；不锁定、不预订、不支付，也不写入订单、GMV、成本或收款。
+
+- 管理员在“设置 → AI 渠道管理”中查看真实配置状态、测试连接、启停渠道、设置默认参与比价和完成 FlyBest OAuth 授权。
+- API Key / Token 仍保存在 Supabase Edge Function Secrets；页面只显示 Secret 名称和“是否已配置”，不回传密钥值。FlyBest OAuth 令牌保存在服务端专用表（无客户端策略）。
+- 部署需要执行迁移 `supabase/migrations/20261231100000_travel_channel_management.sql`，重新部署 `ai-accounting`，并部署 `admin-travel-channels` 以及 `travel-channel-oauth --no-verify-jwt`（OAuth 回调）。
+- 详细架构、上线步骤、费用提醒和真实验证边界见 [第七轮旅行渠道接入说明](docs/round7-travel-channel-integration.md)。

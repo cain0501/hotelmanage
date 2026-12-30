@@ -81,3 +81,19 @@
 - 按生产 `tools/list` 的入参修正了筛选字段：`getHotelDetail` 的取消政策字段应为 `filter.cancelPolicy`（`CANCELABLE` / `NON_CANCELABLE`），餐食枚举为 `WITH_BREAKFAST` / `SINGLE_BREAKFAST` / `DOUBLE_BREAKFAST` / `NO_MEAL`；旧的 `filter.cancelable`、`BREAKFAST_INCLUDED`、`ROOM_ONLY` 会被服务端忽略，现已在适配器内做别名归一。真实查价验证筛选生效：`WITH_BREAKFAST` + `NON_CANCELABLE` 返回 408 个房型且均为不可免费取消、含早餐；`NO_MEAL` 返回 673 个房型且均不含早餐。
 - `ai-accounting` 已重新部署为版本 43（ACTIVE，2026-12-28 08:34 UTC），本地 `npm test` 27/27 通过。
 - 仍未验证：登录后的 AI 工作台端到端（模型实际触发旅行工具、回答带来源/查询时间/参考价声明、卡片渲染、图片 CDN、H5 跳转、移动端）；2.0 OAuth 闭环（锁价、下单、查单、取消）仍未接入。
+
+## 2026-12-31 更新：第七轮 Muse 多源旅行只读接入
+
+已把 Muse 技能包中的 11 个连接器整理为奢隐自己的服务端只读接入，不再要求通过 Muse 的凭据代理调用：
+
+- 统一渠道目录、状态与安全诊断：`travel-channels.ts`、`travel-channel-settings.ts`、`travel-channel-probe.ts`。
+- 免 Key 适配器：`travel-keyless-providers.ts`（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour 身份解析）。
+- Keyed / OAuth 适配器：`travel-keyed-providers.ts`（LiteAPI、Directrate、携程问道、FlyBest 权益价）。
+- 多源聚合与 AI 工具：`travel-comparison.ts` + `ai-accounting/index.ts` 新增 `compare_travel_hotels`、`search_travel_flights`、`search_travel_activities`。
+- 管理员管理：`supabase/functions/admin-travel-channels`、设置 → AI 渠道管理；支持真实连接测试、启停、默认参与、最近查询/延迟/额度/授权到期显示。
+- FlyBest 授权：`supabase/functions/travel-channel-oauth` 使用 OAuth 2.1 + PKCE + 动态公共客户端注册；令牌仅存服务端专用表。
+- 数据库：`20261231100000_travel_channel_management.sql`（管理员偏好、测试/查询遥测、服务端 OAuth 状态/令牌表）。
+- 所有查询仍为只读参考价，不锁价、不预订、不支付。Trip Deals 真实工具列表为空，标记服务暂停；携程问道只作为自然语言参考；LiteAPI 沙盒标记；不同条件只在精确可比组内排名。
+- 本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。
+- 上线前待办：执行迁移；重新部署 `ai-accounting`；部署 `admin-travel-channels` 与 `travel-channel-oauth --no-verify-jwt`；管理员在页面完成 FlyBest OAuth 并逐个测试 Keyed 渠道。生产 Keyed 调用尚未由本代理执行。
+- 详细说明、费用提醒和验收边界见 `docs/round7-travel-channel-integration.md`。
