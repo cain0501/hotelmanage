@@ -315,3 +315,64 @@
 - 环境：本机 PATH 没有 `git` 与 `npm`；Git 使用 `C:\Users\Administrator\AppData\Local\Programs\MinGit\cmd\git.exe`，Node 使用 bundled runtime 直接运行测试脚本，未安装新依赖。浏览器为固定 Edge headless + 本地模拟多账号 Supabase + 假北京时间，不是生产网络或生产数据库。
 - 本轮没有 SQL 迁移、没有费用支出、没有新增真实渠道、没有生产写入；所有新断言基于本地脱敏夹具。R6-06 的真实模型端到端/工具参数/第二渠道仍阻塞，需在具备真实模型和获授权渠道的环境单独验收；本分支不会把状态披露或静态单测当作多渠道比价或真实模型通过。
 - 交付方式：保留在原 `round6-execution` 分支，交由 Codex 再次独立复审；不 push、不并入 preview/main、不部署。未跟踪的既有本地文件（含 `tmp/`、`ui-lab/`、预览目录等）未纳入本次提交。
+
+## 第六轮返工复审 A～D（40df34e 之后）
+
+- 复审依据：`origin/main` 的 `a5f91c9 docs: 记录第六轮返工复测与报价成本问题`，即 `docs/round6-recheck.md`；UTF-8 副本 `E:\hotelmanage-round6-evidence-20261230-2346\round6-recheck-origin-main.txt`。复审原结论为整轮暂不通过，报价转单仍有成本错误；A～D 为本节返工范围。
+- 起止范围：`40df34e`（上一轮交付记录）→ 本轮返工。全部实现、测试和工具配置在提交 `ba7f371`（`fix: address round6 recheck items A to D`）中；其后仅补充本交付记录。分支仍为 `round6-execution`，未 push、未部署、未调用真实模型或新增付费渠道、未操作生产库。
+- 本次前端缓存版本：`app.js?v=20261230-134`。本轮未改 `hotels.js`、`journal.js`、`ai-workbench.css`，分别保持 `v=123`、`v=122`、`v=20261230-123`。
+- 修改文件：`public/app.js`、`public/index.html`、`scripts/check-round6-rework-critical.mjs`、`scripts/check-round6-stage4.mjs`、`supabase/functions/ai-accounting/chat-routing.ts`、`index.ts`、`rollinggo-provider.ts`、`travel-customer-pricing.ts`、`travel-provider.ts`、`tests/chat-routing-regression.mjs`、`tests/travel-customer-pricing-regression.mjs`、`tests/round6-agent-tool-loop-regression.mjs`（新增）、`tests/support/supabase-client-stub.mjs`（新增）、`tests/round6-concurrency-cover-regression.mjs` 及版本断言测试、`package.json`、`pnpm-lock.yaml`、`tsconfig.round6.json`（新增）。本轮无 SQL 迁移。
+
+### A. 普通账号加价参考价不得成为渠道成本｜通过
+
+- 改前失败：真实服务端变换链路用 `applyCustomerTravelRate` 将 CNY 1000 变为普通账号可见的 CNY 1070。在新增浏览器用例中，从服务端变换结果渲染真实比较按钮、进入报价、填入售价 1500 后，转单得到 `{gmv:1500, cost:1070}`，证明原实现把客户参考价错误当成渠道成本。失败日志：`recheck-A-fail-before-fix.log`，断言为 `A: the server-marked customer reference price must not become a draft cost`。
+- 服务端契约：`travel-customer-pricing.ts` 新增 `travelRatePriceBasis`、`shapeTravelRateResult`；每个房型结果同时携带 `price_nature`（`channel_cost_reference` / `customer_reference`）和 `cost_basis_available`。前者只由服务端当前账号价格视图决定，后者在客户视图恒为 false；`average_price` 保持当前账号原始可见金额（普通账号仍为 1070，不反推供货价、不向无权账号传原价）。`index.ts` 的房型结果改用该序列化函数，工具价格说明明确要求 `customer_reference` 不得写入成本。
+- 前端守卫：真实比较按钮保留服务端价格性质、成本依据可用性和库存/人工确认状态；转草稿前强制 `price_nature === 'channel_cost_reference'` 且 `cost_basis_available === true`。普通账号的 1070 参考价保留用于预览、复制、图片和导出，但转单显示“没有可核实的渠道成本，请由具备原价查看权限的人员核实成本后再建单”，不生成任何草稿，更不会进入保存 RPC。历史方案或缺少价格来源标记的旧消息一律 fail closed；权限变更后仍按消息生成时的视图与既有可见性规则处理，不用当前权限重新推导旧价格。
+- 保留能力：有 `travel.raw_price` 权限的账号仍以渠道参考价作为可核验成本：1 间 1 晚 1000 生成 `cost=1000、gmv=1500` 的未保存草稿；2 间 3 晚生成 `cost=6000、gmv=9000`。创建草稿仍不自动保存。
+- 回归：浏览器 A 用例由 Node 导入真实 `applyCustomerTravelRate` / `shapeTravelRateResult` 生成服务端结果，再通过真实比较按钮、打开报价、表单输入和 `createOrderDraftFromTravelQuote`，不是手工构造最终 plan；同时覆盖客户参考价、无来源标记历史方案、原价单间和多间多晚。`tests/travel-customer-pricing-regression.mjs` 直测价格性质与缺失字段。通过证据：`recheck-browser-final.log`（`A rework` 行）、`recheck-unit-final.log`。
+
+### B. 方案生命周期与库存状态｜通过
+
+- 清空 A 的选择：新增 `clearTravelQuoteStateForConversation(userId, conversationId)`，按账号+会话精确删除 `travelCompareSelection` 中 A 的条目；仅当当前报价属于 A 时清除报价并关闭弹窗。清空 A 的在途操作切到 B 并打开 B 报价后，旧清空完成只删除 A 条目，不清理 B 的条目、B 报价、B 消息/缓存或 B 的草稿；A→B→A 返回已清空 A 后，新渲染的同酒店结果按钮为未选择、旧 A 方案不以“已加入比较”状态重现，也不能生成旧方案报价。对应抽屉结构仍按账号/会话隔离。
+- 库存与人工确认分开：服务端序列化保留 `is_on_request` 三态（true/false/null，缺失为 null，不再 `Boolean(...)` 成 false），并输出 `inventory_status`（当前无供应商库存字段时为 unknown）与 `inventory_remaining`（未知为 null，不填 0）。`travel-provider.ts` 提供明确库存字段契约；只有 `inventoryStatus === 'known'` 且剩余数为整数时才视为已知库存。
+- 前端显示与阻止：比较表/选房卡片/方案选择器显示“库存未确认”“需人工确认状态未知”；客户报价预览、纯文本、复制、文本导出、图片均写入 `availability_note`。未知库存仍可查看和报价，但 `createOrderDraftFromTravelQuote` 在成本之后要求 `is_on_request === false`（明确非人工确认）且库存已知、剩余间数足够覆盖本单间数，否则不生成草稿。仅 `is_on_request=false` 不能代替库存确认。
+- 回归：浏览器 B 组用延迟清空验证 A/B 选择分离、B 报价保留、A 旧方案不再出现；库存组验证预览、纯文本、复制、导出、图片均含“库存未确认”，并验证缺失 `is_on_request` 不被当作 false、两类未知状态均阻止草稿。`check-round6-stage4.mjs` 的原始通过路径改用显式渠道成本与明确库存夹具，继续覆盖原价报价转草稿。
+- 现实限制：当前 RollingGo 房型响应不提供剩余库存数量，因此真实线上报价的库存仍为未知。按安全规则，普通账号不能自动转单；有原价权限也不能在当前真实数据下自动生成订单草稿，须先向供应商复核并获得明确库存数据。没有用 0、`false` 或虚构库存替代。只有后续真实适配器明确返回库存，或人工复核流程另行实现后，该自动转单路径才会重新可用；本轮没有伪造该能力。
+
+### C. 查重询问不得生成新单｜通过（路由单测）
+
+- 改前问题：复审单的「这笔是不是录过了」「帮忙核实下是否已经录入」只得到 `draft_accounting`／新增订单。后一句中的“录入”命中 `ACCOUNTING_STRONG`；即使强查询已成立，原实现仍无条件加入 `accounting`。
+- 修复：扩充 `DUPLICATE_QUERY`，覆盖“这笔是不是录过了/帮忙核实下是否已经录入”等前后置询问句，并把 `accountingStrong` 在 `strongQuery` 成立时排除出本次写草稿路由。查重询问只保留业务查询工具，意图不清时可由模型追问，不默认新建。
+- 回归：`tests/chat-routing-regression.mjs` 新增两组问句 × 前缀/后缀 × `travelEnabled` true/false × 有/无活跃草稿，共 16 种组合；每组必须有 `business_query` 与 `find_duplicate_orders`，不得有 `draft_accounting`、`draft_data_change`、草稿写入或旅行工具；显式“新建订单”仍只进入新增草稿并作为对照。所有用例不触发真实写入。
+- 证据：复审单 `C` 的独立复现；通过证据为 `recheck-unit-final.log` 中 `chat-routing-regression.mjs` 通过。
+
+### D. 业务联动、渠道边界与服务端类型｜本地可控模型通过；真实模型/第二渠道仍阻塞
+
+- 真实 handler 回归：新增 `tests/round6-agent-tool-loop-regression.mjs`，在 Node 中通过模块 hook 运行真实 `supabase/functions/ai-accounting/index.ts` 的 Edge handler。只替换三个外部边界：`createClient` 为内存认证/只读 RPC 客户端、模型 HTTP 响应为确定性可控替身、RollingGo MCP HTTP 为固定房型夹具。路由、上下文权限/归属/版本校验、工具白名单、参数归一化、实际工具分发、RPC 调用、结果格式化、旅行价格变换、工具循环与工具结果回显均执行生产代码。
+- 六场景实际结果（均为真实本地 handler 请求，非只测校验函数）：
+  1. 订单详情利润：选中 `order-1`/v4 经校验后，模型选 `get_order_detail`，实参 `search_text=ORD-1` 到达 `ai_order_query(detail)`，结果含 `order-1/ORD-1/profit=500`，ID 可下钻。
+  2. 筛选结果查重：已验证 `search=合成/type=hotel/status=confirmed` 上下文，模型选 `find_duplicate_orders`，实参到达 `ai_order_query(duplicates)`，返回确认号与明细两组疑似重复，订单为 `order-1`、`order-2`。
+  3. 报表环比：模型在同一轮发出上月和本月两个 `summarize_business` 调用，两个 RPC 各自带明确日期范围；两笔真实结果都回传给模型，受控回答由结果计算为“上月 GMV 1000、本月 4000、环比 300.0%”，本月 `analysis` 保留 `topOrders`。
+  4. 资料库查房价：酒店筛选上下文经校验，模型选 `get_travel_hotel_rates` 并传儿童年龄 `[5]`；实际 `RollingGo` 适配器发 `getHotelDetail`，MCP 实参见 `occupancyParam.childCount=1`、`childAges=[5]`，验证了儿童年龄类型修复与传参；普通账号结果均价 1070、`price_nature=customer_reference`、`cost_basis_available=false`、库存 unknown。
+  5. 流水核对收款：已验证关键字/关联订单/日期上下文，模型选 `search_other_income`；实参到达 `ai_income_query`，结果保留 `inc-1/order-1/net=800` 的下钻关联。
+  6. 日历整理明日入住：已验证 `selected_date=2027-01-02`，模型选 `summarize_business(service_date)` 且实参日期到达 RPC；返回两笔入住订单，`topOrders` 保留 `order-1`、`order-2` 供页面打开。
+- 拒绝/过期上下文：同一真实 handler 再测选中订单版本过期（前端 v3、服务端 v4）与 `dashboard.view` 无权限两种请求。模型收到的 `verified_business_context` 均为 `accepted=false`（原因分别为版本不匹配、权限拒绝），上下文为空且系统规则明确不得沿用旧对象；两例均未执行任何数据 RPC、未调用工具、无数据级副作用。真实模型是否会遵守该规则仍未验证。
+- 服务端类型与供应商传参：`rollinggo-provider.ts` 将嵌套对象由 `Rec` 中直接写入改为先构造 `occupancyParam: Rec`，再赋 `childAges`；同时收窄 `getHotelSearchTags` 的 unknown 响应，修复严格类型检查下的既有错误。新增 `tsconfig.round6.json` 和 `pnpm typecheck:server`（TypeScript 5.9.3 devDependency），对 `rollinggo-provider.ts` 及跟随导入模块执行 `strict + noEmit`，exit 0。Node 的 strip-types 不作为类型检查证据；类型检查单独记录于 `recheck-typecheck-provider-final.log`，MCP 儿童年龄参数另有上述 handler 运行时断言。
+- 渠道边界：仍只有 RollingGo 只读参考价适配器有实现；没有第二个获授权的真实价格来源，其它渠道保持关闭且不构成多渠道比价。**真实模型端到端、真实模型工具选择/参数遵守情况、真实新增渠道调用仍未验收**；本轮通过的是可控模型替身的真实 handler 集成回归，不是把替身结果当作真实模型通过。真实客户单未用于回归。
+- 证据：`recheck-agent-controlled-model.log`（六个场景与拒绝/过期上下文的完整通过行）、`recheck-unit-final.log`、`recheck-typecheck-provider-final.log`。
+
+### 本轮最终验证
+
+| 验证 | 结果 | 证据 |
+|---|---|---|
+| `node --experimental-strip-types --test tests/*.mjs` | 通过，49/49，零跳过，exit 0；含真实 handler 六场景回归 | `recheck-unit-final.log` |
+| `node scripts/check-round2-browser.mjs` | 通过，exit 0；含既有 R6 与新增 A/B 浏览器组 | `recheck-browser-final.log` |
+| `node node_modules/typescript/bin/tsc -p tsconfig.round6.json` | 通过，exit 0（strict/noEmit）；`pnpm typecheck:server` 等价 | `recheck-typecheck-provider-final.log`、`recheck-typecheck-provider-project.log` |
+| `node --experimental-strip-types tests/round6-agent-tool-loop-regression.mjs` | 通过，六场景 + 过期/权限拒绝 | `recheck-agent-controlled-model.log` |
+| SQL 复跑：`check-reconcile-sql.mjs`、`check-round2-sql.mjs`、`check-round3-audit-sql.mjs` | 全部通过，exit 0；本轮无 SQL 变更 | `recheck-check-reconcile-sql.log`、`recheck-check-round2-sql.log`、`recheck-check-round3-audit-sql.log` |
+| `git diff --check` | 通过 | 最终本地输出 |
+| 浏览器环境 | Edge headless + 模拟多账号 Supabase + 假北京时间；A/B 浏览器组为本地脱敏夹具 | `recheck-browser-final.log` |
+
+- 本轮新增 TypeScript 仅作为本地类型检查 devDependency，没有生产依赖、付费调用或部署；安装和检查记录在证据目录 `typecheck-tools\`。
+- 未完成/阻塞：真实模型端到端、第二真实授权渠道、真实库存数据。真实模型/渠道未接通时保持禁用；不把可控模型替身、渠道状态表或本地 SQL/浏览器结果写成真实线上通过。
+- 交付：提交 `ba7f371` 后仅追加本记录，保留原分支，交 Codex 再次独立复审；未 push、未部署、未并入 preview/main。
