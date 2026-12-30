@@ -5,6 +5,7 @@
  * `verified_business_context` object. Stale, foreign or unreadable objects are
  * never passed to the model as facts.
  */
+import type { RejectedSelectedOrderGuard } from './business-context-guard.ts';
 
 export type BusinessContextInput = {
   client: any;
@@ -29,6 +30,8 @@ export type VerifiedBusinessContext = {
   accepted: boolean;
   reason: string;
   context: Record<string, unknown> | null;
+  /** Server-only; stripped before the context is sent to the model. */
+  guard?: RejectedSelectedOrderGuard;
 };
 
 const VIEW_FEATURES: Record<string, string | null> = {
@@ -68,13 +71,29 @@ async function featureAllowed(hasFeature: ((feature: string) => Promise<boolean>
 
 export async function verifyBusinessContext({ client, userId, raw, hasFeature }: BusinessContextInput): Promise<VerifiedBusinessContext> {
   if (!isRecord(raw) || !Object.keys(raw).length) return { provided: false, accepted: false, reason: 'not_provided', context: null };
+  const selected = isRecord(raw.selected_order) ? raw.selected_order : null;
+  const selectedId = selected ? limitString(selected.id, 200) : '';
+  const selectedCode = selected ? limitString(selected.order_code, 120) : '';
   let serialized = '';
   try { serialized = JSON.stringify(raw); } catch { return { provided: true, accepted: false, reason: 'invalid_context', context: null }; }
   if (serialized.length > 8000) return { provided: true, accepted: false, reason: 'context_too_large', context: null };
 
   const view = limitString(raw.view, 40) || 'unknown';
   const requiredFeature = view in VIEW_FEATURES ? VIEW_FEATURES[view] : null;
-  if (!(await featureAllowed(hasFeature, requiredFeature))) return { provided: true, accepted: false, reason: 'permission_denied', context: null };
+  const selectedOrderAccess = selected ? await featureAllowed(hasFeature, 'orders.view') : false;
+  const rejected = (reason: string): VerifiedBusinessContext => {
+    const guard: RejectedSelectedOrderGuard | undefined = (selectedId || selectedCode)
+      ? {
+        kind: 'selected_order',
+        ...(selectedId ? { id: selectedId } : {}),
+        ...(selectedCode ? { order_code: selectedCode } : {}),
+        reason,
+        order_access_allowed: selectedOrderAccess,
+      }
+      : undefined;
+    return { provided: true, accepted: false, reason, context: null, ...(guard ? { guard } : {}) };
+  };
+  if (!(await featureAllowed(hasFeature, requiredFeature))) return rejected('permission_denied');
 
   const context: Record<string, unknown> = { view, view_label: limitString(raw.view_label, 80) || view };
   const filters = sanitizeFilters(raw.filters);
@@ -93,24 +112,22 @@ export async function verifyBusinessContext({ client, userId, raw, hasFeature }:
   }
   if (typeof raw.visible_order_count === 'number' && Number.isFinite(raw.visible_order_count)) context.visible_order_count = Math.max(0, Math.min(100000, Math.trunc(raw.visible_order_count)));
 
-  const selected = isRecord(raw.selected_order) ? raw.selected_order : null;
   if (selected) {
-    const selectedId = limitString(selected.id, 200);
     const rawVersion = selected.version;
     if (!selectedId || rawVersion === undefined || rawVersion === null || !Number.isFinite(Number(rawVersion))) {
-      return { provided: true, accepted: false, reason: 'selected_order_identity_incomplete', context: null };
+      return rejected('selected_order_identity_incomplete');
     }
-    if (!(await featureAllowed(hasFeature, 'orders.view'))) return { provided: true, accepted: false, reason: 'permission_denied', context: null };
+    if (!selectedOrderAccess) return rejected('permission_denied');
     // The user-scoped client and the explicit user_id equality both enforce
     // ownership; RLS remains the final boundary in production.
     const { data, error } = await client.from('orders')
       .select('id,order_code,version,type,status,order_date,service_date,updated_at')
       .eq('id', selectedId).eq('user_id', userId).maybeSingle();
-    if (error) return { provided: true, accepted: false, reason: 'selected_order_lookup_failed', context: null };
-    if (!data) return { provided: true, accepted: false, reason: 'selected_order_not_found_or_forbidden', context: null };
-    if (Number(data.version) !== Number(rawVersion)) return { provided: true, accepted: false, reason: 'selected_order_version_mismatch', context: null };
+    if (error) return rejected('selected_order_lookup_failed');
+    if (!data) return rejected('selected_order_not_found_or_forbidden');
+    if (Number(data.version) !== Number(rawVersion)) return rejected('selected_order_version_mismatch');
     if (selected.order_code && limitString(selected.order_code, 120) !== limitString(data.order_code, 120)) {
-      return { provided: true, accepted: false, reason: 'selected_order_mismatch', context: null };
+      return rejected('selected_order_mismatch');
     }
     const order: VerifiedSelectedOrder = {
       id: String(data.id), order_code: String(data.order_code || ''), version: Number(data.version) || 0,

@@ -15,7 +15,9 @@ assert.match(appSource, /business_context:currentBusinessContext\(\)/, 'the ephe
 assert.match(indexHtml, /id="assistantBusinessContext"/, 'the AI composer must show a visible context area');
 assert.match(appSource, /selectedOrderId=null;\s*renderAssistantBusinessContext\(\);/, 'switching conversations must clear an order selected in another conversation');
 assert.match(appSource, /previousView!==view&&view!=='ai'\)selectedOrderId=null/, 'changing business pages must not keep a stale selected object');
-assert.match(functionSource, /verified_business_context: verifiedBusinessContext/, 'the server must pass only its verified visible context, not raw browser hints');
+assert.match(functionSource, /verified_business_context: modelBusinessContext/, 'the server must pass only its verified visible context, not raw browser hints');
+assert.match(functionSource, /const \{ guard: rejectedContextGuard, \.\.\.modelBusinessContext \} = verifiedBusinessContext;/, 'server-only rejected-object guard metadata must be stripped before the model sees the context');
+assert.match(functionSource, /rejectedBusinessContextBlocksToolCall\(\{/, 'the tool dispatch boundary must enforce a rejected selected-order context even when the model insists');
 assert.match(functionSource, /verifyBusinessContext\(\{/, 'the server must verify ownership, version and permissions before passing context');
 assert.match(functionSource, /verified_business_context 只包含服务端已复核归属、权限和版本的当前可见页面/, 'the server prompt must treat verified context as non-authoritative to tool queries');
 assert.match(appSource, /function travelQuotePlainText\(view\)/, 'customer quote text must be built from the explicit whitelist view');

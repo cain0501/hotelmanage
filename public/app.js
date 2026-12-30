@@ -830,7 +830,8 @@ async function checkCurrentAccountStatus(){
       return;
     }
     applyFeatureVisibility();
-    if(previousFeatures!==[...currentFeatures].sort().join('|'))renderAssistantConversation();
+    const quoteChanged=reconcileTravelQuotePermissions();
+    if(previousFeatures!==[...currentFeatures].sort().join('|')||quoteChanged)renderAssistantConversation();
   }catch(error){console.warn('Account status check failed',error.message);}
 }
 function startAccountStatusMonitor(){
@@ -2523,9 +2524,31 @@ function travelQuoteCurrency(value){
   const code=String(value??'').trim().toUpperCase();
   return /^[A-Z]{3}$/.test(code)?code:'';
 }
+function travelPlanRequiresRawPermission(plan){
+  return plan?.price_nature==='channel_cost_reference'||plan?.cost_basis_available===true;
+}
+function travelPlanVisibleWithCurrentPermissions(plan){
+  return !travelPlanRequiresRawPermission(plan)||canFeature('travel.raw_price');
+}
+function reconcileTravelQuotePermissions(){
+  const userId=currentUser?.id||'',canRaw=canFeature('travel.raw_price');
+  if(!userId||canRaw)return false;
+  let changed=false;
+  for(const [key,entry] of [...travelCompareSelection.entries()]){
+    if(entry?.account_id===userId&&entry.price_nature!=='customer_reference'){travelCompareSelection.delete(key);changed=true;}
+  }
+  if(travelQuote?.plan?.account_id===userId&&travelPlanRequiresRawPermission(travelQuote.plan)){
+    travelQuote=null;changed=true;byId('travelQuoteDialog')?.close();
+  }
+  if(changed&&!travelQuoteCurrentCandidates().length){
+    const picker=byId('travelQuotePicker');if(picker){picker.hidden=true;picker.innerHTML='';}
+  }
+  return changed;
+}
 function travelQuoteCurrentCandidates(){
   const accountId=currentUser?.id||'',conversationId=assistantConversationId||'';
-  return [...travelCompareSelection.entries()].map(([key,entry])=>({key,...(entry||{})})).filter(entry=>entry.account_id===accountId&&entry.conversation_id===conversationId);
+  const canRaw=canFeature('travel.raw_price');
+  return [...travelCompareSelection.entries()].map(([key,entry])=>({key,...(entry||{})})).filter(entry=>entry.account_id===accountId&&entry.conversation_id===conversationId&&(canRaw||entry.price_nature==='customer_reference'));
 }
 function clearTravelQuoteStateForConversation(userId,conversationId){
   if(!userId||!conversationId)return {selectionRemoved:false,quoteRemoved:false};
@@ -2550,6 +2573,7 @@ function currentTravelQuoteView(){
   if(!travelQuote?.plan)return {ok:false,error:'请先选择报价方案'};
   const plan=travelQuote.plan;
   if(String(plan.account_id||'')!==String(currentUser?.id||'')||String(plan.conversation_id||'')!==String(assistantConversationId||''))return {ok:false,error:'该报价方案不属于当前账号或会话，请重新选择并查价。'};
+  if(!travelPlanVisibleWithCurrentPermissions(plan))return {ok:false,error:'当前账号已不再具备原价查看权限，该原价方案已失效，请重新查价并选择当前可见方案。'};
   const price=Number(travelQuote.price);
   if(!Number.isFinite(price)||price<=0)return {ok:false,error:'请填写大于 0 的对客总价'};
   const currency=travelQuoteCurrency(travelQuote.currency);
@@ -2641,6 +2665,7 @@ function showTravelQuotePicker(candidates){
 }
 function startTravelQuote(entry){
   if(!entry||entry.account_id!==currentUser?.id||String(entry.conversation_id||'')!==String(assistantConversationId||'')){const status=byId('aiAccountingStatus');if(status){status.textContent='该方案不属于当前账号或会话，请重新选择。';status.className='ai-status error';}return;}
+  if(!travelPlanVisibleWithCurrentPermissions(entry)){const status=byId('aiAccountingStatus');if(status){status.textContent='当前账号已不再具备原价查看权限，该原价方案已失效；客户可见报价仍可查看，但不能当作原价成本。';status.className='ai-status error';}return;}
   const currency=travelQuoteCurrency(entry.currency)||'';
   travelQuote={plan:{...entry},price:null,currency,validUntil:travelQuoteDefaultValidUntil(),note:''};
   ensureTravelQuoteCurrencyOption(currency);
@@ -2719,6 +2744,7 @@ async function createOrderDraftFromTravelQuote(){
   if(costCurrency!==view.currency){fail(`对客报价币种 ${view.currency} 与渠道成本币种 ${costCurrency} 不一致，未核算前不能转单。`);return false;}
   const ledgerCurrency='CNY';
   if(view.currency!==ledgerCurrency){fail(`当前账本仅支持 ${ledgerCurrency}；${view.currency} 报价须先完成汇率换算并再次确认，系统不会自动换算或改写币种。`);return false;}
+  if(travelPlanRequiresRawPermission(plan)&&!canFeature('travel.raw_price')){fail('当前账号已不再具备原价查看权限，该原价方案已失效，不能作为订单成本转单。');return false;}
   if(plan.price_nature!=='channel_cost_reference'||plan.cost_basis_available!==true){fail('当前方案显示的是对客参考价，没有可核实的渠道成本，不能作为订单成本转单。请由具备原价查看权限的人员核实渠道成本后再建单。');return false;}
   if(!current.costKnown){fail('渠道成本价未返回，不能生成订单草稿；请重新查价。');return false;}
   if(plan.is_on_request===true){fail('该房型需人工确认，不能直接转录为已确认订单草稿；请先重新查价确认。');return false;}

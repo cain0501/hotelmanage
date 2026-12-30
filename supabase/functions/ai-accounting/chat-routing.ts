@@ -84,13 +84,15 @@ const DRAFT_WORDS = /(草稿|待确认订单|这个订单|这笔订单|上面的
 const FIELD_WORDS = /(入住日期|离店日期|入住人|客人|确认号|确认码|酒店|城市|房型|房间数|晚数|价格|售价|成本|付款|渠道|取消政策|免费取消|付款截止|出发日期|票号|航班|供应商|同行|预订人)/i;
 const ORDER_FIELD_LABELS = /(?:下单日期|预定日期|预订日期|入住日期|离店日期|退房日期|入住酒店|酒店名称|入住房型|房型|房间类型|预定姓名|预订姓名|入住姓名|入住人|乘机人|预订人|预定人|客户付款状态|客户收款状态|供应商\s*\/?\s*平台付款状态|供应商付款状态|平台付款状态|订单渠道|渠道|预定平台|预订平台|付款平台|订单状态|取消政策|是否开票|开票状态|开票公司|入住人数|房间数|晚数|成本|售价|卖价|销售价|gmv|确认号|酒店确认号)/gi;
 const ORDER_FIELD_ASSIGNMENT = /(?:下单日期|预定日期|预订日期|入住日期|离店日期|退房日期|入住酒店|酒店名称|入住房型|房型|房间类型|预定姓名|预订姓名|入住姓名|入住人|乘机人|预订人|预定人|客户付款状态|客户收款状态|供应商\s*\/?\s*平台付款状态|供应商付款状态|平台付款状态|订单渠道|渠道|预定平台|预订平台|付款平台|订单状态|取消政策|是否开票|开票状态|入住人数|房间数|晚数|成本|售价|卖价|销售价|gmv|确认号|酒店确认号)[^：:\n]{0,20}[:：]/i;
-const EXPLICIT_NEW_ORDER = /(?:新增.{0,6}订单|新建.{0,6}订单|新订单|再建.{0,4}(?:一单|订单)|另建|另一单|重新生成|重新建|再下一单)/i;
+export const EXPLICIT_NEW_ORDER = /(?:新增.{0,6}订单|新建.{0,6}订单|新订单|再建.{0,4}(?:一单|订单)|另建|另一单|重新生成|重新建|再下一单)/i;
 const EDIT_WORDS = /(改|换|更新|调整|修改|删除|删|放弃|不要|取消|填入|保存|确认(?!号|码)|变成)/i;
 const BATCH_ACTION = /(统一|批量|替换|批改)/i;
 const ORDER_SPECIFIC = /(已有订单|原有订单|台账|所有订单|全部订单)/i;
 const DATA_CHANGE_FIELD = /(订单|渠道|供应商|酒店|航司|城市|航线|预订人|客户|付款平台|确认号|票号|状态|日期|金额|房间数|晚数|备注|取消政策|付款截止)/i;
 const STRONG_QUERY = /(未付款|未收款|待收款|待付款|待返佣|待开票|重复订单|查重|查重复|订单详情|订单列表|订单数|订单量|已收款订单|已付款订单|已开票订单|未开票订单|已确认订单|待确认订单|已取消订单|GMV|gmv|利润|毛利|营收|营业额|房晚|佣金|其它收入|其他收入|支出|应收|应付|欠款|排名|报表|流水|业绩)/i;
-const DUPLICATE_QUERY = /(查重|查重复|查一下.{0,12}重复|有没有.{0,6}重复|是否.{0,6}重复|订单.{0,6}重复|重复订单|重复预订|重复录入|重复的.{0,4}(?:订单|预订)|同一订单|同一笔订单|撞单|(?:这笔|该笔|此单|这个订单|这份订单|订单).{0,12}(?:是不是|是否|有没有).{0,10}(?:已经)?(?:录过|录入|录了|登记过|登记|入账|记过|记入)|(?:核实|核对|确认|检查|查询|查).{0,16}(?:是否|是不是|有没有).{0,10}(?:已经)?(?:录入|录过|录了|登记过|登记|入账|记过|重复)|(?:是否|是不是).{0,8}(?:已经)?(?:录入|录过|登记过|入账))/i;
+const DUPLICATE_QUERY = /(查重|查重复|查一下.{0,12}重复|有没有.{0,6}重复|是否.{0,6}重复|订单.{0,6}重复|重复订单|重复预订|重复录入|重复的.{0,4}(?:订单|预订)|同一订单|同一笔订单|撞单|(?:这笔|该笔|此单|这个订单|这份订单|订单).{0,12}(?:是不是|是否|有没有).{0,10}(?:已经)?(?:录过|录入|录了|登记过|登记|入账|记过|记入)|(?:这笔|这单|这个|该笔|此单|这个订单|这份订单|订单).{0,12}(?:已经)?(?:录过|录入|录了|录|登记过|登记|入账|记过|记入).{0,4}(?:吗|么|没|没有|？|\?)|(?:核实|核对|确认|检查|查询|查).{0,16}(?:是否|是不是|有没有).{0,10}(?:已经)?(?:录入|录过|录了|登记过|登记|入账|记过|重复)|(?:是否|是不是).{0,8}(?:已经)?(?:录入|录过|登记过|入账))/i;
+const NO_WRITE_QUERY = /(?:(?:不要|别|先不|暂不|暂缓|勿|不需要|不用).{0,10}(?:录入|新增|建单|生成.{0,6}草稿|创建.{0,6}订单|入账)|(?:先|先要|请先|先帮我|先给我).{0,8}(?:查重|查重复|查询|核对|检查).{0,24}(?:不要|别|先不|暂不|不).{0,10}(?:录入|新增|建单|生成.{0,6}草稿|创建.{0,6}订单|入账)|(?:只|仅).{0,6}(?:查重|查询|核对|检查)|查重后(?:再|才)(?:决定|确认|说|告诉我))/i;
+const QUERY_EXPRESSION = /(查|查询|核对|检查|看一下|看看|列出|显示|告诉我|多少|几笔|给我|是什么|怎么|如何|为什么|有没有|有哪些|哪家|排名|统计|汇总|算一下|算出|计算|列表|明细|报表)/i;
 const TIME_TERMS = /(本月|上月|这个月|上个月|今天|昨天|本周|上周|今年|去年|\d{4}年|\d{1,2}月|本季度|上季度|本年度|上年度)/i;
 const QUERY_ACTION = /(查|查询|看一下|看看|统计|汇总|算一下|算出|列表|明细|报表|多少|多少钱|几笔|数量|排名|情况|怎么样)/i;
 const BUSINESS_NOUN = /(订单|客户|供应商|预订人|房间|房态?|付款|收款|发票|佣金|返佣|收入|支出|成本|价格|利润|租金)/i;
@@ -181,33 +183,55 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   const accountingStrong = forceMaterial || ACCOUNTING_STRONG.test(directiveText);
   const accountingFact = ACCOUNTING_FACT.test(directiveText);
   const questionLike = QUERY_ACTION.test(directiveText) || QUESTION_WORD.test(directiveText);
-  const strongQuery = STRONG_QUERY.test(directiveText) || DUPLICATE_QUERY.test(directiveText);
+  const financialStrong = STRONG_QUERY.test(directiveText);
+  const duplicateInquiry = DUPLICATE_QUERY.test(directiveText);
+  const strongQuery = financialStrong || duplicateInquiry;
   const explicitKnowledge = EXPLICIT_KNOWLEDGE.test(directiveText);
   const memoryRequest = MEMORY_REQUEST.test(directiveText);
+  const noWriteQuery = NO_WRITE_QUERY.test(directiveText);
+  const explicitNewOrder = EXPLICIT_NEW_ORDER.test(directiveText);
+  const explicitNewAllowed = explicitNewOrder && !noWriteQuery;
+  const queryExpression = QUERY_EXPRESSION.test(directiveText);
+  const orderReference = ORDER_CODE.test(directiveText);
   const queryContext = questionLike || strongQuery || /(订单|列表|明细|统计|汇总|报表)/.test(directiveText) || explicitKnowledge;
   const financeContext = FINANCE_WORD.test(directiveText);
-  const directQueryRequest = /(查|查询|看一下|看看|列出|显示|告诉我|多少|几笔|给我)/.test(directiveText) || strongQuery || ORDER_CODE.test(directiveText);
+  const directQueryRequest = queryExpression || strongQuery || orderReference;
   const dataChangeText = directiveText.replace(/取消政策|取消规则|取消条款/g, '');
   const explicitBatch = BATCH_ACTION.test(directiveText) && DATA_CHANGE_FIELD.test(directiveText) && !DRAFT_CONTEXT.test(normalized);
-  const explicitNewOrder = EXPLICIT_NEW_ORDER.test(directiveText);
-  const queryRequest = /(查|查询|看一下|看看|列出|显示|告诉我|多少|几笔|给我|是什么|怎么|如何|为什么|有没有|有哪些|哪家|排名|统计|汇总)/.test(directiveText) || strongQuery;
+  const queryRequest = queryExpression || duplicateInquiry || orderReference || (financialStrong && !explicitNewAllowed);
   const orderFieldCount = Math.max(structured.keys.size, new Set((normalized.match(ORDER_FIELD_LABELS) || [])).size);
   const draftIntakeAmbiguous = Boolean(activeDraft) && looksLikeFullOrderSheet && !explicitNewOrder && !queryRequest;
-  const orderIntake = orderFieldCount >= 3 && !queryRequest && !draftIntakeAmbiguous;
+  const orderIntake = orderFieldCount >= 3 && !draftIntakeAmbiguous && (explicitNewAllowed || !queryRequest);
   const activeDraftAssignment = Boolean(activeDraft) && !queryRequest && ORDER_FIELD_ASSIGNMENT.test(normalized);
-  const activeDraftSupplement = Boolean(activeDraft) && activeDraftAssignment && !queryRequest && !explicitBatch && !explicitNewOrder && !draftIntakeAmbiguous;
-  const accountingRequest = (accountingStrong && !strongQuery) || (accountingFact && !queryContext) || (orderIntake && !activeDraftSupplement);
-  const dataChangeCommand = explicitBatch
+  const activeDraftSupplement = Boolean(activeDraft) && activeDraftAssignment && !queryRequest && !explicitBatch && !explicitNewAllowed && !draftIntakeAmbiguous;
+  // Explicit intake wins over financial nouns in the same request (for example
+  // "新增订单，GMV 见下方"). A genuine query expression keeps business_query
+  // alongside intake (for example "新增订单，帮我算一下利润"). Duplicate-only
+  // questions and "check first, do not enter" prohibit all write tools.
+  const forcedAccounting = forceMaterial && !noWriteQuery && !duplicateInquiry;
+  const accountingRequest = !noWriteQuery && (forcedAccounting || explicitNewAllowed || (
+    !duplicateInquiry && !queryExpression && (
+      accountingStrong
+      || (accountingFact && !queryContext)
+      || (orderIntake && !activeDraftSupplement)
+    )
+  ));
+  const dataChangeCommand = !noWriteQuery && !duplicateInquiry && !queryExpression && !explicitNewAllowed && (
+    explicitBatch
     || (ORDER_SPECIFIC.test(normalized) && EDIT_WORDS.test(dataChangeText))
-    || (!activeDraft && EDIT_WORDS.test(dataChangeText) && DATA_CHANGE_FIELD.test(normalized));
+    || (!activeDraft && EDIT_WORDS.test(dataChangeText) && DATA_CHANGE_FIELD.test(normalized))
+  );
   let businessQuery = strongQuery
     || (TIME_TERMS.test(directiveText) && (financeContext || /(赚|利润|收入|支出|业绩|流水)/.test(directiveText)))
     || ((financeContext || ORDER_CODE.test(directiveText)) && questionLike)
     || (BUSINESS_NOUN.test(directiveText) && (TIME_TERMS.test(directiveText) || QUERY_ACTION.test(directiveText) || QUESTION_WORD.test(directiveText)));
-  if ((accountingStrong || accountingFact) && !queryContext) businessQuery = false;
+  if (explicitNewAllowed && !queryExpression && !duplicateInquiry) businessQuery = false;
+  if (noWriteQuery && duplicateInquiry) businessQuery = true;
+  if (!noWriteQuery && !explicitNewAllowed && !duplicateInquiry && (accountingStrong || accountingFact) && !queryContext) businessQuery = false;
   if (memoryRequest && !directQueryRequest) businessQuery = false;
   if (dataChangeCommand && !directQueryRequest) businessQuery = false;
-  if (orderIntake || activeDraftSupplement) businessQuery = false;
+  if (activeDraftSupplement) businessQuery = false;
+  if (orderIntake && !(explicitNewAllowed && (queryExpression || duplicateInquiry))) businessQuery = false;
 
   if (businessQuery) add('business_query', QUERY_TOOL_NAMES);
   if (accountingRequest) {

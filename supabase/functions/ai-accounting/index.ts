@@ -10,6 +10,7 @@ import { createTravelProvider, isTravelProviderConfigured } from './travel-provi
 import type { TravelProvider, TravelSearchRequest } from './travel-provider.ts';
 import { travelChannelStatuses } from './travel-channels.ts';
 import { verifyBusinessContext } from './business-context.ts';
+import { rejectedBusinessContextBlocksToolCall } from './business-context-guard.ts';
 import { summarizeTravelRates } from './travel-rate-summary.ts';
 import { TRAVEL_RAW_PRICE_FEATURE, applyCustomerTravelHotel, applyCustomerTravelRate, shapeTravelRateResult } from './travel-customer-pricing.ts';
 import { loadRecentTravelSearch } from './travel-state.ts';
@@ -1752,6 +1753,9 @@ Deno.serve(async (request) => {
       } catch (error) {
         verifiedBusinessContext = { provided: Boolean(body?.business_context), accepted: false, reason: 'lookup_failed', context: null };
       }
+      // Keep the rejected-object guard server-side only. The model receives the
+      // same verified/rejected context shape as before, without internal ids.
+      const { guard: rejectedContextGuard, ...modelBusinessContext } = verifiedBusinessContext;
       const effectiveMaterials = route.includeMaterials ? materials : [];
       let recentTravelSearch: RecentTravelSearchState | null = null;
       if (travelSearchEnabled && conversationId && /(换一批|下一页|再看|再来|更多.{0,4}酒店|还有.{0,4}酒店)/.test(text)) {
@@ -1771,7 +1775,7 @@ Deno.serve(async (request) => {
       ].filter(Boolean).join('\n');
       const chatMessages: any[] = [
         { role: 'system', content: `${chatPrompt(today, route, customerTravelView)}${routeRules ? `\n${routeRules}` : ''}` },
-        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, verified_business_context: verifiedBusinessContext, conversation_summary: String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch }) },
+        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, verified_business_context: modelBusinessContext, conversation_summary: String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch }) },
       ];
       let analysis: Record<string, unknown> | null = null;
       let draft: Record<string, unknown> | null = null;
@@ -1917,7 +1921,16 @@ Deno.serve(async (request) => {
           }
           const failureSignature = `${toolName}:${JSON.stringify(normalizedArgs)}`;
           const priorFailures = toolFailureCounts.get(failureSignature) || 0;
-          if (!routeToolNames.has(toolName)) {
+          const blockedByRejectedContext = rejectedBusinessContextBlocksToolCall({
+            guard: rejectedContextGuard,
+            toolName,
+            args: normalizedArgs,
+            userText: text,
+          });
+          if (blockedByRejectedContext) {
+            toolResult = { error: '当前选中的订单上下文已失效或无权使用，不能沿用该对象查询或生成草稿。请重新打开订单或重新选择后再试。' };
+            toolFailureCounts.set(failureSignature, priorFailures + 1);
+          } else if (!routeToolNames.has(toolName)) {
             toolResult = { error: `工具 ${toolName} 未被本次任务启用` };
           } else if (priorFailures >= 2) {
             toolResult = { error: '同一工具和参数已失败两次，已停止重试；请改变参数或直接向用户说明无法完成。' };

@@ -99,6 +99,7 @@ export async function checkRound6Stage4(page) {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const saved = {
       draft: aiDraft, quote: travelQuote, selection: new Map(travelCompareSelection), copy: copyAssistantText,
+      profile: currentProfile ? { ...currentProfile } : null, features: new Set(currentFeatures),
       createUrl: URL.createObjectURL, anchorClick: HTMLAnchorElement.prototype.click,
       canvasToBlob: HTMLCanvasElement.prototype.toBlob, fillText: CanvasRenderingContext2D.prototype.fillText,
       input: byId('aiAccountingText').value, statusText: byId('aiAccountingStatus').textContent,
@@ -109,6 +110,8 @@ export async function checkRound6Stage4(page) {
     container.id = 'round6-quote-fixture';
     document.body.appendChild(container);
     const out = {};
+    currentProfile = { ...(currentProfile || {}), account_status: 'approved' };
+    currentFeatures = new Set([...currentFeatures, 'orders.view', 'travel.raw_price']);
     try {
       container.innerHTML = renderAssistantTravelResults([rating]);
       const compareButtons = [...container.querySelectorAll('[data-compare-travel-rate]')];
@@ -182,6 +185,7 @@ export async function checkRound6Stage4(page) {
       out.onRequest = { blockedText: (createOrderDraftFromTravelQuote(), byId('travelQuoteStatus').textContent), draftUnchanged: aiDraft === beforeExpiredDraft };
     } finally {
       copyAssistantText = saved.copy;
+      currentProfile = saved.profile; currentFeatures = new Set(saved.features);
       URL.createObjectURL = saved.createUrl;
       HTMLAnchorElement.prototype.click = saved.anchorClick;
       HTMLCanvasElement.prototype.toBlob = saved.canvasToBlob;
@@ -251,8 +255,11 @@ export async function checkRound6Stage4Visual(page) {
   const opened = await page.evaluate(async rating => {
     window.__round6Stage4VisualBackup = {
       selection: [...travelCompareSelection.entries()], quote: travelQuote, draft: aiDraft,
+      profile: currentProfile ? { ...currentProfile } : null, features: [...currentFeatures],
       quoteStatus: byId('travelQuoteStatus').textContent, quoteStatusClass: byId('travelQuoteStatus').className,
     };
+    currentProfile = { ...(currentProfile || {}), account_status: 'approved' };
+    currentFeatures = new Set([...currentFeatures, 'orders.view', 'travel.raw_price']);
     const container = document.createElement('div');
     container.id = 'round6-stage4-visual-fixture';
     container.innerHTML = renderAssistantTravelResults([rating]);
@@ -289,6 +296,8 @@ export async function checkRound6Stage4Visual(page) {
     byId('travelQuoteDialog')?.close();
     document.getElementById('round6-stage4-visual-fixture')?.remove();
     const backup = window.__round6Stage4VisualBackup;
+    currentProfile = backup.profile;
+    currentFeatures = new Set(backup.features);
     travelQuote = backup.quote;
     aiDraft = backup.draft;
     travelCompareSelection.clear();

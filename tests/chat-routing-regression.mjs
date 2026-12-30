@@ -326,6 +326,68 @@ GMV / 售价：24300
     }
   }
 
+  for (const query of ['这单录过吗', '这单已经录了吗', '这个录了没']) {
+    for (const placement of ['prefix', 'suffix']) {
+      for (const travelEnabled of [false, true]) {
+        for (const activeDraft of [null, { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } }]) {
+          const text = placement === 'prefix' ? `${query}\n${pastedOrder}` : `${pastedOrder}\n${query}`;
+          const result = route({ text, travelEnabled, activeDraft });
+          assert.ok(result.intents.includes('business_query'), `${placement} "${query}" must route to business query`);
+          assert.ok(result.toolNames.includes('find_duplicate_orders'), `${placement} "${query}" must expose find_duplicate_orders`);
+          assert.equal(result.orderIntake, false, `${placement} "${query}" must not create an order`);
+          assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft', 'search_travel_hotels', 'get_travel_hotel_rates'], `${placement} "${query}" must not expose write or travel tools`);
+        }
+      }
+    }
+  }
+
+  for (const placement of ['prefix', 'suffix']) {
+    for (const travelEnabled of [false, true]) {
+      for (const activeDraft of [null, { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } }]) {
+        const text = placement === 'prefix'
+          ? `新增前先查重，不要录入\n${pastedOrder}`
+          : `${pastedOrder}\n新增前先查重，不要录入`;
+        const result = route({ text, travelEnabled, activeDraft });
+        assert.ok(result.intents.includes('business_query'), `${placement} duplicate-first/no-intake must remain a query`);
+        assert.ok(result.toolNames.includes('find_duplicate_orders'), `${placement} duplicate-first/no-intake must expose find_duplicate_orders`);
+        assert.equal(result.intents.includes('accounting'), false, `${placement} duplicate-first/no-intake must not expose intake`);
+        assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft', 'search_travel_hotels', 'get_travel_hotel_rates'], `${placement} duplicate-first/no-intake must expose only read query tools`);
+      }
+    }
+  }
+
+  for (const placement of ['prefix', 'suffix']) {
+    for (const travelEnabled of [false, true]) {
+      for (const activeDraft of [null, { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } }]) {
+        const text = placement === 'prefix'
+          ? `新增订单，GMV 见下方\n${pastedOrder}`
+          : `${pastedOrder}\n新增订单，GMV 见下方`;
+        const result = route({ text, travelEnabled, activeDraft });
+        assert.ok(result.toolNames.includes('draft_accounting'), `${placement} explicit new order with a GMV pointer must keep draft_accounting`);
+        assert.equal(result.orderIntake, true, `${placement} explicit new order with a GMV pointer must remain intake`);
+        assert.equal(result.intents.includes('business_query'), false, `${placement} "GMV 见下方" is data placement, not a query request`);
+        assertNoTools(result, ['draft_data_change'], `${placement} explicit new order must not become a data-change command`);
+        if (!activeDraft) assertNoTools(result, ['update_active_draft', 'discard_active_draft'], 'a new order without an active draft must not expose active-draft write tools');
+      }
+    }
+  }
+
+  for (const placement of ['prefix', 'suffix']) {
+    for (const travelEnabled of [false, true]) {
+      for (const activeDraft of [null, { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } }]) {
+        const text = placement === 'prefix'
+          ? `新增订单，帮我算一下利润\n${pastedOrder}`
+          : `${pastedOrder}\n新增订单，帮我算一下利润`;
+        const result = route({ text, travelEnabled, activeDraft });
+        assert.ok(result.toolNames.includes('draft_accounting'), `${placement} explicit new order plus profit calculation must keep intake`);
+        assert.ok(result.toolNames.includes('summarize_business'), `${placement} explicit new order plus profit calculation must also expose business query`);
+        assert.equal(result.orderIntake, true, `${placement} mixed new+profit remains intake alongside the query`);
+        assertNoTools(result, ['draft_data_change'], `${placement} mixed new+profit must not become an edit command`);
+        if (!activeDraft) assertNoTools(result, ['update_active_draft', 'discard_active_draft'], 'mixed new+profit without an active draft must not expose active-draft write tools');
+      }
+    }
+  }
+
   const activeDraft = { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } };
   const ambiguous = route({ text: pastedOrder, activeDraft, travelEnabled: false });
   assert.equal(ambiguous.draftIntakeAmbiguous, true, 'a full new sheet paste with an active draft must ask before replacing it');

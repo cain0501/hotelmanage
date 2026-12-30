@@ -20,6 +20,7 @@ const travelRateResultForTest = (rate, { customerPricing = false, rooms = 1, nig
   };
 };
 const reworkCustomerPricedResult = travelRateResultForTest(shapeTravelRateResult(applyCustomerTravelRate(reworkRawQuoteRate), true), { customerPricing: true });
+const reworkCustomerKnownStockResult = travelRateResultForTest(shapeTravelRateResult(applyCustomerTravelRate(reworkRawKnownRate), true), { customerPricing: true });
 const reworkRawPricedResult = travelRateResultForTest(shapeTravelRateResult(reworkRawKnownRate, false));
 const reworkRawMultiResult = travelRateResultForTest(shapeTravelRateResult(reworkRawKnownRate, false), { rooms: 2, nights: 3 });
 const reworkStockUnknownResult = travelRateResultForTest(shapeTravelRateResult(reworkRawQuoteRate, false));
@@ -36,6 +37,15 @@ const reworkLegacyPricedResult = {
   }),
 };
 export async function checkRound6ReworkCritical(page) {
+  const reworkPermissionSnapshot = await page.evaluate(() => {
+    const snapshot = {
+      profile: currentProfile ? { ...currentProfile } : null,
+      features: [...currentFeatures],
+    };
+    if (currentProfile) currentProfile = { ...currentProfile, account_status: 'approved' };
+    currentFeatures = new Set([...currentFeatures, 'orders.view', 'ai.use', 'travel.raw_price']);
+    return snapshot;
+  });
   const r601 = await page.evaluate(async () => {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const input = byId('aiAccountingText');
@@ -759,6 +769,110 @@ export async function checkRound6ReworkCritical(page) {
   assert.match(r6bStock.requestUnknown.status, /人工确认/, 'B: draft refusal must identify the missing manual-confirmation state');
   console.log('B rework: unknown stock is disclosed in preview/copy/export/image and blocks drafts; explicit false is not inferred from missing is_on_request');
 
+  const r6Permissions = await page.evaluate(async ({ rawResult, customerResult }) => {
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const saved = {
+      profile: currentProfile, features: new Set(currentFeatures), quote: travelQuote, draft: aiDraft, selection: new Map(travelCompareSelection),
+      conversationId: assistantConversationId, status: byId('aiAccountingStatus').textContent, statusClass: byId('aiAccountingStatus').className,
+      quoteStatus: byId('travelQuoteStatus').textContent, quoteStatusClass: byId('travelQuoteStatus').className,
+      price: byId('travelQuotePrice').value, currency: byId('travelQuoteCurrency').value, validUntil: byId('travelQuoteValidUntil').value, note: byId('travelQuoteNote').value,
+    };
+    const out = {};
+    const container = document.createElement('div');
+    container.id = 'round6-permission-fixture';
+    document.body.appendChild(container);
+    const openQuoteCase = async result => {
+      aiDraft = null; travelQuote = null; travelCompareSelection.clear();
+      if (byId('travelQuoteDialog').open) byId('travelQuoteDialog').close();
+      container.innerHTML = renderAssistantTravelResults([result]);
+      container.querySelector('[data-compare-travel-rate]')?.click(); await sleep(0);
+      container.querySelector('[data-open-travel-quote]')?.click(); await sleep(0);
+      byId('travelQuotePrice').value = '1500';
+      byId('travelQuotePrice').dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const draftSummary = () => aiDraft ? { cost: aiDraft.data?.order?.cost ?? null, gmv: aiDraft.data?.order?.gmv ?? null } : null;
+    try {
+      currentProfile = { ...(currentProfile || {}), role: 'staff', account_status: 'approved', user_id: currentUser.id };
+      currentFeatures = new Set(['orders.view', 'ai.use', 'travel.raw_price']);
+      await openQuoteCase(rawResult);
+      out.withdraw = {
+        before: { viewOk: currentTravelQuoteView().ok, planNature: travelQuote?.plan?.price_nature || '', inventoryKnown: currentTravelQuoteView().inventoryKnown },
+      };
+      currentFeatures.delete('travel.raw_price');
+      out.withdraw.afterRevoke = {
+        view: currentTravelQuoteView(), candidateCount: travelQuoteCurrentCandidates().length,
+        selectionBeforeReconcile: [...travelCompareSelection.values()].filter(entry => entry.account_id === currentUser.id).length,
+      };
+      await createOrderDraftFromTravelQuote(); await sleep(0);
+      out.withdraw.draftAfterRevoke = draftSummary();
+      out.withdraw.statusAfterRevoke = byId('aiAccountingStatus').textContent;
+      out.withdraw.hasReconcile = typeof reconcileTravelQuotePermissions === 'function';
+      if (out.withdraw.hasReconcile) reconcileTravelQuotePermissions();
+      out.withdraw.afterReconcile = {
+        quote: travelQuote, candidateCount: travelQuoteCurrentCandidates().length,
+        selection: [...travelCompareSelection.values()].filter(entry => entry.account_id === currentUser.id).length,
+        dialogOpen: byId('travelQuoteDialog').open,
+      };
+
+      currentFeatures = new Set(['orders.view', 'ai.use']);
+      await openQuoteCase(customerResult);
+      const beforeGrant = currentTravelQuoteView();
+      out.grant = {
+        before: { viewOk: beforeGrant.ok, costKnown: beforeGrant.costKnown, planNature: travelQuote?.plan?.price_nature || '', inventoryKnown: beforeGrant.inventoryKnown, candidateCount: travelQuoteCurrentCandidates().length },
+      };
+      await createOrderDraftFromTravelQuote(); await sleep(0);
+      out.grant.draftBefore = draftSummary();
+      out.grant.statusBefore = byId('aiAccountingStatus').textContent;
+      currentFeatures.add('travel.raw_price');
+      if (typeof reconcileTravelQuotePermissions === 'function') reconcileTravelQuotePermissions();
+      const afterGrant = currentTravelQuoteView();
+      out.grant.after = {
+        viewOk: afterGrant.ok, costKnown: afterGrant.costKnown, planNature: travelQuote?.plan?.price_nature || '',
+        selection: [...travelCompareSelection.values()].filter(entry => entry.account_id === currentUser.id).length,
+        quoteStillOpen: travelQuote === saved.quote || Boolean(travelQuote),
+      };
+      await createOrderDraftFromTravelQuote(); await sleep(0);
+      out.grant.draftAfter = draftSummary();
+      out.grant.statusAfter = byId('aiAccountingStatus').textContent;
+    } finally {
+      currentProfile = saved.profile; currentFeatures = new Set(saved.features);
+      travelQuote = saved.quote; aiDraft = saved.draft;
+      travelCompareSelection.clear(); for (const [key, value] of saved.selection) travelCompareSelection.set(key, value);
+      assistantConversationId = saved.conversationId;
+      byId('aiAccountingStatus').textContent = saved.status; byId('aiAccountingStatus').className = saved.statusClass;
+      byId('travelQuoteStatus').textContent = saved.quoteStatus; byId('travelQuoteStatus').className = saved.quoteStatusClass;
+      byId('travelQuotePrice').value = saved.price; byId('travelQuoteCurrency').value = saved.currency;
+      byId('travelQuoteValidUntil').value = saved.validUntil; byId('travelQuoteNote').value = saved.note;
+      byId('travelQuoteDialog')?.close(); container.remove();
+      if (aiDraft) renderAiDraft(); else resetAiDraftUi();
+    }
+    return out;
+  }, { rawResult: reworkRawPricedResult, customerResult: reworkCustomerKnownStockResult });
+
+  assert.equal(r6Permissions.withdraw.before.viewOk, true, 'permission boundary: a raw plan is valid while travel.raw_price is held');
+  assert.equal(r6Permissions.withdraw.before.planNature, 'channel_cost_reference');
+  assert.equal(r6Permissions.withdraw.afterRevoke.view.ok, false, 'permission boundary: removing raw-price access must immediately invalidate the selected raw plan');
+  assert.match(r6Permissions.withdraw.afterRevoke.view.error || '', /原价|权限/, 'permission boundary: invalidated raw plan must say why');
+  assert.equal(r6Permissions.withdraw.afterRevoke.candidateCount, 0, 'permission boundary: a raw plan must not remain selectable/quotable without raw-price access');
+  assert.equal(r6Permissions.withdraw.draftAfterRevoke, null, 'permission boundary: revoking raw-price access must prevent a known-stock raw plan from becoming a draft');
+  assert.equal(r6Permissions.withdraw.hasReconcile, true, 'permission boundary: permission refresh must run a quote-selection reconciliation');
+  assert.equal(r6Permissions.withdraw.afterReconcile.quote, null, 'permission boundary: revoked raw quote state must be cleared');
+  assert.equal(r6Permissions.withdraw.afterReconcile.candidateCount, 0);
+  assert.equal(r6Permissions.withdraw.afterReconcile.selection, 0, 'permission boundary: revoked raw comparison entries must be removed');
+  assert.equal(r6Permissions.withdraw.afterReconcile.dialogOpen, false, 'permission boundary: a revoked raw quote dialog must close');
+  assert.equal(r6Permissions.grant.before.viewOk, true, 'permission boundary: a customer-reference quote stays presentable without raw-price access');
+  assert.equal(r6Permissions.grant.before.costKnown, false);
+  assert.equal(r6Permissions.grant.before.planNature, 'customer_reference');
+  assert.equal(r6Permissions.grant.draftBefore, null, 'permission boundary: customer reference still must not become cost before raw-price grant');
+  assert.match(r6Permissions.grant.statusBefore, /参考价|渠道成本|原价/, 'permission boundary: pre-grant refusal must explain the missing cost basis');
+  assert.equal(r6Permissions.grant.after.viewOk, true, 'permission boundary: granting raw-price access must not invalidate a customer quote');
+  assert.equal(r6Permissions.grant.after.costKnown, false, 'permission boundary: a new grant must not retroactively reinterpret the old customer reference as cost');
+  assert.equal(r6Permissions.grant.after.planNature, 'customer_reference');
+  assert.equal(r6Permissions.grant.after.selection, 1, 'permission boundary: granting raw-price access should not turn the customer plan into a revoked raw plan');
+  assert.equal(r6Permissions.grant.draftAfter, null, 'permission boundary: granting raw-price access must not make an old customer reference draftable as cost');
+  assert.match(r6Permissions.grant.statusAfter, /参考价|渠道成本|原价/, 'permission boundary: post-grant refusal must still identify the customer reference as non-cost');
+  console.log('permission boundary: revoking travel.raw_price invalidates/removes a selected raw plan; granting it never reinterprets an old customer reference as cost');
+
   const r603 = await page.evaluate(async () => {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const saved = {
@@ -1191,4 +1305,8 @@ export async function checkRound6ReworkCritical(page) {
   assert.deepEqual(r607.aba.current, ['new-a'], 'R6-07: switching back to A must show the newer snapshot');
   assert.deepEqual(r607.aba.cacheNow, ['new-a']);
   console.log('R6-07 rework: 31 same-time messages page by id and late A responses cannot poison A→B→A');
+  await page.evaluate(snapshot => {
+    currentProfile = snapshot.profile;
+    currentFeatures = new Set(snapshot.features);
+  }, reworkPermissionSnapshot);
 }

@@ -113,7 +113,7 @@ function makeClient(state) {
       if (name === 'ai_order_query') {
         const params = args.p_args || {};
         let rows = state.orders.slice();
-        if (params.p_mode === 'detail' && params.search_text) {
+        if (args.p_mode === 'detail' && params.search_text) {
           const needle = String(params.search_text).toLowerCase();
           rows = rows.filter(order => [order.order_code, order.id, order.customer, order.supplier, order.product, order.confirmation].some(value => String(value || '').toLowerCase().includes(needle)));
         }
@@ -209,6 +209,28 @@ const parseLastUser = request => JSON.parse(request.messages.find(message => mes
 const toolNames = request => (request.tools || []).map(tool => tool.function?.name).filter(Boolean);
 const toolPayloads = messages => messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
 const resultText = (...parts) => parts.join('');
+const routingSheet = `入住酒店：示例府邸
+预定日期：2026年12月29日
+入住日期：2027年1月4日
+离店日期：2027年1月10日
+入住房型：开放式江景公寓
+间数：3
+餐型：单早
+入住人：甲、乙、丙
+取消政策：不可取消
+GMV / 售价：24300
+成本金额：22667
+供应商 / 平台已付金额：22667
+客户已收金额：24300
+结算模式：我方代付
+开票状态：未开票`;
+const draftOrderArgs = {
+  intent: 'order',
+  order: {
+    type: 'hotel', customer: '合成客户', supplier: '示例府邸', location: '杭州', product: '露台江景公寓', service_date: '2027-01-04',
+    check_out_date: '2027-01-10', rooms: 3, nights: 6, gmv: 24300, cost: 22667, guest_names: '甲、乙、丙',
+  },
+};
 
 const cases = [];
 
@@ -407,5 +429,118 @@ for (const rejection of [
   assert.match(result.body.data.answer, /上下文/);
 }
 
+// Rejected selected-order contexts must enforce the rejection on the server
+// even when the controlled model insists on the stale object. These probes use
+// non-empty tool calls so they exercise the dispatch boundary, not only the
+// initial verified-context prompt.
+for (const probe of [
+  {
+    label: 'stale selected-order version', denied: [], context: { view: 'orders', selected_order: { id: 'order-1', order_code: 'ORD-1', version: 3 } },
+    reason: 'selected_order_version_mismatch', args: { search_text: 'ORD-1', include_related_income: true },
+  },
+  {
+    label: 'selected order no longer exists', denied: [], context: { view: 'orders', selected_order: { id: 'order-404', order_code: 'ORD-404', version: 1 } },
+    reason: 'selected_order_not_found_or_forbidden', args: { search_text: 'ORD-404', include_related_income: true },
+  },
+  {
+    label: 'selected order permission denied', denied: ['orders.view'], context: { view: 'orders', selected_order: { id: 'order-1', order_code: 'ORD-1', version: 4 } },
+    reason: 'permission_denied', args: { search_text: 'ORD-1', include_related_income: true },
+  },
+]) {
+  const state = baseState({ deniedFeatures: probe.denied });
+  const result = await runScenario({
+    state, body: baseBody('这笔订单的利润是多少？', probe.context),
+    toolCalls: [{ name: 'get_order_detail', arguments: probe.args }], finalAnswer: '选中的订单上下文已失效，请重新打开订单后再查。',
+  });
+  const request = state.modelRequests[0];
+  const verified = parseLastUser(request).verified_business_context;
+  assert.equal(verified.accepted, false, probe.label);
+  assert.equal(verified.reason, probe.reason, probe.label);
+  assert.equal(verified.guard, undefined, 'server-only rejected-object guard metadata must not reach the model');
+  assert.deepEqual(result.body.tool_calls.map(call => [call.name, call.status]), [['get_order_detail', 'failed']], `${probe.label} must fail the stale tool call`);
+  assert.equal(state.rpcCalls.some(call => ['ai_order_query', 'ai_income_query'].includes(call.name)), false, `${probe.label} must not run order or related-income queries`);
+  assert.deepEqual(result.body.data.query_results, [], `${probe.label} must not return order details`);
+  const toolMessage = state.modelRequests.at(-1).messages.find(message => message.role === 'tool');
+  assert.match(toolMessage.content, /重新打开|重新选择|已失效/, `${probe.label} must tell the model to refresh/re-select`);
+}
+
+// The same stale selected-order context must not block an independently and
+// explicitly named other order. A page-level rejection with no selected object
+// must also leave unrelated allowed queries available.
+{
+  const state = baseState();
+  const result = await runScenario({
+    state, body: baseBody('不要用这笔，改查订单 ORD-2 的利润', { view: 'orders', selected_order: { id: 'order-1', order_code: 'ORD-1', version: 3 } }),
+    toolCalls: [{ name: 'get_order_detail', arguments: { search_text: 'ORD-2', include_related_income: false } }],
+    finalFromTools: tools => `订单 ORD-2 利润 ${toolPayloads(tools)[0].query_result.orders[0].profit}`,
+  });
+  assert.equal(result.body.tool_calls[0]?.status, 'completed', 'an explicitly named other order may be queried when orders.view is allowed');
+  assert.equal(result.body.data.query_results[0].orders[0].id, 'order-2');
+  assert.equal(state.rpcCalls.find(call => call.name === 'ai_order_query').args.p_args.search_text, 'ORD-2');
+  assert.match(result.body.data.answer, /1000/);
+}
+{
+  const state = baseState({ deniedFeatures: ['dashboard.view'] });
+  const result = await runScenario({
+    state, body: baseBody('另外单独查订单 ORD-2 的利润', { view: 'dashboard', period: { start: '2027-01-01', end: '2027-01-31', month: '2027-01' }, date_field: 'orderDate' }),
+    toolCalls: [{ name: 'get_order_detail', arguments: { search_text: 'ORD-2', include_related_income: false } }],
+    finalFromTools: tools => `订单 ORD-2 利润 ${toolPayloads(tools)[0].query_result.orders[0].profit}`,
+  });
+  assert.equal(result.body.tool_calls[0]?.status, 'completed', 'an unrelated rejected page hint must not block an allowed independent order query');
+  assert.equal(result.body.data.query_results[0].orders[0].id, 'order-2');
+  assert.equal(state.rpcCalls.some(call => call.name === 'ai_order_query'), true);
+}
+
+// Route-priority requests execute through the real handler. Explicit new-order
+// instructions must reach draft_accounting even with a GMV pointer; a genuine
+// profit question keeps the query tool alongside intake. Duplicate-only or
+// "check first, do not enter" requests must reject a model's attempted draft.
+{
+  const state = baseState();
+  const result = await runScenario({
+    state, body: baseBody(`新增订单，GMV 见下方\n${routingSheet}`, null, { conversation_id: null }),
+    toolCalls: [{ name: 'draft_accounting', arguments: draftOrderArgs }],
+    finalFromTools: tools => { const draft = toolPayloads(tools).find(payload => payload.draft)?.draft; return `已生成草稿，GMV ${draft?.order?.gmv}`; },
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('draft_accounting'), 'explicit new order with GMV pointer must expose draft_accounting to the model');
+  assert.equal(result.body.tool_calls[0]?.status, 'completed', 'the explicit new-order draft tool must actually execute');
+  assert.equal(result.body.data.draft?.order?.gmv, 24300);
+  assert.match(result.body.data.answer, /已生成订单草稿/);
+}
+{
+  const state = baseState();
+  const result = await runScenario({
+    state, body: baseBody(`新增订单，帮我算一下利润\n${routingSheet}`, null, { conversation_id: null }),
+    toolCalls: [
+      { name: 'draft_accounting', arguments: draftOrderArgs },
+      { name: 'summarize_business', arguments: { date_field: 'order_date', start: '2027-01-01', end: '2027-01-31' } },
+    ],
+    finalFromTools: tools => { const draft = toolPayloads(tools).find(payload => payload.draft)?.draft; return `新增草稿利润 ${Number(draft?.order?.gmv) - Number(draft?.order?.cost)}`; },
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('draft_accounting'));
+  assert.ok(toolNames(request).includes('summarize_business'));
+  assert.deepEqual(result.body.tool_calls.map(call => [call.name, call.status]), [['draft_accounting', 'completed'], ['summarize_business', 'completed']]);
+  assert.equal(result.body.data.draft?.order?.gmv, 24300);
+  assert.equal(result.body.data.draft?.order?.cost, 22667);
+  assert.equal(result.body.data.analysis.summary.gmv, 4000);
+  assert.match(result.body.data.answer, /已生成订单草稿/);
+}
+for (const prefix of ['新增前先查重，不要录入', '这单录过吗']) {
+  const state = baseState();
+  const result = await runScenario({
+    state, body: baseBody(`${prefix}\n${routingSheet}`, null, { conversation_id: null }),
+    toolCalls: [{ name: 'draft_accounting', arguments: draftOrderArgs }],
+    finalAnswer: '当前只应查询查重结果，不能生成草稿。',
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('find_duplicate_orders'), `${prefix} must expose the duplicate-query tool`);
+  assert.equal(toolNames(request).includes('draft_accounting'), false, `${prefix} must not expose draft_accounting`);
+  assert.deepEqual(result.body.tool_calls.map(call => [call.name, call.status]), [['draft_accounting', 'failed']], `${prefix} must reject a model's attempted draft call`);
+  assert.equal(result.body.data.draft, null);
+  assert.equal(state.rpcCalls.some(call => call.name === 'ai_order_query'), false, 'a rejected draft call must not run duplicate/order data queries');
+}
+
 assert.equal(cases.length, 6);
-console.log(`Round 6 real-handler controlled-model regression passed: ${cases.map(entry => `${entry.name}[${entry.tool} -> ${entry.drillId}]`).join('; ')}; stale/permission contexts rejected without tool calls`);
+console.log(`Round 6 real-handler controlled-model regression passed: ${cases.map(entry => `${entry.name}[${entry.tool} -> ${entry.drillId}]`).join('; ')}; stale/missing/permission rejected objects blocked under forced model calls; explicitly named other orders and unrelated page hints remain queryable; explicit new orders invoke draft_accounting, mixed profit keeps both tools, and duplicate/no-intake requests reject attempted drafts`);
