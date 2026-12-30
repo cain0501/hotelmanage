@@ -10,7 +10,7 @@ const [report, fixture, checklist] = await Promise.all([
   readFile(resolve(root, 'docs/reconciliation-manual-review.md'), 'utf8'),
 ]);
 const statements = report
-  .split('\n')
+  .split(/\r?\n/)
   .map((line) => line.replace(/--.*$/, ''))
   .join('\n');
 

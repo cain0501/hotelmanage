@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import vm from 'node:vm';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const source = await readFile(resolve(root, 'public/app.js'), 'utf8');
+const source = (await readFile(resolve(root, 'public/app.js'), 'utf8')).replace(/\r\n/g, '\n');
 const indexSource = await readFile(resolve(root, 'public/index.html'), 'utf8');
 assert.match(source, /function linkifyAssistantText\(value(?:,inline=false)?\)\{/, 'assistant answers must turn raw booking URLs into links');
 assert.match(source, /linkifyAssistantText\(message\.content\|\|analysis\.answer/, 'analysis answers must use the safe link renderer');
