@@ -351,3 +351,18 @@ body #appShell[data-page=ai] .main-content{height:calc(100dvh - 64px);padding-bo
   .travel-rate-amount b{font-size:18px}
   .travel-board-rates .travel-board-head{padding:12px}
 }
+.travel-channel-compare{margin-top:12px;border:1px solid #ded4c1;border-radius:9px;background:#fffdf8;overflow:hidden}
+.travel-channel-compare>summary{cursor:pointer;padding:10px 13px;color:#5d4c31;font:600 12px var(--font-body);background:#f7f1e5;list-style:none}
+.travel-channel-compare>summary::-webkit-details-marker{display:none}
+.travel-channel-compare>summary::after{content:'⌄';float:right;color:#a68a58}
+.travel-channel-compare:not([open])>summary::after{content:'›'}
+.travel-compare-note{margin:0;padding:10px 13px;color:#716d60;font:12px/1.65 var(--font-body)}
+.travel-channel-compare .assistant-table-box{margin:0 10px 10px}
+.travel-channel-compare .assistant-md-table{min-width:900px}
+.travel-compare-actions{display:flex;flex-wrap:wrap;gap:7px;padding:0 12px 11px}
+.travel-compare-btn{border:1px solid #d9c9aa;border-radius:6px;background:#fffaf0;color:#765a2d;font:600 11px var(--font-body);padding:5px 9px;cursor:pointer}
+.travel-compare-btn:hover{background:#f4e8d2}
+.travel-compare-btn[aria-pressed="true"]{background:#173f37;border-color:#173f37;color:#fff}
+.travel-channel-status{margin:0 10px 10px;border-top:1px solid #eee3d0;padding-top:8px}
+.travel-channel-status>summary{cursor:pointer;color:#7b7568;font:11px var(--font-body);margin-bottom:6px}
+.travel-channel-status .assistant-table-box{margin:0}

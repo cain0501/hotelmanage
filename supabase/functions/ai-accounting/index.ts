@@ -8,6 +8,7 @@ import {
 } from '../_shared/domain.ts';
 import { createTravelProvider, isTravelProviderConfigured } from './travel-provider.ts';
 import type { TravelProvider, TravelSearchRequest } from './travel-provider.ts';
+import { travelChannelStatuses } from './travel-channels.ts';
 import { summarizeTravelRates } from './travel-rate-summary.ts';
 import { TRAVEL_RAW_PRICE_FEATURE, applyCustomerTravelHotel, applyCustomerTravelRate } from './travel-customer-pricing.ts';
 import { loadRecentTravelSearch } from './travel-state.ts';
@@ -1227,6 +1228,9 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
         next_page_token: result.page?.nextPageToken ?? null,
         warning: result.warning || '',
         price_note: '以上为当前账号可见的奢隐实时搜索参考价，不是锁定价；请直接引用，不要自行加价、减价或换算；最终以官方锁价为准。不得写入订单、GMV、成本或收款。',
+        channel_id: result.provider,
+        channel_label: '奢隐主渠道',
+        channels: travelChannelStatuses(),
       },
     };
   }
@@ -1279,6 +1283,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
     const rawRates = result.data || [];
     const rates = customerTravelView ? rawRates.map(applyCustomerTravelRate) : rawRates;
     const summary = summarizeTravelRates(rates, String(args.room_keyword || ''));
+    const nights=request.checkIn&&request.checkOut?Math.max(1,Math.round((Date.parse(`${request.checkOut}T00:00:00Z`)-Date.parse(`${request.checkIn}T00:00:00Z`))/86400000)):1;
     return {
       travel_reference: {
         kind: 'hotel_rate_plans',
@@ -1289,6 +1294,8 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
         booking_url: rates[0]?.hotel?.bookingUrl,
         check_in: request.checkIn,
         check_out: request.checkOut,
+        nights,
+        rooms: request.rooms||1,
         meal_type_filter: request.mealType || null,
         cancelable_filter: request.cancelable || null,
         room_keyword_filter: String(args.room_keyword || '').trim() || null,
@@ -1314,6 +1321,9 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
         booking_disabled: customerTravelView,
         warning: result.warning || '',
         price_note: 'average_price 是当前账号可见的每间夜含税参考均价参考值，不是锁定价或最终总价；请直接引用，不要自行加价、减价或换算；最终以官方锁价为准。不得写入订单、GMV、成本或收款。',
+        channel_id: result.provider,
+        channel_label: '奢隐主渠道',
+        channels: travelChannelStatuses(),
       },
     };
   }

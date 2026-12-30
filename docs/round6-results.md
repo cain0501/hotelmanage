@@ -104,7 +104,45 @@
 
 ## 阶段 3｜网站多渠道查价
 
-待执行。
+- 起止范围：`01a7bfa` → 阶段 3 提交（本文件所在提交）
+- 改动文件：`supabase/functions/ai-accounting/travel-channels.ts`（新增渠道状态与授权披露）、`supabase/functions/ai-accounting/index.ts`、`public/app.js`、`public/journal.css`、`public/index.html`、`scripts/check-round2-browser.mjs`、`scripts/check-round6-stage3.mjs`、`scripts/check-round6-stage2-visual.mjs`、`tests/round6-travel-channels-regression.mjs`、`tests/round6-travel-comparison-regression.mjs`，以及版本断言测试。
+
+### 渠道核验状态
+
+| 渠道 | 本轮状态 | 依据 |
+|---|---|---|
+| 奢隐主渠道（RollingGo 只读适配器） | 已实现、既有生产联调记录；本轮本地未重新连接 | 仓库已有 `rollinggo-provider.ts`、`travel-provider.ts` 和只读工具；已有文档记录生产只读酒店搜索/资料/房型/标签已联调。当前任务未部署、未使用生产密钥重新调用；本地测试使用模拟与契约夹具。 |
+| Trivago、Skiplagged | 仅实现状态与关闭开关，未实现适配器 | 仓库没有服务端适配器；未确认官方服务端接口/授权，前端不直接抓网页。 |
+| MyTour、Flybest | 缺授权 | 需要本人授权账号与 Sabre/权益条款，保持关闭。 |
+| LiteAPI、Directrate | 缺授权 | 缺少服务端密钥、沙盒/积分额度确认，未调用。 |
+| 携程问道 | 缺授权 | 需要独立 HTTPS 适配与服务端授权，保持关闭。 |
+| Trip Deals | 不可用 | 尚未确认有效服务端工具。 |
+| Kiwi、Viator | 缺授权且范围受限 | 分别只用于明确机票、活动需求，不加入普通酒店询价。 |
+
+- 新增服务端 `travelChannelStatuses()`，把「已配置 / 已关闭 / 缺授权 / 未实现 / 不可用」和所需条件/原因写入旅行结果。即使有人设置渠道环境开关，但没有服务端适配器，也继续按关闭处理，绝不返回样例价格。只有主渠道实际配置并拿到真实结果时才标为 `available`；未知佣金规则始终为空，不填零。
+- 搜索/房型结果新增 `channel_id`、`channel_label`、`channels`；房型结果新增 `rooms` 与 `nights`，用于准确计算全程预估，不再把酒店最低价当作指定房型同条件价。
+
+### 前台统一结果与内部比较表｜部分通过
+
+- 房型卡片下方新增「渠道比较（内部）」：列为渠道、方案、餐食/权益、均价/晚、全程预估（晚数×间数）、取消规则、预计佣金、查询时间、是否需人工确认/非锁定结论。金额右对齐，未知佣金显示「未知（未配置规则）」，缺少价格的利率显示「—」而不是 ¥0。
+- 表格下方另列其它渠道状态及原因（缺授权/未实现/不可用），默认展开，解释为什么没有对照价格；同时明确提示当前只有主渠道报价，不能宣称全网最低或节省金额。
+- 表格复用安全表格组件，支持复制/按权限导出；宽表只在组件内部滚动。比较表禁止对未知渠道自动填入价格。
+- 操作：支持「重新查价」按钮（启用模型时发送一条明确重查请求；未启用模型时给错误提示且不发送）与「加入比较」（本地会话内切换 aria-pressed，后续可被客户报价使用）。
+- 未完成：生成客户报价、客户版白名单导出、转录单草稿属于阶段 4，当前只预留了选择状态与内部表格数据，不在本阶段写成已实现。没有真实接入任何新增外部渠道，因此没有真实跨渠道价格或差额数据可报告。
+
+### 阶段 3 验证记录
+
+| 验证 | 结果 | 证据 |
+|---|---|---|
+| `node --experimental-strip-types --test tests/*.mjs` | 通过，46/46，exit 0 | `E:\hotelmanage-round6-evidence-20261230-2346\stage3-unit-final.log` |
+| `node scripts/check-round2-browser.mjs`（含 R6 3 浏览器断言与 4 视口夹具） | 通过，exit 0 | `stage3-browser-attempt3.log`（及 `stage3-browser-attempt1/2.log` 失败迭代记录） |
+| 截图 | `stage3-screens\rates-390.png`、`rates-1366.png`；同一运行还输出 9 个状态在 390/1366 的截图并在 768/1920 检查无页面横向溢出 | `stage3-screens\` |
+| `git diff --check` | 通过，exit 0 | 本地输出 |
+| 真实外部渠道调用 | 阻塞/未验证：无新渠道密钥或授权，未部署、未付费；本轮没有把本地模拟当真实接通 | — |
+| 性能对照 | 未测（阶段 5） | — |
+
+- 测试覆盖：渠道清单唯一、未授权/未实现渠道保持 disabled、缺 key 不显示 available、未知佣金为空、全程预估算式、缺价格不显示 ¥0、内部表行数、其它渠道状态可见、重新查价在模型关闭时不发送/开启时只发一次、加入/移除比较、无上游品牌暴露。
+- 回退：阶段 3 为独立提交，可用 `git revert` 回退；前端版本提升至 app `20261230-130`、journal.css `125`。服务端 Edge Function 尚未部署，需另行确认部署；未新增 SQL 或数据库表。
 
 ## 阶段 4｜业务联动与客户报价
 
