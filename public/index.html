@@ -354,7 +354,7 @@
     <style>
       .admin-permission-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:14px}.admin-permission-item{display:flex;align-items:flex-start;gap:9px;padding:12px;border:1px solid #e4ded2;border-radius:8px;background:#fffdf8}.admin-permission-item input{margin-top:3px}.admin-permission-item strong{display:block;color:#244f47;font-size:12px}.admin-permission-item small{display:block;color:#8c867d;font-size:10px;line-height:1.45;margin-top:3px}.admin-user-status{display:inline-flex;padding:3px 8px;border-radius:999px;background:#f3eee5;color:#6d5b42;font-size:10px}.admin-user-status.approved{background:#e6f2e9;color:#267255}.admin-user-status.rejected,.admin-user-status.suspended{background:#f8e7e3;color:#a84d3e}.admin-user-status.pending{background:#fff1d9;color:#9b6b22}.admin-toolbar{margin-bottom:15px}
     </style>
-    <link rel="stylesheet" href="ai-workbench.css?v=20261230-118" />
+    <link rel="stylesheet" href="ai-workbench.css?v=20261230-121" />
     <link rel="stylesheet" href="data-pages.css?v=20261230-117" />
     <link rel="stylesheet" href="journal.css?v=124" />
 </head>
@@ -493,7 +493,7 @@
           <p>工作台状态</p>
           <small id="cloudStatus">云端同步准备中</small>
           <small id="currentUserEmail"></small>
-          <small class="app-version">版本 20261230-123</small>
+          <small class="app-version">版本 20261230-127</small>
           <button class="text-button sidebar-action" id="migrateLocalData" type="button">上传本地数据</button>
           <button class="text-button sidebar-action" id="signOut" type="button">退出登录</button>
         </div>
@@ -693,6 +693,7 @@
             <span>会话</span>
             <button class="assistant-new-chat" id="newAssistantConversation" type="button"><svg class="nav-svg" aria-hidden="true"><use href="#icon-plus"></use></svg>新建对话</button>
           </div>
+          <label class="assistant-history-search"><input id="assistantHistorySearch" type="search" aria-label="搜索会话" placeholder="搜索酒店、日期或任务" autocomplete="off" /></label>
           <div id="assistantConversationHistory" class="assistant-history"></div>
           <button class="assistant-history-toggle" id="toggleAssistantHistory" type="button"><span id="toggleAssistantHistoryLabel">查看全部会话</span><svg class="nav-svg" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
         </section>
@@ -717,6 +718,8 @@
                 <div class="ai-entry-actions">
                   <span id="aiAccountingStatus" class="ai-status" role="status">AI 会自动判断任务类型，涉及保存时仍会先给你确认。</span>
                   <div class="ai-composer-actions">
+                    <button class="button quiet ai-run-control" id="aiStopButton" type="button" hidden>停止</button>
+                    <button class="button quiet ai-run-control" id="aiRetryButton" type="button" hidden>重试</button>
                     <button class="button quiet ai-attach-button" id="toggleAssistantMaterials" type="button"><svg class="nav-svg" aria-hidden="true"><use href="#icon-attach"></use></svg>附件</button>
                     <button class="button primary" id="aiParseButton" type="button">发送</button>
                   </div>
@@ -1018,10 +1021,11 @@
 <script src="shared/view-render.js?v=20261230-121"></script>
 <script src="shared/realtime-batch.js?v=20261230-121"></script>
 <script src="shared/realtime-sync.js?v=20261230-121"></script>
+<script src="shared/assistant-markdown.js?v=20261230-125"></script>
 <script src="hotels.js?v=122"></script>
 <script src="operations.js?v=121"></script>
 <script src="journal.js?v=122"></script>
-<script src="app.js?v=20261230-123"></script>
+<script src="app.js?v=20261230-127"></script>
     <script src="dusk-motion.js?v=20261230-117"></script>
   </body>
 </html>

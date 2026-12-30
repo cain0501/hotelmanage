@@ -1,5 +1,7 @@
 import { checkJournal } from './check-journal.mjs';
 import { checkRound6Stage1 } from './check-round6-stage1.mjs';
+import { checkRound6Stage2 } from './check-round6-stage2.mjs';
+import { checkRound6Stage2Visual } from './check-round6-stage2-visual.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -2009,6 +2011,8 @@ console.log('R5-02d save callback preserves a newer realtime value in memory, de
   try {
     await opened.isolatedPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
     await loginIsolated(opened.isolatedPage, USER_A, 'round6 stage1');
+    await checkRound6Stage2(opened.isolatedPage);
+    await checkRound6Stage2Visual(opened.isolatedPage);
     await checkRound6Stage1(opened.isolatedPage);
   } finally {
     await opened.isolatedContext.close();

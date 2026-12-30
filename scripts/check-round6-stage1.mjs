@@ -160,11 +160,15 @@ export async function checkRound6Stage1(page) {
       result.sending = { buttonDisabled: byId('aiParseButton').disabled, buttonText: byId('aiParseButton').textContent, active: assistantConversationId };
       const switchedDuringSend = switchAssistantConversation('conv-a');
       result.switchedDuringSend = { active: assistantConversationId, buttonDisabled: byId('aiParseButton').disabled, buttonText: byId('aiParseButton').textContent, processActive: Boolean(assistantActiveProcess) };
+      const returningDuringSend = switchAssistantConversation('conv-b');
+      result.returningDuringSend = { active: assistantConversationId, processActive: Boolean(assistantActiveProcess), stopVisible: !byId('aiStopButton').hidden, thread: threadText() };
+      const backToA = switchAssistantConversation('conv-a');
       resolveFetch({ ok: true, json: async () => ({ data: { answer: '迟到的 B 回答' }, tool_calls: [] }) });
       await sending;
       await sleep(30);
       await release('conv-a');
       await switchedDuringSend;
+      await backToA;
       result.lateSend = {
         active: assistantConversationId,
         thread: threadText(),
@@ -258,6 +262,9 @@ export async function checkRound6Stage1(page) {
   assert.equal(conversation.switchedDuringSend.buttonDisabled, false, 'switching away must restore the send button');
   assert.equal(conversation.switchedDuringSend.buttonText, '发送');
   assert.equal(conversation.switchedDuringSend.processActive, false, 'the old process indicator must be cleared on switch');
+  assert.equal(conversation.returningDuringSend.active, 'conv-b');
+  assert.equal(conversation.returningDuringSend.processActive, true, 'returning to a still-running conversation must show its progress');
+  assert.equal(conversation.returningDuringSend.stopVisible, true, 'a still-running conversation must offer a stop control');
   assert.equal(conversation.lateSend.active, 'conv-a');
   assert.doesNotMatch(conversation.lateSend.thread, /迟到的 B 回答/, 'a late send result must not appear in another conversation');
   assert.deepEqual(conversation.lateSend.inserts, ['迟到的 B 回答'], 'the late answer must still be stored in its originating conversation only');
