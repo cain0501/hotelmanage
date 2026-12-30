@@ -243,3 +243,75 @@
 - 未测/阻塞：真实线上网络、真实模型、真实新增渠道、生产部署与付费调用均未执行；上述本地通过不等于线上已生效。基准使用内存 Supabase 替身，不能确认生产网络/数据库延迟。
 - 待部署项：`supabase/functions/ai-accounting/chat-routing.ts`、`index.ts`、`travel-channels.ts`、`travel-provider.ts` 及旅行结果字段等服务端改动尚未推送/部署；本轮没有 SQL 迁移可部署，也没有新生产库表。前端静态资源已在分支提交，版本最终为 `20261230-132`（app），需要发布到预览/正式前另行确认。
 - 最终交付范围：`792b547..阶段 5 提交`，包含阶段 1 `b1eb42d`、阶段 2 `01a7bfa`、阶段 3 `9c3ec1f`、阶段 4 `6af2e5f` 和阶段 5 提交；未 push、未部署、未操作生产、未清理未跟踪文件、未改 `ui-lab/`。
+
+## 第六轮复审返工（R6-01 至 R6-07）
+
+- 复审依据：`origin/main` 的 `953096b docs: 第六轮独立复审和七项返工验收`，即 `docs/round6-review.md`；本地 UTF-16 副本 `E:\hotelmanage-round6-evidence-20261230-2346\round6-review-origin-main.txt`。复审原结论为“暂不通过”，本分支按 R6-01 至 R6-07 逐项返工。
+- 起止范围：`1cb57ff`（阶段 5）→ `b4bdfba`（本次返工，包含本记录）。后续复审若继续返工，应在本节追加新提交，不覆盖以下证据。
+- 返工分支：`round6-execution`。未 push、未部署、未调用真实模型或新增付费渠道、未操作生产库。
+- 返工后的前端缓存版本：`app.js?v=20261230-133`、`hotels.js?v=123`、`ai-workbench.css?v=20261230-123`。`journal.js` 本轮未改，保持 `122`。
+- 修改文件：`public/app.js`、`public/hotels.js`、`public/index.html`、`public/ai-workbench.css`、`scripts/check-round2-browser.mjs`、`scripts/check-round6-stage1.mjs`、`scripts/check-round6-stage4.mjs`、`scripts/check-round6-rework-critical.mjs`（新增）、`supabase/functions/ai-accounting/chat-routing.ts`、`travel-channels.ts`、`travel-provider.ts`、`rollinggo-provider.ts`、`index.ts`、`business-context.ts`（新增）、`tests/chat-routing-regression.mjs`、`tests/round6-concurrency-cover-regression.mjs`、`tests/round6-travel-channels-regression.mjs`、`tests/round6-travel-comparison-regression.mjs`、`tests/round6-business-context-regression.mjs`、`tests/round6-business-context-server-regression.mjs`（新增），以及同步缓存版本断言的 5 个既有测试。
+
+### R6-01 清空会话并发｜通过（浏览器行为）
+
+- 原问题：清空 A 时先删除 A 的消息，等待返回后才重新读取全局当前会话；期间切到 B 会清空 B 的消息并放弃 B 的草稿，且无法区分账号、登录纪元和具体操作。
+- 修复：开始时固定用户、`sessionEpoch`、会话和操作版本；对原目标的消息、上下文、摘要执行删除，所有写请求均携带捕获的账号与会话；只更新仍属于该账号/纪元/会话且操作版本有效的界面。清空 A 后切到 B 不再清空 B 的消息、缓存或操作 B 的草稿，A→B→A 返回 A 时显示已清空结果。清空正在生成的会话会中止请求并阻止迟到回答写回；删除部分失败或草稿放弃失败时显示失败/部分失败，成功后才清空对应缓存与草稿并恢复发送按钮。在途读取和生成在写缓存前检查数据版本，清空前发出的读取不能回填旧内容。
+- 新增验收：延迟写 A→B、A→B→A、清空时仍在生成（含 `AbortSignal` 已中止）、部分删除失败、草稿放弃失败、成功后按钮/状态恢复、换号后旧清空不更新新账号界面，并核对每条写请求的用户与会话、缓存及草稿归属。
+- 失败证据：`rework-critical-fail2.log` 显示 `R6-01: clearing A must not clear B messages`（修复前）；修复后该断言通过。通过证据：`rework-critical-attempt13.log`、`rework-all-attempt1.log`、`rework-all-final2.log`、`rework-all-final3.log`。
+
+### R6-02 报价币种｜通过（报价、草稿与展示边界）
+
+- 原问题：USD 200 对客价、CNY 1200 渠道成本可直接生成 `gmv=200、cost=1200` 的草稿，没有币种或换算依据；日元与人民币还共用 `¥` 符号。
+- 修复：当前单币种账本只接受 CNY；非 CNY 即使对客与成本同为外币，也在生成草稿前阻止并说明需要汇率换算/再次确认，不自动回落人民币。报价视图与表单明确校验币种，空币种显示“币种待确认”。`JPY` 使用 `JP¥`，USD 等使用独立符号。对客外币的预览、复制、文本导出和图片仍保留原币种金额，且不暴露成本、佣金、供应商或内部方案字段。纯 CNY 草稿的 `gmv` 取对客总价，`cost` 取内部均价×晚数×间数并保留两位舍入；报价转单只生成未保存草稿，保存仍由既有订单表单发起。
+- 新增验收：USD/CNY、JPY/CNY、USD/USD、JPY/JPY 均不得生成草稿；纯 CNY 多间多晚得到 `gmv=10000.1、cost=4800`；JPY、USD、CNY 与空币种符号不同；外币预览/纯文本/复制/文本导出/图片均保留 USD 且不含成本或内部字段，并验证阻止后草稿仍为空。未执行汇率换算，也未新增换汇功能。
+- 失败证据：`rework-critical-fail4.log` 显示 `R6-02: USD customer quote against CNY channel cost must not create a draft`（修复前）；通过证据：`rework-all-final2.log`、`rework-all-final3.log`。纯 CNY 对客价/成本、未保存草稿和版本化展示另由 `rework-critical-attempt13.log` 与完整浏览器回归覆盖。
+
+### R6-03 报价方案与会话隔离｜通过（浏览器行为）
+
+- 原问题：比较项放在全局 Map 且只按方案 ID 保存，打开报价默认取第一项；历史入住/旧查价方案可通过自动延长的用户有效期重新成为可转单报价，并可替换已有内存草稿。
+- 修复：比较键改为账号、会话、酒店、日期、晚数/间数、成人儿童及年龄、餐食、取消、房型条件、查价时间 scope 与方案 ID 的组合；多选时显示明确的方案选择界面，不默认取第一项；报价和比较状态带账号/会话，切换会话不引用其他会话的选择。报价视图分别校验方案归属、币种、用户填写的有效期、入住日不得早于今天，以及供应商 `retrieved_at` 不得超过 24 小时；修改有效期不能让旧查价重新有效。重新查价保留 `guests`、`children`、`child_ages`、`meal_type`、`cancelable`、`room_keyword`，以 presence 判断保留 `false/0`。已有草稿时先确认替换，拒绝则保留旧草稿；确认后替换。客户报价图片按像素宽度换行，不再截断 46 字，长取消/退款条款会完整绘制。
+- 新增验收：两个会话、同计划跨日期保存为两个独立选择、多选后明确选择第二项、按会话隔离的选择不打开其他会话报价、历史入住日、旧供应商查价时间、从旧消息重新打开历史方案并填价后仍被拒绝且不生成/替换草稿、已有草稿确认与拒绝、重新查价保留成人 3/儿童 1/年龄 5/`NO_MEAL`/`NON_CANCELABLE`、长取消条款图片完整输出。既有阶段 4 回归继续覆盖 `is_on_request`（库存/价格待确认）不得转单、有效期与到期阻止。
+- 失败/问题证据：复审单 `R6-03` 的独立复现；返工中相关失败迭代保留在 `rework-critical-attempt1.log` 至 `rework-critical-attempt4.log` 及夹具修正记录。通过证据：`rework-critical-attempt13.log`（多选第二项、已有草稿确认、长取消条款图片）、`rework-all-final2.log`、`rework-all-final3.log`（含旧消息重新打开）。`check-round6-stage4.mjs` 的既有报价有效期、需确认库存、复制/图片/文件导出断言继续通过。
+
+### R6-04 自然语言查重｜通过（路由单测）
+
+- 原问题：在 `travelEnabled=true` 时，英文“帮我查一下有没有重复”加整张订单只得到旅行工具，未执行订单查重；同义句、已有草稿和禁用旅行能力的路由也不稳定。
+- 修复：新增自然语言查重识别（查重/查重复/查一下…重复/有没有…重复/是否…重复/订单…重复/重复订单/重复预订/重复录入/同一订单/撞单等），并让强查询判断覆盖查重。旅行请求与草稿修改判断改用去除字段表后的指令文本；已有草稿时执行查重不暴露更新/放弃草稿工具，避免把整张订单的酒店/日期误当旅行或编辑命令。
+- 新增验收：6 组前后置同义句 × `travelEnabled` true/false × 有/无活跃草稿；必须进入业务查询并暴露 `find_duplicate_orders`，不创建草稿，不暴露草稿写入或旅行工具。`tests/chat-routing-regression.mjs` 通过。
+- 问题证据：复审单 `R6-04` 的复现；通过证据：`rework-unit-final2.log`（以及最终单测日志）中的 `chat-routing-regression.mjs`。未用真实模型验证，验证的是确定性路由与工具集。
+
+### R6-05 图片失败处理｜通过（浏览器行为）
+
+- 原问题：图片事件报错只移除节点，失败 URL 仍在 30 分钟缓存里；`ensureCovers` 会跳过该 ID；手动图过期但损坏时也会阻断供应商图降级。
+- 修复：新增按 URL 的 60 秒失败退避；图片报错只使当前 URL 失效，晚到的旧图错误不能删除更新的缓存；保留资料中的手动图设置，手动图损坏时允许供应商图临时兜底。供应商图损坏会删除对应缓存并进入有界退避，重新进入/重置后允许重新尝试；封面刷新经现有队列按确认 ID 去重。酒店资料库页面会触发相关订单封面同步。
+- 新增验收：同酒店十单只请求一次；手动图正常优先且保留设置；手动图 403 时临时用供应商图；供应商 403 后立即不重试、退避后可重试；晚到旧错误不删新图；重置再进入后可恢复一次请求；资料库和首页同步。`tests/round6-concurrency-cover-regression.mjs` 同步更新结构断言。
+- 问题证据：复审单 `R6-05`；通过证据：`rework-all-final2.log`、`rework-all-final3.log` 的 `R6-05 rework` 与既有 R6 1C 浏览器检查。
+
+### R6-06 多渠道与业务上下文｜部分通过，仍有阻塞
+
+- 原问题：渠道表中除 RollingGo 外的来源一律关闭，先前只给状态名称，无法区分“缺接口/缺凭据/缺适配器/缺授权”；服务端仅把浏览器 `business_context` 放入模型输入并加提示词，没有归属、版本和权限复核。
+- 已修复（服务端上下文）：新增 `business-context.ts` 的 `verifyBusinessContext`，按页面检查功能权限，限制原始对象大小与字段白名单，校验筛选条件类型；选中订单以 `id + user_id` 查询，要求版本与浏览器提示一致且订单号一致。归属不符、版本过期、权限不足、上下文取消/缺失、查询失败时返回 `accepted:false`，模型只收到 `verified_business_context`，并附“不得沿用旧对象”规则，不再接收原始浏览器对象作为事实。`index.ts` 已接入；订单/仪表盘/酒店/流水/日历等场景及权限拒绝、版本、归属、取消均有服务端单测。
+- 已修复（状态披露）：渠道状态增加 `adapterImplemented`、`interfaceConfirmed`、`credentialsConfigured`、`blockers`，区分缺接口、缺凭据、缺授权与不可用；只有现有 RollingGo 只读参考价适配器为已实现；前端标题改为“渠道状态与参考价（内部）”，明确“其它渠道未接通，不构成多渠道比价”。
+- 仍阻塞/未完成：没有第二个获授权的真实渠道，因此没有第二个真实价格来源，不能提供多渠道真实比价；Trivago/Skiplagged 缺已确认接口，MYTOUR 缺本人授权，LiteAPI/DirectRate 缺服务端凭据与适配器，均保持关闭。没有用样例价格填充，也没有把渠道状态表计作比价能力。**真实模型端到端、真实模型是否按六个业务场景选择工具并传递正确参数、真实旅行工具调用均未验证**；目前证据只到“服务端复核函数 + 路由/工具集 + 前端上下文与下钻单测/浏览器夹具”，不得据此宣称 R6-06 全部通过。没有新渠道可交付，也没有部署/授权动作。
+- 问题证据：复审单 `R6-06`；通过证据（限已实现范围）：`tests/round6-business-context-server-regression.mjs`、`tests/round6-business-context-regression.mjs`、`tests/round6-travel-channels-regression.mjs` 与最终 48/48 单测。真实模型与第二渠道仍列为未测/阻塞。
+
+### R6-07 会话缓存与分页｜通过（浏览器行为）
+
+- 原问题：同会话的旧 A 响应在版本检查前写缓存，可能污染 A→B→A 的新快照；分页只按 `created_at` 排序并用严格小于，同一时间的跨页消息可能遗漏。
+- 修复：首次读取按 `created_at` 与 `id` 双降序、`limit(30)`；加载更早消息使用同一稳定排序和 `range(offset, offset+29)`，按 ID 去重；读写每个会话的数据版本，旧 A 请求晚到不得写缓存。保留发送、生成、自动标题与真实数据切换的账号/纪元/会话守卫。
+- 新增验收：31 条相同 `created_at` 消息按唯一 ID 翻页且集合完整；A→B→A 时旧 A 响应最后返回后再次切回 A 只看到新快照；既有阶段 1 的 A→B→C、迟到回答、草稿/附件恢复分页回归继续通过。
+- 问题证据：复审单 `R6-07`；通过证据：`rework-all-final2.log`、`rework-all-final3.log` 的 `R6-07 rework` 与 R6 1B 浏览器检查。
+
+### 返工最终验证
+
+| 验证 | 结果 | 证据 |
+|---|---|---|
+| `node --experimental-strip-types --test tests/*.mjs` | 通过，48/48，零跳过，exit 0（含新增服务端上下文与六场景测试） | `rework-unit-final2.log` |
+| `node scripts/check-round2-browser.mjs` | 通过，exit 0；包含全部既有 R6 1B/1C/1D/2/3/4 与 R6-01/02/03/05/07 返工浏览器断言 | `rework-all-final3.log` |
+| `node --check public/app.js public/hotels.js scripts/check-round6-rework-critical.mjs` | 通过 | 本地命令输出 |
+| `git diff --check` | 通过 | 最终本地命令输出 |
+| SQL 复跑（`check-reconcile-sql.mjs`、`check-round2-sql.mjs`、`check-round3-audit-sql.mjs`） | 本轮无 SQL 变更；复跑结果见最终命令记录 | 本地命令输出 |
+
+- 环境：本机 PATH 没有 `git` 与 `npm`；Git 使用 `C:\Users\Administrator\AppData\Local\Programs\MinGit\cmd\git.exe`，Node 使用 bundled runtime 直接运行测试脚本，未安装新依赖。浏览器为固定 Edge headless + 本地模拟多账号 Supabase + 假北京时间，不是生产网络或生产数据库。
+- 本轮没有 SQL 迁移、没有费用支出、没有新增真实渠道、没有生产写入；所有新断言基于本地脱敏夹具。R6-06 的真实模型端到端/工具参数/第二渠道仍阻塞，需在具备真实模型和获授权渠道的环境单独验收；本分支不会把状态披露或静态单测当作多渠道比价或真实模型通过。
+- 交付方式：保留在原 `round6-execution` 分支，交由 Codex 再次独立复审；不 push、不并入 preview/main、不部署。未跟踪的既有本地文件（含 `tmp/`、`ui-lab/`、预览目录等）未纳入本次提交。

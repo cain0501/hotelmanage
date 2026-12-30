@@ -176,6 +176,6 @@ assert.match(releasePlan, /旧客户端兼容策略/, 'the release plan must doc
 assert.match(releasePlan, /权限开通清单/, 'the release plan must include the per-account permission checklist');
 assert.match(releasePlan, /失败回退方案/, 'the release plan must include failure rollback');
 assert.match(releasePlan, /不得恢复 `ledger_transactions` 的 DELETE 删除策略/, 'rollback must never restore automatic ledger deletion');
-assert.match(html, /app\.js\?v=20261230-132/, 'the client cache version must be bumped for publish');
+assert.match(html, /app\.js\?v=20261230-133/, 'the client cache version must be bumped for publish');
 
 console.log('Round 2 SQL and permission contract tests passed');

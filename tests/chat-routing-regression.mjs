@@ -298,6 +298,18 @@ GMV / 售价：24300
     assertNoTools(result, ['draft_accounting', 'draft_data_change'], `${query} must not expose draft writes`);
   }
 
+  for (const query of ['帮我查一下有没有重复', '有没有重复订单', '是否重复', '查重一下', '这些订单重复了吗', '重复预订核对']) {
+    for (const travelEnabled of [false, true]) {
+      for (const activeDraft of [null, { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } }]) {
+        const result = route({ text: `${query}\n${pastedOrder}`, travelEnabled, activeDraft });
+        assert.ok(result.intents.includes('business_query'), `${query} (travel=${travelEnabled}) must route to business query`);
+        assert.ok(result.toolNames.includes('find_duplicate_orders'), `${query} must expose find_duplicate_orders`);
+        assert.equal(result.orderIntake, false, `${query} must not create an order draft`);
+        assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft', 'search_travel_hotels', 'get_travel_hotel_rates'], `${query} must not expose draft or travel tools`);
+      }
+    }
+  }
+
   const activeDraft = { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } };
   const ambiguous = route({ text: pastedOrder, activeDraft, travelEnabled: false });
   assert.equal(ambiguous.draftIntakeAmbiguous, true, 'a full new sheet paste with an active draft must ask before replacing it');

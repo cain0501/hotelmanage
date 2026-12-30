@@ -4,6 +4,7 @@ import { checkRound6Stage2 } from './check-round6-stage2.mjs';
 import { checkRound6Stage2Visual } from './check-round6-stage2-visual.mjs';
 import { checkRound6Stage3 } from './check-round6-stage3.mjs';
 import { checkRound6Stage4, checkRound6Stage4Visual } from './check-round6-stage4.mjs';
+import { checkRound6ReworkCritical } from './check-round6-rework-critical.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -53,6 +54,12 @@ const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
   'access-control-expose-headers': 'content-range',
+};
+const TEST_IMAGE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+const fulfillTestImage = async (route, url) => {
+  if (!/^https:\/\/(image-cdn\.rollinggo\.(?:cn|ai)|images\.example\.test)\//i.test(url)) return false;
+  if (url.includes('broken')) return route.fulfill({ status: 403, contentType: 'text/plain', body: 'forbidden' }).then(() => true);
+  return route.fulfill({ status: 200, contentType: 'image/png', body: TEST_IMAGE_PNG }).then(() => true);
 };
 
 function baseOrder(id, code, overrides = {}) {
@@ -515,6 +522,7 @@ await context.route('**/*', async route => {
   const url = route.request().url();
   if (url.startsWith(baseUrl)) return route.continue();
   if (url.startsWith(SUPABASE_URL)) return mockSupabase(route);
+  if (await fulfillTestImage(route, url)) return;
   return route.abort();
 });
 if (typeof context.routeWebSocket === 'function') {
@@ -566,6 +574,7 @@ const openIsolatedPage = async (clockMs = T0) => {
     const url = route.request().url();
     if (url.startsWith(baseUrl)) return route.continue();
     if (url.startsWith(SUPABASE_URL)) return mockSupabase(route);
+    if (await fulfillTestImage(route, url)) return;
     return route.abort();
   });
   if (typeof isolatedContext.routeWebSocket === 'function') {
@@ -2019,6 +2028,17 @@ console.log('R5-02d save callback preserves a newer realtime value in memory, de
     await checkRound6Stage4(opened.isolatedPage);
     await checkRound6Stage4Visual(opened.isolatedPage);
     await checkRound6Stage1(opened.isolatedPage);
+  } finally {
+    await opened.isolatedContext.close();
+  }
+}
+
+{
+  const opened = await openIsolatedPage();
+  try {
+    await opened.isolatedPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await loginIsolated(opened.isolatedPage, USER_A, 'round6 rework');
+    await checkRound6ReworkCritical(opened.isolatedPage);
   } finally {
     await opened.isolatedContext.close();
   }

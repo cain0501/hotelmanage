@@ -354,7 +354,7 @@
     <style>
       .admin-permission-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:14px}.admin-permission-item{display:flex;align-items:flex-start;gap:9px;padding:12px;border:1px solid #e4ded2;border-radius:8px;background:#fffdf8}.admin-permission-item input{margin-top:3px}.admin-permission-item strong{display:block;color:#244f47;font-size:12px}.admin-permission-item small{display:block;color:#8c867d;font-size:10px;line-height:1.45;margin-top:3px}.admin-user-status{display:inline-flex;padding:3px 8px;border-radius:999px;background:#f3eee5;color:#6d5b42;font-size:10px}.admin-user-status.approved{background:#e6f2e9;color:#267255}.admin-user-status.rejected,.admin-user-status.suspended{background:#f8e7e3;color:#a84d3e}.admin-user-status.pending{background:#fff1d9;color:#9b6b22}.admin-toolbar{margin-bottom:15px}
     </style>
-    <link rel="stylesheet" href="ai-workbench.css?v=20261230-122" />
+<link rel="stylesheet" href="ai-workbench.css?v=20261230-123" />
     <link rel="stylesheet" href="data-pages.css?v=20261230-117" />
     <link rel="stylesheet" href="journal.css?v=125" />
 </head>
@@ -931,15 +931,16 @@
     <dialog id="travelQuoteDialog" class="modal travel-quote-dialog">
       <div class="travel-quote-shell">
         <div class="modal-head"><div><p class="eyebrow">CLIENT QUOTE</p><h2>客户报价预览</h2></div><button class="icon-button" type="button" data-close="travelQuoteDialog" aria-label="关闭客户报价">×</button></div>
-        <div class="travel-quote-form">
+        <div id="travelQuotePicker" class="travel-quote-picker" hidden></div>
+        <div id="travelQuoteForm" class="travel-quote-form">
           <label>对客总价<input id="travelQuotePrice" type="number" min="0" step="0.01" inputmode="decimal" placeholder="请输入确认后的对客售价" /></label>
-          <label>币种<select id="travelQuoteCurrency"><option value="CNY">CNY</option><option value="USD">USD</option><option value="HKD">HKD</option><option value="JPY">JPY</option></select></label>
+          <label>币种<select id="travelQuoteCurrency"><option value="">请选择币种</option><option value="CNY">CNY</option><option value="USD">USD</option><option value="HKD">HKD</option><option value="JPY">JPY</option><option value="EUR">EUR</option><option value="GBP">GBP</option><option value="SGD">SGD</option><option value="THB">THB</option><option value="KRW">KRW</option><option value="AUD">AUD</option></select></label>
           <label>报价有效期至<input id="travelQuoteValidUntil" type="date" /></label>
           <label class="is-wide">服务条款 / 说明<input id="travelQuoteNote" type="text" maxlength="160" placeholder="仅填写可对客展示的必要条款" /></label>
         </div>
-        <div class="travel-quote-preview-label">客户版预览 · 仅包含下列对客字段</div>
+        <div id="travelQuotePreviewLabel" class="travel-quote-preview-label">客户版预览 · 仅包含下列对客字段</div>
         <div id="travelQuotePreview" class="travel-quote-preview"></div>
-        <div class="travel-quote-actions">
+        <div id="travelQuoteActions" class="travel-quote-actions">
           <button class="button quiet" type="button" data-copy-travel-quote>复制客户文案</button>
           <button class="button quiet" type="button" data-download-travel-quote-image>保存客户版图片</button>
           <button class="button quiet" type="button" data-export-travel-quote>导出客户版文件</button>
@@ -1044,10 +1045,10 @@
 <script src="shared/realtime-batch.js?v=20261230-121"></script>
 <script src="shared/realtime-sync.js?v=20261230-121"></script>
 <script src="shared/assistant-markdown.js?v=20261230-125"></script>
-<script src="hotels.js?v=122"></script>
+<script src="hotels.js?v=123"></script>
 <script src="operations.js?v=121"></script>
 <script src="journal.js?v=122"></script>
-<script src="app.js?v=20261230-132"></script>
+<script src="app.js?v=20261230-133"></script>
     <script src="dusk-motion.js?v=20261230-117"></script>
   </body>
 </html>

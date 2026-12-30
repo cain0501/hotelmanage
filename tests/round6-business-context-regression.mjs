@@ -15,8 +15,9 @@ assert.match(appSource, /business_context:currentBusinessContext\(\)/, 'the ephe
 assert.match(indexHtml, /id="assistantBusinessContext"/, 'the AI composer must show a visible context area');
 assert.match(appSource, /selectedOrderId=null;\s*renderAssistantBusinessContext\(\);/, 'switching conversations must clear an order selected in another conversation');
 assert.match(appSource, /previousView!==view&&view!=='ai'\)selectedOrderId=null/, 'changing business pages must not keep a stale selected object');
-assert.match(functionSource, /business_context: body\?\.business_context \|\| null/, 'the server must receive the visible context separately from authoritative data');
-assert.match(functionSource, /business_context 只表示用户当前可见的页面、日期、筛选或选中对象的提示，不是业务事实/, 'the server prompt must treat business_context as non-authoritative');
+assert.match(functionSource, /verified_business_context: verifiedBusinessContext/, 'the server must pass only its verified visible context, not raw browser hints');
+assert.match(functionSource, /verifyBusinessContext\(\{/, 'the server must verify ownership, version and permissions before passing context');
+assert.match(functionSource, /verified_business_context 只包含服务端已复核归属、权限和版本的当前可见页面/, 'the server prompt must treat verified context as non-authoritative to tool queries');
 assert.match(appSource, /function travelQuotePlainText\(view\)/, 'customer quote text must be built from the explicit whitelist view');
 assert.match(appSource, /const preview=byId\('travelQuotePreview'\)/, 'the customer preview must render separately from internal tables');
 assert.match(appSource, /customer-quote-\$\{view\.generated_at\.replace\(\/-\/g,''\)\}\.png/, 'image exports must use a generic filename without customer or internal ids');

@@ -3,11 +3,11 @@ const hotels = (() => {
   const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
   const city=s=>norm(s).replace(/市$/,'');
   const key=o=>JSON.stringify([city(o.location),norm(o.supplier)]);
-  const records=new Map(), aliases=new Map(), covers=new Map(), results=new Map(), jobs=new Map(), coverTries=new Map();
+  const records=new Map(), aliases=new Map(), covers=new Map(), results=new Map(), jobs=new Map(), coverTries=new Map(), brokenImages=new Map();
   let epoch=0, loading, offline=false, selected='', queue=Promise.resolve();
   function reset(){
     epoch++; loading=null; offline=false; selected='';queue=Promise.resolve();
-    for(const map of [records,aliases,covers,results,jobs,coverTries])map.clear();
+    for(const map of [records,aliases,covers,results,jobs,coverTries,brokenImages])map.clear();
     byId('hotelList').replaceChildren();
     byId('hotelSearch').value='';
     byId('hotelEditor').close();
@@ -51,15 +51,43 @@ const hotels = (() => {
     viewRender.invalidate();
     if(['hotels','home','calendar'].includes(activeView))renderViewIfStale();
   }
+  const imageBroken=url=>{
+    if(!url)return false;
+    const entry=brokenImages.get(url);
+    if(!entry)return false;
+    if(entry.until<=Date.now()){brokenImages.delete(url);return false;}
+    return true;
+  };
   function cover(o){
     const r=match(o);
     const manual=r?.manual_cover&&(!r.cover_until||r.cover_until>=chinaToday())?r.manual_cover:'';
     const remote=covers.get(r?.provider_id);
-    const src=manual||(remote?.until>Date.now()?remote.url:'');
+    const validManual=manual&&!imageBroken(manual)?manual:'';
+    const validRemote=remote&&remote.until>Date.now()&&!imageBroken(remote.url)?remote.url:'';
+    const src=validManual||validRemote;
+    const source=validManual?'manual':validRemote?'supplier':'';
+    const providerId=escapeHtml(String(r?.provider_id||''));
     return '<span class="j-cover" aria-hidden="true">'+(src&&/^https:\/\//i.test(src)?
-      `<img alt="" loading="lazy" referrerpolicy="no-referrer" src="${escapeHtml(src)}">`:'')+'</span>';
+      `<img alt="" loading="lazy" referrerpolicy="no-referrer" data-cover-provider="${providerId}" data-cover-source="${source}" src="${escapeHtml(src)}">`:'')+'</span>';
   }
-  document.addEventListener('error',e=>{if(e.target.matches?.('.j-cover img'))e.target.remove();},true);
+  document.addEventListener('error',e=>{
+    const image=e.target;
+    if(!image.matches?.('.j-cover img'))return;
+    const url=image.getAttribute('src')||'',providerId=image.dataset.coverProvider||'',source=image.dataset.coverSource||'';
+    image.remove();
+    if(!url)return;
+    brokenImages.set(url,{until:Date.now()+60000,providerId,source});
+    if(providerId&&source==='supplier'){
+      const cached=covers.get(providerId);
+      if(cached?.url===url)covers.delete(providerId);
+      coverTries.set(providerId,Date.now());
+    }
+    refresh();
+    if(activeView==='hotels'&&providerId){
+      const related=orders.filter(order=>match(order)?.provider_id&&String(match(order).provider_id)===String(providerId));
+      if(related.length)ensureCovers(related);
+    }
+  },true);
   function groups(){
     const map=new Map();
     for(const o of orders){
@@ -124,10 +152,11 @@ const hotels = (() => {
     for(const o of rows){
       if(!o||o.type!=='hotel'||!o.location||!o.supplier)continue;
       const r=match(o);if(!r?.provider_id)continue;
-      const manual=r.manual_cover&&(!r.cover_until||r.cover_until>=chinaToday())?r.manual_cover:'';
+      const manualRaw=r.manual_cover&&(!r.cover_until||r.cover_until>=chinaToday())?r.manual_cover:'';
+      const manual=manualRaw&&!imageBroken(manualRaw)?manualRaw:'';
       if(manual)continue;
       const cached=covers.get(r.provider_id);
-      if(cached&&cached.until>Date.now())continue;
+      if(cached&&cached.until>Date.now()&&!imageBroken(cached.url))continue;
       const lastTry=coverTries.get(r.provider_id)||0;
       if(Date.now()-lastTry<60000)continue;
       coverTries.set(r.provider_id,Date.now());
@@ -140,7 +169,7 @@ const hotels = (() => {
         if(token!==epoch||offline||!currentUser)return;
         const r=match(o);if(!r?.provider_id)return;
         const cached=covers.get(r.provider_id);
-        if(cached&&cached.until>Date.now())return;
+        if(cached&&cached.until>Date.now()&&!imageBroken(cached.url))return;
         try{
           const {data,error}=await supabaseClient.functions.invoke('hotel-catalog',{
             body:{city:o.location,name:o.supplier,id:r.provider_id},signal:AbortSignal.timeout(15000),

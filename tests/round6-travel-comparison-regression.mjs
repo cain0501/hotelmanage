@@ -41,7 +41,7 @@ assert.equal(helpers.travelNightCount(result), 2);
 assert.equal(helpers.travelNightCount({ check_in: '2027-01-01', check_out: '2027-01-03' }), 2);
 
 const html = helpers.travelRateBoard(result);
-assert.match(html, /渠道比较（内部）/);
+assert.match(html, /渠道状态与参考价（内部）/);
 assert.match(html, /奢隐主渠道/);
 assert.match(html, /全程预估（2 晚 · 3 间）/);
 assert.match(html, /¥14,683\.98/, 'the full-stay estimate must multiply average × nights × rooms');
@@ -52,7 +52,7 @@ assert.match(html, /缺授权/);
 assert.match(html, /公开住宿价渠道一/);
 assert.match(html, /未实现/);
 assert.match(html, /data-requery-travel="[^"]*102906/);
-assert.match(html, /data-compare-travel-rate="RP_1"/);
+assert.match(html, /data-compare-travel-rate="[^"]*RP_1"/);
 assert.match(html, /需人工确认，不能当作可订/);
 assert.match(html, /不能据此宣称全网最低或节省金额/);
 assert.doesNotMatch(html, /RollingGo|道旅/, 'user-facing comparison copy must not expose the upstream brand');

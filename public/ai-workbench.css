@@ -799,6 +799,14 @@ body:has(#aiView.active) .top-actions.dashboard-controls{display:none}
 .travel-quote-form{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin:4px 0 14px}
 .travel-quote-form label{display:grid;gap:5px;color:#777368;font-size:11px}
 .travel-quote-form .is-wide{grid-column:1/-1}
+.travel-quote-picker{display:grid;gap:8px;margin:4px 0 10px}
+.travel-quote-picker[hidden]{display:none}
+.travel-quote-picker-title{margin:0 0 3px;color:#655d4e;font-size:12px;line-height:1.6}
+.travel-quote-choice{display:grid;gap:4px;width:100%;text-align:left;border:1px solid #dcccb2;border-radius:9px;background:#fffaf0;color:#33453c;padding:10px 12px;cursor:pointer}
+.travel-quote-choice:hover,.travel-quote-choice:focus-visible{background:#f7ecd8;border-color:#b99a66}
+.travel-quote-choice strong{font:600 13px "Noto Serif SC",serif}
+.travel-quote-choice span{font-size:11px;line-height:1.5;color:#716a5c;overflow-wrap:anywhere}
+.travel-quote-form[hidden],.travel-quote-preview-label[hidden],.travel-quote-preview[hidden],.travel-quote-actions[hidden]{display:none!important}
 .travel-quote-form input,.travel-quote-form select{width:100%;box-sizing:border-box}
 .travel-quote-preview-label{font-size:10px;letter-spacing:.08em;color:#8a897e;margin:0 0 7px}
 .travel-quote-preview{border:1px solid #e2d6c2;border-radius:12px;background:#fbf7ee;padding:17px;min-height:160px}

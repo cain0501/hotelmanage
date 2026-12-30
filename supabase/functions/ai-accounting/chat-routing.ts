@@ -90,6 +90,7 @@ const BATCH_ACTION = /(统一|批量|替换|批改)/i;
 const ORDER_SPECIFIC = /(已有订单|原有订单|台账|所有订单|全部订单)/i;
 const DATA_CHANGE_FIELD = /(订单|渠道|供应商|酒店|航司|城市|航线|预订人|客户|付款平台|确认号|票号|状态|日期|金额|房间数|晚数|备注|取消政策|付款截止)/i;
 const STRONG_QUERY = /(未付款|未收款|待收款|待付款|待返佣|待开票|重复订单|查重|查重复|订单详情|订单列表|订单数|订单量|已收款订单|已付款订单|已开票订单|未开票订单|已确认订单|待确认订单|已取消订单|GMV|gmv|利润|毛利|营收|营业额|房晚|佣金|其它收入|其他收入|支出|应收|应付|欠款|排名|报表|流水|业绩)/i;
+const DUPLICATE_QUERY = /(查重|查重复|查一下.{0,12}重复|有没有.{0,6}重复|是否.{0,6}重复|订单.{0,6}重复|重复订单|重复预订|重复录入|重复的.{0,4}(?:订单|预订)|同一订单|同一笔订单|撞单)/i;
 const TIME_TERMS = /(本月|上月|这个月|上个月|今天|昨天|本周|上周|今年|去年|\d{4}年|\d{1,2}月|本季度|上季度|本年度|上年度)/i;
 const QUERY_ACTION = /(查|查询|看一下|看看|统计|汇总|算一下|算出|列表|明细|报表|多少|多少钱|几笔|数量|排名|情况|怎么样)/i;
 const BUSINESS_NOUN = /(订单|客户|供应商|预订人|房间|房态?|付款|收款|发票|佣金|返佣|收入|支出|成本|价格|利润|租金)/i;
@@ -180,7 +181,7 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   const accountingStrong = forceMaterial || ACCOUNTING_STRONG.test(directiveText);
   const accountingFact = ACCOUNTING_FACT.test(directiveText);
   const questionLike = QUERY_ACTION.test(directiveText) || QUESTION_WORD.test(directiveText);
-  const strongQuery = STRONG_QUERY.test(directiveText);
+  const strongQuery = STRONG_QUERY.test(directiveText) || DUPLICATE_QUERY.test(directiveText);
   const explicitKnowledge = EXPLICIT_KNOWLEDGE.test(directiveText);
   const memoryRequest = MEMORY_REQUEST.test(directiveText);
   const queryContext = questionLike || strongQuery || /(订单|列表|明细|统计|汇总|报表)/.test(directiveText) || explicitKnowledge;
@@ -223,8 +224,8 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   }
 
   const draftEdit = Boolean(activeDraft) && !explicitBatch && !explicitNewOrder && !draftIntakeAmbiguous && (
-    DRAFT_WORDS.test(normalized)
-    || (EDIT_WORDS.test(normalized) && (FIELD_WORDS.test(normalized) || /^(?:把|将|这个|这笔|它)/.test(normalized)))
+    !strongQuery && (DRAFT_WORDS.test(directiveText)
+    || (EDIT_WORDS.test(directiveText) && (FIELD_WORDS.test(directiveText) || /^(?:把|将|这个|这笔|它)/.test(directiveText))))
     || activeDraftAssignment
   );
   if (draftEdit) {
@@ -235,7 +236,7 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
     add('knowledge', KNOWLEDGE_TOOL_NAMES);
   }
   if (memoryRequest) add('memory', MEMORY_TOOL_NAMES);
-  if (input.travelEnabled === true && TRAVEL_REQUEST.test(normalized)) add('travel', TRAVEL_TOOL_NAMES);
+  if (input.travelEnabled === true && TRAVEL_REQUEST.test(directiveText)) add('travel', TRAVEL_TOOL_NAMES);
 
   let fallbackAll = false;
   if (!intents.size) {

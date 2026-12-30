@@ -9,7 +9,7 @@
  */
 import { isTravelProviderConfigured, runtimeEnv } from './travel-provider.ts';
 
-export type TravelChannelState = 'available' | 'disabled' | 'missing_authorization' | 'not_implemented' | 'unavailable';
+export type TravelChannelState = 'available' | 'disabled' | 'missing_authorization' | 'missing_credentials' | 'missing_interface' | 'not_implemented' | 'unavailable';
 export type TravelChannelKind = 'hotel' | 'flight' | 'activity';
 
 export interface TravelChannelStatus {
@@ -22,6 +22,10 @@ export interface TravelChannelStatus {
   /** What capability would be required before this channel can be enabled. */
   requirement: string;
   reason: string;
+  adapterImplemented: boolean;
+  interfaceConfirmed: boolean;
+  credentialsConfigured: boolean;
+  blockers: string[];
   /** Empty until a verified commission rule exists. Unknown must never become zero. */
   commissionRule: '';
 }
@@ -34,6 +38,10 @@ interface ChannelDefinition {
   state: Exclude<TravelChannelState, 'available'>;
   reason: string;
   envSwitch: string;
+  adapterImplemented: boolean;
+  interfaceConfirmed: boolean;
+  credentialsConfigured: boolean;
+  blockers: string[];
 }
 
 const channelDefinitions: ChannelDefinition[] = [
@@ -42,18 +50,20 @@ const channelDefinitions: ChannelDefinition[] = [
     label: '公开住宿价渠道一',
     kind: 'hotel',
     requirement: '官方服务端接口或书面授权、可核对房型与餐食的返回结构、调用配额',
-    state: 'not_implemented',
+    state: 'missing_interface',
     reason: '当前没有已确认的官方服务端接口或授权；前端不直接抓取网页，未启用。',
     envSwitch: 'TRAVEL_CHANNEL_TRIVAGO_ENABLED',
+    adapterImplemented: false, interfaceConfirmed: false, credentialsConfigured: false, blockers: ['interface'],
   },
   {
     id: 'skiplagged',
     label: '公开住宿价渠道二',
     kind: 'hotel',
     requirement: '可用的服务端接口、授权条款、目标房型与取消规则字段',
-    state: 'not_implemented',
+    state: 'missing_interface',
     reason: '当前没有已确认的服务端接口或授权；不能用酒店最低价冒充同条件报价，未启用。',
     envSwitch: 'TRAVEL_CHANNEL_SKIPLAGGED_ENABLED',
+    adapterImplemented: false, interfaceConfirmed: false, credentialsConfigured: false, blockers: ['interface'],
   },
   {
     id: 'mytour',
@@ -63,6 +73,7 @@ const channelDefinitions: ChannelDefinition[] = [
     state: 'missing_authorization',
     reason: '需要本人授权的来源保持关闭，授权完成前不查询权益价。',
     envSwitch: 'TRAVEL_CHANNEL_MYTOUR_ENABLED',
+    adapterImplemented: false, interfaceConfirmed: false, credentialsConfigured: false, blockers: ['adapter', 'interface', 'authorization'],
   },
   {
     id: 'flybest',
@@ -72,24 +83,27 @@ const channelDefinitions: ChannelDefinition[] = [
     state: 'missing_authorization',
     reason: '需要本人授权的来源保持关闭，授权完成前不查询权益价。',
     envSwitch: 'TRAVEL_CHANNEL_FLYBEST_ENABLED',
+    adapterImplemented: false, interfaceConfirmed: false, credentialsConfigured: false, blockers: ['adapter', 'interface', 'authorization'],
   },
   {
     id: 'liteapi',
     label: '净价渠道',
     kind: 'hotel',
     requirement: 'LiteAPI 服务端密钥、沙盒标识、净价与额度规则',
-    state: 'missing_authorization',
-    reason: '缺少服务端密钥；沙盒价必须单独标识，本轮没有调用。',
+    state: 'missing_credentials',
+    reason: '未提供服务端密钥，且尚未实现适配器；沙盒价必须单独标识，本轮没有调用。',
     envSwitch: 'TRAVEL_CHANNEL_LITEAPI_ENABLED',
+    adapterImplemented: false, interfaceConfirmed: false, credentialsConfigured: false, blockers: ['adapter', 'interface', 'credentials'],
   },
   {
     id: 'directrate',
     label: '积分渠道',
     kind: 'hotel',
     requirement: 'Directrate 服务端密钥、集团积分口径与额度确认',
-    state: 'missing_authorization',
-    reason: '缺少服务端密钥与积分查询额度授权，本轮没有调用。',
+    state: 'missing_credentials',
+    reason: '未提供服务端密钥与积分查询额度授权，且尚未实现适配器；本轮没有调用。',
     envSwitch: 'TRAVEL_CHANNEL_DIRECTRATE_ENABLED',
+    adapterImplemented: false, interfaceConfirmed: false, credentialsConfigured: false, blockers: ['adapter', 'interface', 'credentials'],
   },
   {
     id: 'ctrip',
@@ -99,6 +113,7 @@ const channelDefinitions: ChannelDefinition[] = [
     state: 'missing_authorization',
     reason: '尚未取得独立 HTTPS 适配及授权，保持关闭。',
     envSwitch: 'TRAVEL_CHANNEL_CTRIP_ENABLED',
+    adapterImplemented: false, interfaceConfirmed: false, credentialsConfigured: false, blockers: ['adapter', 'interface', 'authorization'],
   },
   {
     id: 'tripdeals',
@@ -108,6 +123,7 @@ const channelDefinitions: ChannelDefinition[] = [
     state: 'unavailable',
     reason: '尚未确认存在有效服务端工具，保持关闭。',
     envSwitch: 'TRAVEL_CHANNEL_TRIPDEALS_ENABLED',
+    adapterImplemented: false, interfaceConfirmed: false, credentialsConfigured: false, blockers: ['interface', 'tool_unconfirmed'],
   },
   {
     id: 'kiwi',
@@ -117,6 +133,7 @@ const channelDefinitions: ChannelDefinition[] = [
     state: 'missing_authorization',
     reason: '仅用于明确机票需求，未获授权且不加入普通酒店询价。',
     envSwitch: 'TRAVEL_CHANNEL_KIWI_ENABLED',
+    adapterImplemented: false, interfaceConfirmed: false, credentialsConfigured: false, blockers: ['adapter', 'credentials', 'authorization'],
   },
   {
     id: 'viator',
@@ -126,6 +143,7 @@ const channelDefinitions: ChannelDefinition[] = [
     state: 'missing_authorization',
     reason: '仅用于明确活动需求，未获授权且不加入普通酒店询价。',
     envSwitch: 'TRAVEL_CHANNEL_VIATOR_ENABLED',
+    adapterImplemented: false, interfaceConfirmed: false, credentialsConfigured: false, blockers: ['adapter', 'credentials', 'authorization'],
   },
 ];
 
@@ -148,6 +166,10 @@ export function travelChannelStatuses(env: (name: string) => string | undefined 
         ? '实时旅行查询已被配置关闭。'
         : '服务端实时查询配置未完整设置（缺凭据或提供方名称），不会返回模拟价格。',
     commissionRule: '',
+    adapterImplemented: true,
+    interfaceConfirmed: true,
+    credentialsConfigured: rollinggoConfigured,
+    blockers: rollinggoConfigured ? [] : rollinggoDisabled ? ['disabled'] : ['credentials'],
   };
   const others = channelDefinitions.map(definition => {
     const switchRequested = exactTrue(env, definition.envSwitch);
@@ -162,6 +184,10 @@ export function travelChannelStatuses(env: (name: string) => string | undefined 
         ? `${definition.reason} 已检测到开关请求，但没有服务端适配器，仍按关闭处理。`
         : definition.reason,
       commissionRule: '',
+      adapterImplemented: definition.adapterImplemented,
+      interfaceConfirmed: definition.interfaceConfirmed,
+      credentialsConfigured: definition.credentialsConfigured,
+      blockers: switchRequested ? [...new Set([...definition.blockers, 'adapter'])] : definition.blockers,
     } satisfies TravelChannelStatus;
   });
   return [rollinggo, ...others];

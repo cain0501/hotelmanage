@@ -115,7 +115,8 @@ export async function checkRound6Stage4(page) {
       travelCompareSelection.clear();
       compareButtons[0].click();
       await sleep(0);
-      out.selected = { size: travelCompareSelection.size, hasPlan: Boolean(travelCompareSelection.get('RP_1')?.hotel_id) };
+      const selectedPlan = travelCompareSelection.values().next().value;
+      out.selected = { size: travelCompareSelection.size, hasPlan: Boolean(selectedPlan?.hotel_id) };
       container.querySelector('[data-open-travel-quote]').click();
       await sleep(0);
       out.dialogOpen = byId('travelQuoteDialog').open;
@@ -124,7 +125,9 @@ export async function checkRound6Stage4(page) {
       byId('travelQuotePrice').dispatchEvent(new Event('input', { bubbles: true }));
       const preview = byId('travelQuotePreview').innerText;
       out.preview = { text: preview, hasPrice: /9,999/.test(preview), hasCost: /6,243|成本|佣金|利润|供应商|rate_plan_id|channel_label|平均价/.test(preview) };
-      out.plain = travelQuotePlainText(currentTravelQuoteView().view);
+      const quoteView = currentTravelQuoteView();
+      out.quoteView = quoteView;
+      out.plain = quoteView.ok ? travelQuotePlainText(quoteView.view) : '';
       const copied = [];
       copyAssistantText = async text => { copied.push(String(text)); return true; };
       byId('travelQuoteDialog').querySelector('[data-copy-travel-quote]').click();
@@ -200,9 +203,10 @@ export async function checkRound6Stage4(page) {
   assert.equal(quote.selected.size, 1);
   assert.equal(quote.selected.hasPlan, true, 'selected comparison must carry the internal plan snapshot');
   assert.equal(quote.dialogOpen, true);
+  assert.equal(quote.quoteView.ok, true, `the quote view must be valid for the selected plan: ${JSON.stringify(quote.quoteView)}`);
   assert.ok(quote.defaultValidUntil > '2026-01-01', 'a fresh quote must default to a future validity date');
   assert.equal(quote.preview.hasPrice, true, 'the customer preview must show the confirmed selling price');
-  assert.equal(quote.preview.hasCost, false, 'the customer preview must not contain cost, commission, supplier, profit, internal rate id or channel labels');
+  assert.equal(quote.preview.hasCost, false, `the customer preview must not contain cost, commission, supplier, profit, internal rate id or channel labels: ${quote.preview.text}`);
   assert.match(quote.plain, /对客总价/);
   assert.doesNotMatch(quote.plain, /6,243|成本|佣金|利润|供应商|rate_plan_id|channel_label/);
   assert.equal(quote.copy.count, 1);

@@ -21,6 +21,9 @@ assert.equal(configured[0].state, 'available');
 assert.equal(configured[0].enabled, true);
 assert.match(configured[0].reason, /只读参考价/);
 assert.equal(configured[0].commissionRule, '', 'an unknown commission rule must not become zero');
+assert.equal(configured[0].adapterImplemented, true, 'only the existing read-only RollingGo adapter is implemented');
+assert.equal(configured[0].interfaceConfirmed, true);
+assert.equal(configured[0].credentialsConfigured, true);
 const ids = configured.map(channel => channel.id);
 for (const id of ['trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'tripdeals', 'kiwi', 'viator']) {
   assert.ok(ids.includes(id), `channel ${id} must be listed`);
@@ -31,9 +34,16 @@ for (const channel of configured.slice(1)) {
   assert.notEqual(channel.state, 'available');
   assert.equal(channel.commissionRule, '');
   assert.ok(channel.reason.length > 0);
+  assert.equal(channel.adapterImplemented, false, `unverified channel ${channel.id} must not claim an implemented adapter`);
+  assert.equal(channel.interfaceConfirmed, false, `unverified channel ${channel.id} must not claim a confirmed interface`);
+  assert.equal(channel.credentialsConfigured, false);
+  assert.ok(channel.blockers.length > 0);
 }
 assert.equal(configured.find(channel => channel.id === 'mytour').state, 'missing_authorization');
-assert.equal(configured.find(channel => channel.id === 'trivago').state, 'not_implemented');
+assert.equal(configured.find(channel => channel.id === 'trivago').state, 'missing_interface');
+assert.equal(configured.find(channel => channel.id === 'skiplagged').state, 'missing_interface');
+assert.equal(configured.find(channel => channel.id === 'liteapi').state, 'missing_credentials');
+assert.equal(configured.find(channel => channel.id === 'directrate').state, 'missing_credentials');
 assert.equal(configured.find(channel => channel.id === 'kiwi').kind, 'flight');
 assert.equal(configured.find(channel => channel.id === 'viator').kind, 'activity');
 

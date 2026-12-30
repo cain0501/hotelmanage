@@ -9,6 +9,7 @@ import {
 import { createTravelProvider, isTravelProviderConfigured } from './travel-provider.ts';
 import type { TravelProvider, TravelSearchRequest } from './travel-provider.ts';
 import { travelChannelStatuses } from './travel-channels.ts';
+import { verifyBusinessContext } from './business-context.ts';
 import { summarizeTravelRates } from './travel-rate-summary.ts';
 import { TRAVEL_RAW_PRICE_FEATURE, applyCustomerTravelHotel, applyCustomerTravelRate } from './travel-customer-pricing.ts';
 import { loadRecentTravelSearch } from './travel-state.ts';
@@ -119,7 +120,7 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false)
   if (has('draft_data_change')) rules.push('修改已有订单字段使用 draft_data_change，先查询并返回待确认预览；如果用户提供了唯一订单编号、确认号或客户线索，可以省略 from_value，由工具自动读取当前值；只有匹配多笔或无法定位时才追问。');
   if (hasReadQueryTools || route.intents.includes('business_query')) rules.push('用户查询订单详情、未付款、待返佣、未开票、重复订单或其它收入时，必须调用对应的只读查询工具；不要用对话历史或综合统计代替明细查询。');
   rules.push('只使用本系统当前实际提供的工具查询实时信息；当前没有对应工具时，必须明确说明当前没有对应实时查询能力。');
-  rules.push('business_context 只表示用户当前可见的页面、日期、筛选或选中对象的提示，不是业务事实，也不能代替权限校验。必须调用有权限的只读工具重新核对订单归属、数据版本、日期范围与金额；切页、取消上下文、换会话或工具找不到对象时不得沿用旧对象，不得凭 context 修改订单、生成资金流水或声称已保存。');
+  rules.push('verified_business_context 只包含服务端已复核归属、权限和版本的当前可见页面/日期/筛选/选中对象提示，仍不是业务事实，也不能代替工具查询。必须调用有权限的只读工具重新核对日期范围与金额；切页、取消上下文、换会话、上下文被拒绝或工具找不到对象时不得沿用旧对象，不得凭 context 修改订单、生成资金流水或声称已保存。');
   rules.push('最终回答要短，先说结论和下一步。界面已经有草稿面板、查询卡片或旅行卡片时，不要在文字里逐项复述字段、列表或结果，不要输出工具名、内部字段名、执行过程或思考步骤。');
   rules.push('最终只输出 JSON：{"answer":"中文回答","needs_clarification":false,"unsupported":false}。统计和专项查询回答必须引用工具返回的范围、日期口径和结果，不得自行重算或编造明细。');
   if (has('draft_memory')) rules.push('只有用户明确说“记住、以后默认、以后都按、这是我们的规则”等内容时，才可以调用 draft_memory；它只生成待确认草稿，必须等用户点击保存后才会进入长期记忆。普通聊天、订单事实和一次性筛选条件不要写入长期记忆。');
@@ -412,6 +413,8 @@ if (travelSearchEnabled) {
           check_out: { type: 'string', description: '退房日期，格式 YYYY-MM-DD；必须和入住日期同时提供或同时省略' },
           guests: { type: 'integer', description: '每间房成人数，默认 2' },
           rooms: { type: 'integer', description: '房间数，默认 1' },
+          children: { type: 'integer', description: '与成人同住的儿童人数，默认 0；0 必须保留在重新查价条件中' },
+          child_ages: { type: 'array', items: { type: 'integer' }, description: '儿童年龄数组（0-17），数量不能超过 children；重新查价时必须原样保留' },
           star_ratings: { type: 'array', items: { type: 'number' }, description: '希望星级数组，例如 [4, 5]，范围 0-5' },
           max_price_per_night: { type: 'number', description: '每间夜预算上限，人民币' },
           required_tags: { type: 'array', items: { type: 'string' }, description: '必须满足的标签，标签名来自 get_travel_hotel_tags' },
@@ -454,6 +457,8 @@ if (travelSearchEnabled) {
           check_out: { type: 'string', description: '退房日期，格式 YYYY-MM-DD' },
           guests: { type: 'integer', description: '每间房成人数，默认 2' },
           rooms: { type: 'integer', description: '房间数，默认 1' },
+          children: { type: 'integer', description: '与成人同住的儿童人数，默认 0；0 必须保留在重新查价条件中' },
+          child_ages: { type: 'array', items: { type: 'integer' }, description: '儿童年龄数组（0-17），数量不能超过 children；重新查价时必须原样保留' },
           meal_type: { type: 'string', description: '餐食筛选，只支持一个值；仅当用户明确只查某一种餐食时传入，比较无早与含早时不要传；推荐 WITH_BREAKFAST / SINGLE_BREAKFAST / DOUBLE_BREAKFAST / NO_MEAL，也接受 含早 / 双早 / 无早 等中文别名' },
           room_keyword: { type: 'string', description: '用户指定房型特征时传入，如「双卧」「套房」「海景」「大床」，支持中英文；双卧请传「双卧」或「两卧」，不要传 Double。' },
           cancelable: { type: 'string', description: '退改筛选；推荐 CANCELABLE / NON_CANCELABLE，也接受 可免费取消 / 不可取消 等中文别名' },
@@ -1045,6 +1050,13 @@ function buildTravelSearchRequest(args: Record<string, unknown>): TravelSearchRe
     placeType,
     limit: travelInteger(args.limit, 5, 1, 10),
   };
+  const children=travelInteger(args.children,0,0,8);
+  request.children=children;
+  if(Array.isArray(args.child_ages)){
+    const ages=args.child_ages.map(value=>travelInteger(value,-1,0,17)).filter(age=>age>=0);
+    if(ages.length>children)throw new Error('child_ages 数量不能超过儿童数');
+    if(ages.length)request.childAges=ages;
+  }
   if (args.star_ratings !== undefined && args.star_ratings !== null) {
     if (!Array.isArray(args.star_ratings)) throw new Error('star_ratings 必须是数字数组');
     const stars = args.star_ratings.map(travelNumber).filter((item): item is number => item !== undefined && item >= 0 && item <= 5);
@@ -1083,6 +1095,13 @@ function buildTravelRateRequest(args: Record<string, unknown>): { hotelId: strin
     guests: travelInteger(args.guests, 2, 1, 10),
     rooms: travelInteger(args.rooms, 1, 1, 10),
   };
+  const children=travelInteger(args.children,0,0,8);
+  request.children=children;
+  if(Array.isArray(args.child_ages)){
+    const ages=args.child_ages.map(value=>travelInteger(value,-1,0,17)).filter(age=>age>=0);
+    if(ages.length>children)throw new Error('child_ages 数量不能超过儿童数');
+    if(ages.length)request.childAges=ages;
+  }
   const mealType = travelMealFilter(args.meal_type);
   if (mealType) request.mealType = mealType;
   const cancelable = travelCancelableFilter(args.cancelable);
@@ -1196,6 +1215,8 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
           check_out: request.checkOut || null,
           guests: request.guests,
           rooms: request.rooms,
+          children: request.children || 0,
+          child_ages: request.childAges || [],
           star_ratings: request.starRatings || [],
           max_price_per_night: request.maxPricePerNight ?? null,
           limit: request.limit || null,
@@ -1297,6 +1318,9 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
         check_out: request.checkOut,
         nights,
         rooms: request.rooms||1,
+        guests: request.guests,
+        children: request.children || 0,
+        child_ages: request.childAges || [],
         meal_type_filter: request.mealType || null,
         cancelable_filter: request.cancelable || null,
         room_keyword_filter: String(args.room_keyword || '').trim() || null,
@@ -1725,6 +1749,21 @@ Deno.serve(async (request) => {
         travelEnabled: travelSearchEnabled,
         activeDraft: activeOrderDraft,
       });
+      let verifiedBusinessContext: Awaited<ReturnType<typeof verifyBusinessContext>> = { provided: false, accepted: false, reason: 'not_provided', context: null };
+      try {
+        verifiedBusinessContext = await verifyBusinessContext({
+          client: userClient,
+          userId: user.id,
+          raw: body?.business_context,
+          hasFeature: async feature => {
+            const { data, error } = await userClient.rpc('has_feature', { required_feature: feature });
+            if (error) return false;
+            return data === true;
+          },
+        });
+      } catch (error) {
+        verifiedBusinessContext = { provided: Boolean(body?.business_context), accepted: false, reason: 'lookup_failed', context: null };
+      }
       const effectiveMaterials = route.includeMaterials ? materials : [];
       let recentTravelSearch: RecentTravelSearchState | null = null;
       if (travelSearchEnabled && conversationId && /(换一批|下一页|再看|再来|更多.{0,4}酒店|还有.{0,4}酒店)/.test(text)) {
@@ -1740,10 +1779,11 @@ Deno.serve(async (request) => {
         routeToolNames.has('draft_data_change') ? chatToolRoutingRule : '',
         routeToolNames.has('draft_data_change') ? channelRoutingRule : '',
         route.includeMaterials && routeToolNames.has('draft_accounting') && routeToolNames.has('get_order_detail') ? materialMatchRoutingRule : '',
+        verifiedBusinessContext.provided && !verifiedBusinessContext.accepted ? '服务端无法确认用户当前的业务上下文（权限不足、对象不属于该账号、版本过期或无法查找）。不得沿用旧对象、旧金额或旧筛选回答或修改；请说明需要重新打开对应页面/选择对象后再问。' : '',
       ].filter(Boolean).join('\n');
       const chatMessages: any[] = [
         { role: 'system', content: `${chatPrompt(today, route, customerTravelView)}${routeRules ? `\n${routeRules}` : ''}` },
-        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, business_context: body?.business_context || null, conversation_summary: String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch }) },
+        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, verified_business_context: verifiedBusinessContext, conversation_summary: String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch }) },
       ];
       let analysis: Record<string, unknown> | null = null;
       let draft: Record<string, unknown> | null = null;

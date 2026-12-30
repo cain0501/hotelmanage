@@ -197,7 +197,8 @@ export async function checkRound6Stage1(page) {
       supabaseClient.from = table => {
         if (table === 'assistant_messages') {
           return {
-            select() { return this; }, eq() { return this; }, order() { return this; }, lt() { return this; },
+            select() { return this; }, eq() { return this; }, order() { return this; },
+            range: async () => ({ data: olderRows.slice(), error: null }),
             limit: async () => ({ data: olderRows.slice(), error: null }),
           };
         }

@@ -381,6 +381,7 @@ export class RollingGoTravelProvider implements TravelProvider {
     }
 
     const adultCount = clampInt(request.guests, 2, 1, 10);
+    const childCount = clampInt(request.children, 0, 0, 8);
     const argumentsObject: Rec = {
       originQuery: `${destination}，${checkIn || '近期'}${nights ? ` 入住 ${nights} 晚` : ''}，${adultCount} 位成人${request.rooms && request.rooms > 1 ? `，${request.rooms} 间房` : ''}`,
       place: destination,
@@ -391,6 +392,7 @@ export class RollingGoTravelProvider implements TravelProvider {
         checkInDate: checkIn,
         stayNights: nights,
         adultCount,
+        childCount,
       };
     }
     if (this.international && request.currency) {
@@ -437,9 +439,15 @@ export class RollingGoTravelProvider implements TravelProvider {
       occupancyParam: {
         roomCount: clampInt(request.rooms, 1, 1, 10),
         adultCount: clampInt(request.guests, 2, 1, 10),
-        childCount: 0,
+        childCount: clampInt(request.children, 0, 0, 8),
       },
     };
+    if (Array.isArray(request.childAges) && request.childAges.length) {
+      args.occupancyParam.childAges = request.childAges
+        .map(value => clampInt(value, -1, 0, 17))
+        .filter(value => value >= 0)
+        .slice(0, 8);
+    }
     if (this.international && request.currency) {
       args.localeParam = { language: 'zh', currency: request.currency };
     }
