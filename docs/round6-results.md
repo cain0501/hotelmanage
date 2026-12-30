@@ -555,3 +555,51 @@
 - 保留状态：A/B、第 2 节意图优先级、第 3 节拒绝对象、第 4 节权限边界、正常新增/补充/材料建单继续通过。
 - 外部限制单列：真实模型端到端、第二真实授权价格来源、真实库存和线上网络仍未验收；RollingGo 无明确余量时实时报价仍不能自动转订单草稿。本次只修复本地只读规则一致性。
 - 交付：实现提交 `c3b0368` 后仅追加本记录，保留原分支交 Codex 再次独立复审；未 push、未部署、未并入 preview/main。
+
+## 第六轮第五次返工复审（recheck-5：空字段跨行解析）
+
+- 复审依据：`origin/main` 的 `aa8bcbf docs: 第六轮第五次复审与空字段跨行解析验证`，即 `docs/round6-recheck-5.md`；副本 `E:\hotelmanage-round6-evidence-20261230-2346\round6-recheck-5-origin-main.txt`。复审确认上一轮 324 组只读测试通过，仅剩订单空字段跨行解析问题。
+- 起止范围：`3627eb6` → 本轮返工。实现提交 `c032877`（`fix: keep empty order fields from consuming the next instruction`），交付记录随后单独提交。分支为 `round6-execution`；未 push、未部署、未调用真实模型、未操作生产库。
+- 本轮严格遵守“只修复该问题、不扩大重构范围”：业务代码只改 `supabase/functions/ai-accounting/order-directive.ts` 中的一行字段行正则，没有新增关键词、共享规则或持久化分支。前端资源未改，版本保持 `app.js?v=20261230-135`、`hotels.js?v=123`、`journal.js?v=122`、`ai-workbench.css?v=20261230-123`；无 SQL 变更。
+- 修改/新增测试：`tests/round6-agent-tool-loop-regression.mjs`、`tests/order-directive-regression.mjs`（新增）。新增测试文件使 Node 测试组从 49 增至 50。
+
+### 改前失败证据
+
+- 旧正则：`/^[ \t]*(?:\d+[.、)]\s*|[-*•]\s*)?([^:\n]{1,42}?)\s*:\s*(.*)$/gm`。冒号后的 `\s*` 可以吞掉换行，下一行指令被当作该空字段的值；在进入共享只读判断前整行就被移除。
+- `recheck5-order-directive-fail-before-fix.log`：直接解析回归失败，空字段后的“只读/新增订单”被错误变成字段值。
+- `recheck5-empty-field-fail-before-fix.log`：真实 handler 预置对照失败，包括复审指出的“备注：”空字段后接 27 条只读表达、LF/CRLF、模型无工具/主动提出 `draft_accounting` 的 108 组；模型无工具时仍返回文本兜底草稿，提出建单时仍写入 pending。扩展的中文/英文冒号和其他空字段也失败。
+- 原最小差异保留在测试与文档中：`备注：` 后接指令与 `备注：不要生成草稿` 作为字段值必须得到不同结果；后者是数据，不是用户命令。
+
+### 修复与回归
+
+- 精确采用复审单提供的一行正则：
+
+  ```ts
+  const STRUCTURED_ORDER_LINE = /^[ \t]*(?:\d+[.、)][ \t]*|[-*•][ \t]*)?([^:\r\n]{1,42}?)[ \t]*:[ \t]*(.*)$/gm;
+  ```
+
+  字段标签不再允许换行，字段边界、标签/值的分隔空白只允许空格或制表符。空字段在该行结束，下一行指令重新进入共享只读判断；不对备注值或其他字段值做命令识别。
+
+- 直接解析回归（`tests/order-directive-regression.mjs`）：覆盖“备注、入住人、供应商、订单备注”四类空字段 × 中文/英文冒号 × LF/CRLF；断言空字段值为空、下一行指令未被吞、字段值不含指令；并验证 `备注：不要生成草稿` 保持字段值、不进入指令文本，而空字段后的真实“不要生成草稿/新增订单”会保留。
+- 真实 handler 回归：
+  - 27 条历史只读表达分别置于空“备注：”之后，`备注：` 冒号后为空，下一行为指令；覆盖 LF/CRLF × 模型无工具/提出 `draft_accounting`，共 108 组，全部不返回草稿、不插入/更新 `order_intake_drafts`、不暴露建单工具。
+  - 补充中文/英文冒号和其他空字段（备注、入住人、供应商、订单备注）组合，使用“只读/仅核对/这单录过吗”代表指令 × LF/CRLF × 两种模型行为，全部只读。
+  - 保留 `备注：不要生成草稿` 为字段值的直接粘贴对照：仍按正常新增订单处理并生成 pending 草稿，不把备注文字当指令。
+  - 空字段后的明确“新增订单，GMV 见下方”、无指令的纯单据粘贴均继续生成 pending 草稿；空字段后“酒店改成新酒店”的已有待确认草稿补充继续执行 `update_active_draft` 并持久化。
+  - 上一轮 27 条固定表（普通/附件/快捷材料动作/已有草稿，共 324 组）和全部既有允许对照继续通过。
+- 通过证据：`recheck5-order-directive-fail-before-fix.log`、`recheck5-empty-field-fail-before-fix.log`（改前）、`recheck5-unit-final.log`、`recheck5-agent-final.log`、`recheck5-browser-final.log`（改后）。
+
+### 本轮最终验证
+
+| 验证 | 结果 | 证据 |
+|---|---|---|
+| `node --experimental-strip-types --test tests/*.mjs` | 通过，50/50，零跳过，exit 0 | `recheck5-unit-final.log` |
+| `node --experimental-strip-types tests/round6-agent-tool-loop-regression.mjs` | 通过，exit 0；含空字段 108 组、扩展空字段与正常/已有草稿对照、上一轮 324 组只读及既有场景 | `recheck5-agent-final.log` |
+| `node scripts/check-round2-browser.mjs` | 通过，exit 0；既有 A/B、权限边界和 R6 浏览器组保持通过 | `recheck5-browser-final.log` |
+| `node node_modules/typescript/bin/tsc -p tsconfig.round6.json` | 通过，exit 0；仅覆盖供应商适配器及依赖，非整个 Edge Function 类型检查 | `recheck5-typecheck-final.log` |
+| SQL 复跑三脚本 | 全部通过，exit 0；无 SQL 变更 | `recheck5-check-reconcile-sql.log`、`recheck5-check-round2-sql.log`、`recheck5-check-round3-audit-sql.log` |
+| `git diff --check` | 通过 | 最终本地输出 |
+
+- 保留状态：A/B、第 2 节路由优先级、第 3 节拒绝对象、第 4 节权限边界、第 5 节只读规则与正常建单/补充/材料流程继续通过。
+- 验证边界：以上均为本地模拟数据库、模拟模型和脱敏单据结果；真实模型、真实第二授权渠道、真实库存和生产网络仍未验收，RollingGo 无明确库存余量时实时报价仍不能自动转订单草稿。
+- 交付：实现提交 `c032877` 后仅追加本记录，保留原分支交 Codex 最终复审；未 push、未部署、未并入 preview/main。
