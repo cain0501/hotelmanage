@@ -10,7 +10,7 @@ const [source, html] = await Promise.all([
   readFile(resolve(root, 'public/index.html'), 'utf8'),
 ]);
 
-assert.match(html, /app\.js\?v=20261230-122/, 'the performance round must publish a fresh app bundle version');
+assert.match(html, /app\.js\?v=20261230-135/, 'the performance round must publish a fresh app bundle version');
 assert.match(html, /shared\/realtime-sync\.js\?v=20261230-121/, 'the round-four realtime sync module must share the fresh cache version');
 assert.match(html, /shared\/realtime-batch\.js\?v=20261230-121/, 'the realtime batch scheduler must share the fresh cache version');
 

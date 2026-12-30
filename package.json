@@ -8,11 +8,14 @@
     "test:round2": "node scripts/check-round2-sql.mjs",
     "test:round3": "node scripts/check-round3-audit-sql.mjs",
     "test:browser": "node scripts/check-round2-browser.mjs",
+    "typecheck:server": "tsc -p tsconfig.round6.json",
     "bench:dashboard": "node scripts/benchmark-round3-dashboard.mjs",
+    "bench:round6": "node scripts/benchmark-round6.mjs",
     "eval:material": "node scripts/ai-material-eval.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.4",
-    "playwright-core": "^1.66.1"
+    "playwright-core": "^1.66.1",
+    "typescript": "5.9.3"
   }
 }

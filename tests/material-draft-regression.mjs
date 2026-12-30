@@ -13,15 +13,26 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const appSource = await readFile(resolve(root, 'public/app.js'), 'utf8');
 const htmlSource = await readFile(resolve(root, 'public/index.html'), 'utf8');
 const functionSource = await readFile(resolve(root, 'supabase/functions/ai-accounting/index.ts'), 'utf8');
+const materialIntentSource = await readFile(resolve(root, 'supabase/functions/ai-accounting/material-intent.ts'), 'utf8');
+const routingSource = await readFile(resolve(root, 'supabase/functions/ai-accounting/chat-routing.ts'), 'utf8');
 
 assert.equal(isMaterialOrderDraftRequest('请根据已上传的订单材料生成订单草稿，销售字段保持留空。', 1, ''), true, 'explicit material order wording must request a draft');
 assert.equal(isMaterialOrderDraftRequest('帮我根据材料建单', 2, ''), true, 'material order intent must request a draft');
 assert.equal(isMaterialOrderDraftRequest('本月酒店业务赚了多少钱？', 1, ''), false, 'business queries must not force a material draft');
 assert.equal(isMaterialOrderDraftRequest('材料里的订单号是什么？', 1, ''), false, 'material questions must not force a draft');
 assert.equal(isMaterialOrderDraftRequest('帮我读取材料，不要建单', 1, ''), false, 'explicit read-only intent must not force a draft');
+assert.equal(isMaterialOrderDraftRequest('不要生成草稿', 1, ''), false, 'explicit refusal wording must not force a material draft');
+assert.equal(isMaterialOrderDraftRequest('新增订单前先查重', 1, ''), false, 'a duplicate-check precondition must not force a material draft');
 assert.equal(isMaterialOrderDraftRequest('请生成订单草稿', 0, MATERIAL_ORDER_DRAFT_ACTION), false, 'no material means no material draft');
 assert.equal(isMaterialOrderDraftRequest('请生成订单草稿', 1, MATERIAL_ORDER_DRAFT_ACTION), true, 'explicit action must force a draft with material');
-assert.equal(isMaterialOrderDraftRequest('不要建单，只分析', 1, MATERIAL_ORDER_DRAFT_ACTION), true, 'the explicit material action wins when the user clicks it');
+assert.equal(isMaterialOrderDraftRequest('不要建单，只分析', 1, MATERIAL_ORDER_DRAFT_ACTION), false, 'the shared read-only decision also overrides an explicit material action');
+const fieldSheetWithReadOnlyValues = `入住酒店：只读测试酒店
+入住日期：2027-01-04
+离店日期：2027-01-10
+入住房型：双卧套房
+备注：只读，仅分析`;
+assert.equal(isMaterialOrderDraftRequest(`请生成订单草稿\n${fieldSheetWithReadOnlyValues}`, 1, ''), true, 'hotel-name/remark values in a pasted sheet must not become read-only user commands');
+assert.equal(isMaterialOrderDraftRequest(`只读\n${fieldSheetWithReadOnlyValues}`, 1, ''), false, 'a real read-only directive outside the field sheet must still block material drafting');
 
 const rewritten = rewriteDraftSaveClaim('已整理字段，确认后我再提交保存。');
 assert.match(rewritten, /填入对应表单/, 'draft wording must point to the fill-form action');
@@ -30,7 +41,12 @@ assert.equal(rewriteDraftSaveClaim('草稿不会自动保存，请核对后填�
 
 assert.match(functionSource, /from '\.\/material-intent\.ts'/, 'AI function must use the tested material-intent helper');
 assert.match(functionSource, /const forceMaterialDraft = isMaterialOrderDraftRequest/, 'chat request must compute the forced material draft flag');
-assert.match(functionSource, /if \(!draft && forceMaterialDraft\)/, 'chat must backfill a missing material draft');
+assert.match(functionSource, /if \(!draft && forceMaterialDraft && !route\.writeBlocked\)/, 'chat must backfill a missing material draft only when the read-only decision allows it');
+assert.match(functionSource, /route\.writeBlocked && DRAFT_WRITE_TOOL_NAMES\.includes\(toolName\)/, 'write tools must be rejected at dispatch when the route forbids writes');
+assert.match(materialIntentSource, /resolveReadOnlyIntent/, 'material intent must consume the shared read-only decision');
+assert.doesNotMatch(materialIntentSource, /READ_ONLY_REQUEST_PATTERN/, 'material intent must not maintain a second read-only expression list');
+assert.match(routingSource, /resolveReadOnlyIntent/, 'ordinary chat routing must consume the same shared read-only decision');
+assert.doesNotMatch(routingSource, /const (?:NO_WRITE_QUERY|PRECONDITION_CHECK|DUPLICATE_QUERY|READ_ONLY_REQUEST_PATTERN)/, 'ordinary chat routing must not keep parallel read-only regex rules');
 assert.match(functionSource, /extractMaterialOrderDraft\(/, 'a dedicated fallback extractor must exist');
 assert.match(functionSource, /draft_source: 'material_fallback'/, 'fallback drafts must identify their source');
 assert.match(functionSource, /if \(guestNames\) order\.guest_names = guestNames;/, 'labelled-text normalization must not wipe a guest name extracted from a material');
@@ -89,6 +105,42 @@ assert.match(htmlSource, /最终由你手动保存/, 'the draft panel must state
   assert.equal(firstOrder.order.confirmation, '9731659');
   assert.equal(firstOrder.order.cost, 3600);
   assert.equal(firstOrder.order.gmv, 3700);
+
+  const pastedOrder = module.normalizeAccountingDraftFromText(
+    { intent: 'order', order: { type: 'hotel' } },
+    `入住酒店：示例府邸
+预定日期：2026年12月29日
+入住日期：2027年1月4日
+离店日期：2027年1月10日
+入住房型：开放式江景公寓
+间数：3
+餐型：单早
+入住人：甲、乙、丙
+取消政策：不可取消
+GMV / 售价：24300
+成本金额：22667
+供应商 / 平台已付金额：22667
+客户已收金额：24300
+结算模式：我方代付
+开票状态：未开票`,
+    '2026-12-30',
+  );
+  assert.equal(pastedOrder.order.supplier, '示例府邸');
+  assert.equal(pastedOrder.order.order_date, '2026-12-29');
+  assert.equal(pastedOrder.order.service_date, '2027-01-04');
+  assert.equal(pastedOrder.order.check_out_date, '2027-01-10');
+  assert.equal(pastedOrder.order.nights, 6);
+  assert.equal(pastedOrder.order.rooms, 3, '间数 must be parsed independently');
+  assert.equal(pastedOrder.order.guest_names, '甲、乙、丙');
+  assert.equal(pastedOrder.order.gmv, 24300, 'GMV is the stated order total, not rooms × nights × nightly rate');
+  assert.equal(pastedOrder.order.cost, 22667);
+  assert.equal(pastedOrder.order.supplier_paid, 22667);
+  assert.equal(pastedOrder.order.received, 24300);
+  assert.equal(pastedOrder.order.customer_payment_status, 'unknown', 'an explicit received amount without a payment-status label must not invent a status');
+  assert.equal(pastedOrder.order.payment_status, 'unknown');
+  assert.equal(pastedOrder.order.settlement_mode, 'agency_pay');
+  assert.equal(pastedOrder.order.cancel_policy, 'non_refundable');
+  assert.equal(pastedOrder.order.invoice_status, 'unissued');
 
   const followup = module.normalizeAccountingDraftFromText(
     { intent: 'order', order: { type: 'hotel' } },

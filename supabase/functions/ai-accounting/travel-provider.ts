@@ -22,6 +22,9 @@ export type TravelSearchRequest = {
   /** Adults per room. RollingGo calls this field adultCount. */
   guests?: number;
   rooms?: number;
+  /** Additional children and their ages; zero/empty must be preserved for requery. */
+  children?: number;
+  childAges?: number[];
   currency?: string;
   /** Domestic node: 城市/景点/酒店/机场/火车站/地铁站/区/县/详细地址. */
   placeType?: string;
@@ -119,6 +122,13 @@ export type TravelRate = {
   amount: number;
   isFinalPrice: boolean;
   isOnRequest?: boolean;
+  /**
+   * Supplier inventory, when explicitly returned. Current RollingGo room-rate
+   * responses do not include a room count, so callers must leave this unknown.
+   * `inventoryStatus: 'known'` without an integer remaining count is still unknown.
+   */
+  inventoryStatus?: 'known' | 'unknown';
+  inventoryRemaining?: number;
   roomInfo?: TravelRoomInfo;
   expiresAt?: string;
 };

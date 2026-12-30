@@ -64,6 +64,6 @@ assert.match(appSource, /status\.textContent=`账号已开通：/, 'the admin mu
 assert.match(appSource, /await loadAdminUsers\(\);\s*\n?\s*await loadAdminAuditLogs\(\);/, 'the list and audit log must refresh after creation');
 assert.match(appSource, /account_created:'直接开通账号'/, 'the audit table must label direct account creation');
 assert.match(appSource, /byId\('adminCreateUserForm'\)\.addEventListener\('submit'/, 'the creation form must submit without reloading the page');
-assert.match(htmlSource, /app\.js\?v=20261230-122/, 'the new admin UI must load a fresh client bundle');
+assert.match(htmlSource, /app\.js\?v=20261230-135/, 'the new admin UI must load a fresh client bundle');
 
 console.log('Admin user provisioning regression tests passed');

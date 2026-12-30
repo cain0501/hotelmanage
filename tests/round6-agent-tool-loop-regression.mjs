@@ -1,0 +1,830 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+
+/**
+ * This regression runs the real supabase/functions/ai-accounting handler in
+ * Node. Only three boundaries are replaced:
+ *   - supabase-js creates an in-memory authenticated client
+ *   - the model HTTP response is a deterministic, controlled stand-in
+ *   - RollingGo MCP returns a fixed room-rate fixture over HTTP
+ *
+ * Routing, permission checks, context verification, tool dispatch, arguments,
+ * query result formatting, travel price transformations and the tool loop are
+ * all the production modules imported from the Edge Function.
+ */
+const stubUrl = new URL('./support/supabase-client-stub.mjs', import.meta.url).href;
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'https://esm.sh/@supabase/supabase-js@2') return { url: stubUrl, shortCircuit: true };
+    return nextResolve(specifier, context);
+  },
+});
+
+const env = {
+  SUPABASE_URL: 'http://supabase.round6.test',
+  SUPABASE_ANON_KEY: 'test-anon-key',
+  SUPABASE_SERVICE_ROLE_KEY: '',
+  AI_API_KEY: 'test-model-key',
+  AI_MODEL: 'controlled-model',
+  AI_ALLOWED_HOSTS: 'api.openai.com',
+  TRAVEL_PROVIDER: 'rollinggo',
+  ROLLINGGO_API_KEY: 'test-travel-key',
+  ROLLINGGO_MCP_URL: 'https://mcp.round6.test/mcp',
+  TRAVEL_SEARCH_ENABLED: 'true',
+};
+let handler = null;
+globalThis.Deno = {
+  env: { get: key => env[key] },
+  serve: fn => { handler = fn; return { shutdown() {} }; },
+};
+await import('../supabase/functions/ai-accounting/index.ts');
+assert.equal(typeof handler, 'function', 'the AI Edge Function handler must be captured without binding a port');
+
+const orders = [
+  {
+    id: 'order-1', user_id: 'user-a', order_code: 'ORD-1', version: 4, type: 'hotel', status: 'confirmed', customer: '合成客户', supplier: '示例酒店',
+    product: '双卧套房', confirmation: 'CNF-DUP', order_date: '2027-01-01', service_date: '2027-01-02', rooms: 1, nights: 2,
+    gmv: 1500, cost: 1000, received: 1500, supplier_paid: 1000, customer_payment_status: 'paid', supplier_payment_status: 'paid',
+  },
+  {
+    id: 'order-2', user_id: 'user-a', order_code: 'ORD-2', version: 1, type: 'hotel', status: 'confirmed', customer: '合成客户', supplier: '示例酒店',
+    product: '双卧套房', confirmation: 'CNF-DUP', order_date: '2027-01-02', service_date: '2027-01-02', rooms: 1, nights: 2,
+    gmv: 2500, cost: 1500, received: 2500, supplier_paid: 1500, customer_payment_status: 'paid', supplier_payment_status: 'paid',
+  },
+  {
+    id: 'order-3', user_id: 'user-a', order_code: 'ORD-3', version: 2, type: 'hotel', status: 'confirmed', customer: '上月客户', supplier: '示例酒店',
+    product: '大床房', confirmation: 'CNF-OLD', order_date: '2026-12-15', service_date: '2026-12-20', rooms: 1, nights: 1,
+    gmv: 1000, cost: 800, received: 1000, supplier_paid: 800, customer_payment_status: 'paid', supplier_payment_status: 'paid',
+  },
+];
+const incomes = [
+  { id: 'inc-1', user_id: 'user-a', income_date: '2027-01-02', name: '合成客户尾款', payer: '合成客户', payee: '奢隐', order_id: 'order-1', amount: 800, expense: 0 },
+  { id: 'inc-2', user_id: 'user-a', income_date: '2027-01-03', name: '其它收款', payer: '另一客户', payee: '奢隐', order_id: '', amount: 100, expense: 0 },
+];
+
+const baseState = (overrides = {}) => ({
+  user: { id: 'user-a' }, profile: { user_id: 'user-a', role: 'staff', account_status: 'approved' },
+  settings: { user_id: 'user-a', base_url: 'https://api.openai.com/v1', model: 'controlled-model', temperature: 0, enabled: true },
+  deniedFeatures: [], orders, incomes, assistant_memories: [], rpcCalls: [], writes: [], drafts: [], source: 'live', ...overrides,
+});
+
+function resolveTable(table, state, query) {
+  let rows;
+  if (table === 'profiles') rows = [state.profile];
+  else if (table === 'ai_settings') rows = [state.settings];
+  else if (table === 'orders') rows = state.orders;
+  else if (table === 'assistant_memories') rows = state.assistant_memories;
+  else if (table === 'order_intake_drafts') rows = state.drafts;
+  else rows = [];
+  for (const filter of query.filters) {
+    rows = rows.filter(row => {
+      const value = row?.[filter.column];
+      if (filter.op === 'eq') return String(value ?? '') === String(filter.value ?? '');
+      if (filter.op === 'gte') return String(value ?? '') >= String(filter.value ?? '');
+      if (filter.op === 'lte') return String(value ?? '') <= String(filter.value ?? '');
+      return true;
+    });
+  }
+  if (query.mode === 'one') return rows[0] || null;
+  return query.limit === null ? rows : rows.slice(0, query.limit);
+}
+
+function makeClient(state) {
+  return {
+    auth: { getUser: async () => ({ data: { user: state.user }, error: null }) },
+    from(table) {
+      const query = { mode: 'many', limit: null, filters: [], operation: 'select', payload: null };
+      const chain = {
+        select() { return chain; }, eq(column, value) { query.filters.push({ op: 'eq', column, value }); return chain; },
+        gte(column, value) { query.filters.push({ op: 'gte', column, value }); return chain; },
+        lte(column, value) { query.filters.push({ op: 'lte', column, value }); return chain; },
+        order() { return chain; }, limit(value) { query.limit = Number(value); return chain; },
+        maybeSingle() { query.mode = 'one'; return chain; }, single() { query.mode = 'one'; return chain; },
+        insert(payload) { query.operation = 'insert'; query.payload = payload; return chain; },
+        update(payload) { query.operation = 'update'; query.payload = payload; return chain; },
+        then(resolve, reject) {
+          return Promise.resolve().then(() => {
+            if (query.operation === 'insert') {
+              const row = { id: `mock-draft-${state.writes.length + 1}`, ...(query.payload || {}) };
+              state.writes.push({ table, operation: 'insert', status: row.status || '', payload: query.payload });
+              if (table === 'order_intake_drafts') state.drafts.push(row);
+              return { data: query.mode === 'one' ? row : null, error: null };
+            }
+            if (query.operation === 'update') {
+              state.writes.push({ table, operation: 'update', status: query.payload?.status || '', payload: query.payload, filters: query.filters.map(filter => ({ ...filter })) });
+              let updated = null;
+              if (table === 'order_intake_drafts') {
+                updated = state.drafts.find(row => query.filters.every(filter => filter.op !== 'eq' || String(row[filter.column] ?? '') === String(filter.value ?? ''))) || null;
+                if (updated) Object.assign(updated, query.payload);
+              }
+              return { data: query.mode === 'one' ? updated : null, error: null };
+            }
+            return { data: resolveTable(table, state, query), error: null };
+          }).then(resolve, reject);
+        },
+      };
+      return chain;
+    },
+    rpc(name, args) {
+      state.rpcCalls.push({ name, args });
+      if (name === 'has_feature') {
+        return Promise.resolve({ data: !state.deniedFeatures.includes(args.required_feature), error: null });
+      }
+      if (name === 'ai_order_query') {
+        const params = args.p_args || {};
+        let rows = state.orders.slice();
+        if (args.p_mode === 'detail' && params.search_text) {
+          const needle = String(params.search_text).toLowerCase();
+          rows = rows.filter(order => [order.order_code, order.id, order.customer, order.supplier, order.product, order.confirmation].some(value => String(value || '').toLowerCase().includes(needle)));
+        }
+        return Promise.resolve({ data: { rows, matched_count: rows.length, truncated: false, customer_outstanding_total: 0, supplier_outstanding_total: 0, commission_outstanding_total: 0 }, error: null });
+      }
+      if (name === 'ai_business_summary') {
+        const params = args.p_args || {};
+        const field = params.date_field === 'service_date' ? 'service_date' : 'order_date';
+        const rows = state.orders.filter(order => {
+          const value = String(order[field] || '');
+          return (!params.start || value >= params.start) && (!params.end || value <= params.end)
+            && (!params.type || params.type === 'all' || order.type === params.type);
+        });
+        const gmv = rows.reduce((sum, order) => sum + Number(order.gmv || 0), 0);
+        const cost = rows.reduce((sum, order) => sum + Number(order.cost || 0), 0);
+        const profit = rows.reduce((sum, order) => sum + Number(order.gmv || 0) - Number(order.cost || 0), 0);
+        const topOrders = rows.slice(0, 5).map(order => ({ id: order.id, order_code: order.order_code, customer: order.customer, service_date: order.service_date, gmv: order.gmv, cost: order.cost }));
+        return Promise.resolve({ data: { summary: { orders: rows.length, gmv, cost, profit, received: gmv - cost, room_nights: rows.reduce((sum, order) => sum + Number(order.rooms || 1) * Number(order.nights || 1), 0) }, ranking: [], topOrders }, error: null });
+      }
+      if (name === 'ai_income_query') {
+        const params = args.p_args || {};
+        let rows = state.incomes.slice();
+        if (params.search_text) {
+          const needle = String(params.search_text).toLowerCase();
+          rows = rows.filter(row => [row.name, row.payer, row.payee, row.order_id].some(value => String(value || '').toLowerCase().includes(needle)));
+        }
+        if (params.start) rows = rows.filter(row => String(row.income_date) >= params.start);
+        if (params.end) rows = rows.filter(row => String(row.income_date) <= params.end);
+        const incomeTotal = rows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+        const expenseTotal = rows.reduce((sum, row) => sum + Number(row.expense || 0), 0);
+        return Promise.resolve({ data: { rows, matched_count: rows.length, income_total: incomeTotal, expense_total: expenseTotal, net_total: incomeTotal - expenseTotal, truncated: false }, error: null });
+      }
+      throw new Error(`Unexpected RPC in round-6 harness: ${name}`);
+    },
+  };
+}
+
+const mcpFixture = {
+  success: true, hotelId: 900001, name: '示例酒店', bookingUrl: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=900001',
+  roomRatePlans: [{
+    ratePlanId: 'RP-D1', roomNameCn: '双卧套房', ratePlanName: '含双早', bedTypeDescription: '2 张双人床', mealTypeStr: '含双早',
+    cancelPolicy: '不可取消', currency: 'CNY', averagePrice: 1000, isOnRequest: false, roomInfo: { size: '88', maxOccupancy: 4 },
+  }],
+};
+
+let currentRun = null;
+const jsonResponse = (payload, status = 200, headers = {}) => new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json', ...headers } });
+globalThis.fetch = async (input, options = {}) => {
+  const url = String(input);
+  if (url === 'https://api.openai.com/v1/chat/completions') {
+    const payload = JSON.parse(String(options.body || '{}'));
+    currentRun.state.modelRequests.push(payload);
+    if (String(payload.messages?.[0]?.content || '').includes('材料建单强制规则')) {
+      return jsonResponse({ choices: [{ message: { role: 'assistant', content: JSON.stringify(currentRun.materialFallbackDraft || {}) } }] });
+    }
+    const toolMessages = (payload.messages || []).filter(message => message.role === 'tool');
+    const needsToolCall = currentRun.toolCalls?.length && !toolMessages.length;
+    const content = needsToolCall ? null : JSON.stringify({
+      answer: currentRun.finalFromTools ? currentRun.finalFromTools(toolMessages) : (currentRun.finalAnswer || '已完成只读查询。'),
+      needs_clarification: false, unsupported: false,
+    });
+    const message = needsToolCall
+      ? { role: 'assistant', content: null, tool_calls: currentRun.toolCalls.map((call, index) => ({ id: `call-${index + 1}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) } })) }
+      : { role: 'assistant', content };
+    return jsonResponse({ choices: [{ message }] });
+  }
+  if (url === env.ROLLINGGO_MCP_URL) {
+    const payload = JSON.parse(String(options.body || '{}'));
+    currentRun.state.mcpCalls.push(payload);
+    if (payload.method === 'initialize') return jsonResponse({ jsonrpc: '2.0', id: payload.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} } } }, 200, { 'mcp-session-id': 'round6-session' });
+    if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 });
+    if (payload.method === 'tools/call') {
+      assert.equal(payload.params?.name, 'getHotelDetail', 'the rate lookup must use the real getHotelDetail MCP tool');
+      return jsonResponse({ jsonrpc: '2.0', id: payload.id, result: { structuredContent: mcpFixture } });
+    }
+    throw new Error(`Unexpected MCP method: ${payload.method}`);
+  }
+  throw new Error(`Unexpected network call in round-6 handler regression: ${url}`);
+};
+
+async function runScenario({ state, body, toolCalls = [], finalFromTools, finalAnswer, materialFallbackDraft = null }) {
+  state.modelRequests = []; state.mcpCalls = [];
+  globalThis.__round6CreateSupabaseClient = () => makeClient(state);
+  currentRun = { state, toolCalls, finalFromTools, finalAnswer, materialFallbackDraft };
+  const response = await handler(new Request('http://localhost/functions/v1/ai-accounting', {
+    method: 'POST', headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }));
+  return { response, body: await response.json(), state };
+}
+
+const baseBody = (text, businessContext, extra = {}) => ({
+  mode: 'chat', text, conversation_id: 'conv-round6', history: [], context_state: {}, conversation_summary: '', message_count: 0,
+  business_context: businessContext, ...extra,
+});
+const parseLastUser = request => JSON.parse(request.messages.find(message => message.role === 'user').content);
+const toolNames = request => (request.tools || []).map(tool => tool.function?.name).filter(Boolean);
+const toolPayloads = messages => messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
+const resultText = (...parts) => parts.join('');
+const routingSheet = `入住酒店：示例府邸
+预定日期：2026年12月29日
+入住日期：2027年1月4日
+离店日期：2027年1月10日
+入住房型：开放式江景公寓
+间数：3
+餐型：单早
+入住人：甲、乙、丙
+取消政策：不可取消
+GMV / 售价：24300
+成本金额：22667
+供应商 / 平台已付金额：22667
+客户已收金额：24300
+结算模式：我方代付
+开票状态：未开票`;
+const draftOrderArgs = {
+  intent: 'order',
+  order: {
+    type: 'hotel', customer: '合成客户', supplier: '示例府邸', location: '杭州', product: '露台江景公寓', service_date: '2027-01-04',
+    check_out_date: '2027-01-10', rooms: 3, nights: 6, gmv: 24300, cost: 22667, guest_names: '甲、乙、丙',
+  },
+};
+// Independent fixed table of the historical material read-only phrasings.
+const ESTABLISHED_READ_ONLY_PHRASES = [
+  '只读', '仅分析', '只分析', '只做分析',
+  '先不建单', '不要建单', '不用建单', '别建单',
+  '不要生成草稿', '别生成草稿', '不生成草稿', '先不要生成草稿', '暂不生成草稿',
+  '先不录入', '不要录入', '先不要录入',
+  '暂不保存', '先不保存', '不用保存', '不要保存',
+  '仅识别', '只识别', '只核对', '仅核对', '只查重', '仅查重', '先查重',
+];
+
+const cases = [];
+
+// 1. Order detail: the verified selected order becomes the tool argument, the
+// real query result keeps its id/order code, and profit reaches the model.
+{
+  const state = baseState();
+  const context = { view: 'orders', selected_order: { id: 'order-1', order_code: 'ORD-1', version: 4 } };
+  const result = await runScenario({
+    state, body: baseBody('这笔订单的利润是多少？', context),
+    toolCalls: [{ name: 'get_order_detail', arguments: { search_text: 'ORD-1', include_related_income: true } }],
+    finalFromTools: tools => { const payloads = toolPayloads(tools); assert.ok(payloads[0]?.query_result, JSON.stringify(payloads)); const order = payloads[0].query_result.orders[0]; return resultText('订单 ', order.order_code, ' 利润 ', order.profit, ' 元'); },
+  });
+  const request = state.modelRequests[0];
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.ok(toolNames(request).includes('get_order_detail'));
+  assert.ok(!toolNames(request).includes('draft_accounting'));
+  const verified = parseLastUser(request).verified_business_context;
+  assert.equal(verified.accepted, true);
+  assert.equal(verified.context.selected_order.id, 'order-1');
+  const order = result.body.data.query_results[0].orders[0];
+  assert.equal(order.id, 'order-1');
+  assert.equal(order.order_code, 'ORD-1');
+  assert.equal(order.profit, 500);
+  assert.deepEqual(result.body.tool_calls.map(call => call.name), ['get_order_detail']);
+  assert.equal(result.body.tool_calls[0].arguments.include_related_income, true);
+  const rpc = state.rpcCalls.find(call => call.name === 'ai_order_query');
+  assert.equal(rpc.args.p_mode, 'detail');
+  assert.equal(rpc.args.p_args.search_text, 'ORD-1');
+  assert.match(result.body.data.answer, /500/);
+  assert.ok(result.state.modelRequests.at(-1).messages.some(message => message.role === 'tool'), 'the controlled model must receive the actual tool result');
+  cases.push({ name: '订单详情利润', tool: 'get_order_detail', drillId: order.id });
+}
+
+// 2. Filtered duplicate check: the filter context is verified, then passed
+// through the real duplicate tool and its grouping/result drill-down ids.
+{
+  const state = baseState();
+  const context = { view: 'orders', filters: { search: '合成', type: 'hotel', status: 'confirmed' } };
+  const args = { search_text: '合成', type: 'hotel', status: 'confirmed', date_field: 'order_date', start: '', end: '' };
+  const result = await runScenario({
+    state, body: baseBody('帮我查一下筛选结果里的重复订单', context),
+    toolCalls: [{ name: 'find_duplicate_orders', arguments: args }],
+    finalFromTools: tools => { const q = toolPayloads(tools)[0].query_result; return resultText('发现 ', q.groups.length, ' 组疑似重复订单'); },
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('find_duplicate_orders'));
+  assert.ok(!toolNames(request).includes('draft_accounting'));
+  assert.deepEqual(parseLastUser(request).verified_business_context.context.filters, context.filters);
+  const resultBody = result.body.data.query_results[0];
+  assert.equal(resultBody.kind, 'duplicate_orders');
+  assert.equal(resultBody.groups.length, 2, 'the same pair is reported once by confirmation and once by matching details');
+  for (const group of resultBody.groups) assert.deepEqual(group.orders.map(order => order.id).sort(), ['order-1', 'order-2']);
+  assert.equal(result.body.tool_calls[0].arguments.search_text, '合成');
+  const rpc = state.rpcCalls.find(call => call.name === 'ai_order_query');
+  assert.equal(rpc.args.p_mode, 'duplicates');
+  assert.equal(rpc.args.p_args.search_text, '合成');
+  assert.match(result.body.data.answer, /2 组/);
+  cases.push({ name: '筛选结果查重', tool: 'find_duplicate_orders', drillId: resultBody.groups[0].orders[0].id });
+}
+
+// 3. Report comparison: the controlled model asks for the previous and current
+// months in two real summarize_business calls, then compares the returned data.
+{
+  const state = baseState();
+  const context = { view: 'dashboard', period: { start: '2027-01-01', end: '2027-01-31', month: '2027-01' }, date_field: 'orderDate' };
+  const result = await runScenario({
+    state, body: baseBody('这个月 GMV 环比怎么样？', context),
+    toolCalls: [
+      { name: 'summarize_business', arguments: { date_field: 'order_date', start: '2026-12-01', end: '2026-12-31' } },
+      { name: 'summarize_business', arguments: { date_field: 'order_date', start: '2027-01-01', end: '2027-01-31' } },
+    ],
+    finalFromTools: tools => {
+      const summaries = toolPayloads(tools).map(payload => payload.analysis.summary);
+      const previous = summaries[0].gmv, current = summaries[1].gmv;
+      return resultText('本月 GMV ', current, '，上月 ', previous, '，环比 ', ((current - previous) / previous * 100).toFixed(1), '%');
+    },
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('summarize_business'));
+  const verifiedPeriod = parseLastUser(request).verified_business_context.context.period;
+  assert.equal(verifiedPeriod.start, '2027-01-01');
+  assert.equal(verifiedPeriod.end, '2027-01-31');
+  assert.equal(verifiedPeriod.month, '2027-01');
+  const summaryCalls = state.rpcCalls.filter(call => call.name === 'ai_business_summary');
+  assert.equal(summaryCalls.length, 2);
+  assert.deepEqual(summaryCalls.map(call => [call.args.p_args.start, call.args.p_args.end]), [['2026-12-01', '2026-12-31'], ['2027-01-01', '2027-01-31']]);
+  assert.deepEqual(result.body.tool_calls.map(call => call.name), ['summarize_business', 'summarize_business']);
+  assert.match(result.body.data.answer, /本月 GMV 4000，上月 1000，环比 300\.0%/);
+  assert.equal(result.state.modelRequests.at(-1).messages.filter(message => message.role === 'tool').length, 2, 'both real summaries must be returned to the model');
+  assert.deepEqual(result.body.data.analysis.summary.gmv, 4000);
+  cases.push({ name: '报表环比', tool: 'summarize_business', drillId: 'analysis.summary.gmv' });
+}
+
+// 4. Hotel library rate lookup: travels through the real customer price
+// transform and provider adapter, and verifies child ages on the MCP request.
+{
+  const state = baseState({ deniedFeatures: ['travel.raw_price'] });
+  const context = { view: 'hotels', filters: { search: '示例酒店' } };
+  const result = await runScenario({
+    state, body: baseBody('查一下示例酒店 2027-03-11 的房型价格，1 间，2 位成人，带 1 位 5 岁儿童', context),
+    toolCalls: [{ name: 'get_travel_hotel_rates', arguments: { hotel_id: '900001', check_in: '2027-03-11', check_out: '2027-03-12', rooms: 1, guests: 2, children: 1, child_ages: [5] } }],
+    finalFromTools: tools => { const rate = toolPayloads(tools)[0].travel_reference.rates[0]; return resultText('参考价 ', rate.average_price, '，价格性质 ', rate.price_nature); },
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('get_travel_hotel_rates'));
+  assert.ok(!toolNames(request).includes('draft_accounting'));
+  assert.deepEqual(parseLastUser(request).verified_business_context.context.filters, context.filters);
+  const travel = result.body.data.travel_results[0];
+  assert.equal(travel.customer_pricing, true);
+  assert.equal(travel.rates[0].average_price, 1070, 'the ordinary account sees the real 7% customer reference');
+  assert.equal(travel.rates[0].price_nature, 'customer_reference');
+  assert.equal(travel.rates[0].cost_basis_available, false);
+  assert.equal(travel.rates[0].inventory_status, 'unknown');
+  const call = state.mcpCalls.find(payload => payload.method === 'tools/call');
+  assert.equal(call.params.name, 'getHotelDetail');
+  assert.equal(call.params.arguments.hotelId, 900001);
+  assert.deepEqual(call.params.arguments.dateParam, { checkInDate: '2027-03-11', checkOutDate: '2027-03-12' });
+  assert.equal(call.params.arguments.occupancyParam.roomCount, 1);
+  assert.equal(call.params.arguments.occupancyParam.adultCount, 2);
+  assert.equal(call.params.arguments.occupancyParam.childCount, 1);
+  assert.deepEqual(call.params.arguments.occupancyParam.childAges, [5]);
+  assert.match(result.body.data.answer, /1070/);
+  const sanitizedModelTool = result.state.modelRequests.at(-1).messages.find(message => message.role === 'tool').content;
+  assert.doesNotMatch(sanitizedModelTool, /booking_url|bookingUrl|D1\/\//, 'the model must receive sanitized travel facts');
+  cases.push({ name: '资料库查房价', tool: 'get_travel_hotel_rates', drillId: 'travel_results.rates.rate_plan_id' });
+}
+
+// 5. Ledger receipt check: verified keyword/date filters reach search_other_income
+// and the returned record keeps its linked order id for drill-down.
+{
+  const state = baseState();
+  const context = { view: 'ledger', filters: { keyword: '合成客户', link: 'order', start: '2027-01-01', end: '2027-01-31' } };
+  const args = { search_text: '合成客户', start: '2027-01-01', end: '2027-01-31' };
+  const result = await runScenario({
+    state, body: baseBody('查一下这些流水的收款记录', context),
+    toolCalls: [{ name: 'search_other_income', arguments: args }],
+    finalFromTools: tools => { const q = toolPayloads(tools)[0].query_result; return resultText('核对 ', q.records.length, ' 笔收款，关联订单 ', q.records[0].order_id); },
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('search_other_income'));
+  assert.deepEqual(parseLastUser(request).verified_business_context.context.filters, context.filters);
+  const records = result.body.data.query_results[0].records;
+  assert.equal(records.length, 1);
+  assert.equal(records[0].id, 'inc-1');
+  assert.equal(records[0].order_id, 'order-1');
+  assert.equal(records[0].net, 800);
+  const rpc = state.rpcCalls.find(call => call.name === 'ai_income_query');
+  assert.equal(rpc.args.p_args.search_text, '合成客户');
+  assert.equal(rpc.args.p_args.start, '2027-01-01');
+  assert.equal(rpc.args.p_args.end, '2027-01-31');
+  assert.match(result.body.data.answer, /1 笔/);
+  cases.push({ name: '流水核对收款', tool: 'search_other_income', drillId: records[0].order_id });
+}
+
+// 6. Calendar: the verified selected date drives a service-date report; the
+// returned topOrders keeps ids that the UI can use to open those orders.
+{
+  const state = baseState();
+  const context = { view: 'calendar', selected_date: '2027-01-02' };
+  const args = { date_field: 'service_date', start: '2027-01-02', end: '2027-01-02' };
+  const result = await runScenario({
+    state, body: baseBody('查一下明天入住的订单', context),
+    toolCalls: [{ name: 'summarize_business', arguments: args }],
+    finalFromTools: tools => { const analysis = toolPayloads(tools)[0].analysis; return resultText('明日入住订单 ', analysis.topOrders.length, ' 笔，首单 ', analysis.topOrders[0].id); },
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('summarize_business'));
+  assert.equal(parseLastUser(request).verified_business_context.context.selected_date, '2027-01-02');
+  const rpc = state.rpcCalls.find(call => call.name === 'ai_business_summary');
+  assert.equal(rpc.args.p_args.date_field, 'service_date');
+  assert.equal(rpc.args.p_args.start, '2027-01-02');
+  assert.equal(rpc.args.p_args.end, '2027-01-02');
+  assert.equal(result.body.data.analysis.summary.orders, 2);
+  assert.deepEqual(result.body.data.analysis.topOrders.map(order => order.id).sort(), ['order-1', 'order-2']);
+  assert.match(result.body.data.answer, /2 笔/);
+  cases.push({ name: '日历整理明日入住', tool: 'summarize_business', drillId: result.body.data.analysis.topOrders[0].id });
+}
+
+// Rejected contexts: both stale versions and missing permissions must reach the
+// model as accepted=false and produce no tool call or data access.
+for (const rejection of [
+  { label: 'expired version', context: { view: 'orders', selected_order: { id: 'order-1', order_code: 'ORD-1', version: 3 } }, denied: [], reason: 'selected_order_version_mismatch' },
+  { label: 'permission denied', context: { view: 'dashboard', period: { start: '2027-01-01', end: '2027-01-31', month: '2027-01' }, date_field: 'orderDate' }, denied: ['dashboard.view'], reason: 'permission_denied' },
+]) {
+  const state = baseState({ deniedFeatures: rejection.denied });
+  const result = await runScenario({ state, body: baseBody('沿用刚才的页面数据回答', rejection.context), toolCalls: [], finalAnswer: '当前上下文无法确认，请重新打开对应页面或对象。' });
+  assert.equal(result.response.status, 200);
+  const request = state.modelRequests[0];
+  assert.equal(parseLastUser(request).verified_business_context.accepted, false, rejection.label);
+  assert.equal(parseLastUser(request).verified_business_context.reason, rejection.reason);
+  assert.equal(parseLastUser(request).verified_business_context.context, null);
+  assert.match(request.messages[0].content, /服务端无法确认用户当前的业务上下文/);
+  assert.deepEqual(result.body.tool_calls, [], `${rejection.label} must not call a tool`);
+  assert.equal(state.rpcCalls.some(call => call.name !== 'has_feature'), false, `${rejection.label} must not run a data query`);
+  assert.match(result.body.data.answer, /上下文/);
+}
+
+// Rejected selected-order contexts must enforce the rejection on the server
+// even when the controlled model insists on the stale object. These probes use
+// non-empty tool calls so they exercise the dispatch boundary, not only the
+// initial verified-context prompt.
+for (const probe of [
+  {
+    label: 'stale selected-order version', denied: [], context: { view: 'orders', selected_order: { id: 'order-1', order_code: 'ORD-1', version: 3 } },
+    reason: 'selected_order_version_mismatch', args: { search_text: 'ORD-1', include_related_income: true },
+  },
+  {
+    label: 'selected order no longer exists', denied: [], context: { view: 'orders', selected_order: { id: 'order-404', order_code: 'ORD-404', version: 1 } },
+    reason: 'selected_order_not_found_or_forbidden', args: { search_text: 'ORD-404', include_related_income: true },
+  },
+  {
+    label: 'selected order permission denied', denied: ['orders.view'], context: { view: 'orders', selected_order: { id: 'order-1', order_code: 'ORD-1', version: 4 } },
+    reason: 'permission_denied', args: { search_text: 'ORD-1', include_related_income: true },
+  },
+]) {
+  const state = baseState({ deniedFeatures: probe.denied });
+  const result = await runScenario({
+    state, body: baseBody('这笔订单的利润是多少？', probe.context),
+    toolCalls: [{ name: 'get_order_detail', arguments: probe.args }], finalAnswer: '选中的订单上下文已失效，请重新打开订单后再查。',
+  });
+  const request = state.modelRequests[0];
+  const verified = parseLastUser(request).verified_business_context;
+  assert.equal(verified.accepted, false, probe.label);
+  assert.equal(verified.reason, probe.reason, probe.label);
+  assert.equal(verified.guard, undefined, 'server-only rejected-object guard metadata must not reach the model');
+  assert.deepEqual(result.body.tool_calls.map(call => [call.name, call.status]), [['get_order_detail', 'failed']], `${probe.label} must fail the stale tool call`);
+  assert.equal(state.rpcCalls.some(call => ['ai_order_query', 'ai_income_query'].includes(call.name)), false, `${probe.label} must not run order or related-income queries`);
+  assert.deepEqual(result.body.data.query_results, [], `${probe.label} must not return order details`);
+  const toolMessage = state.modelRequests.at(-1).messages.find(message => message.role === 'tool');
+  assert.match(toolMessage.content, /重新打开|重新选择|已失效/, `${probe.label} must tell the model to refresh/re-select`);
+}
+
+// The same stale selected-order context must not block an independently and
+// explicitly named other order. A page-level rejection with no selected object
+// must also leave unrelated allowed queries available.
+{
+  const state = baseState();
+  const result = await runScenario({
+    state, body: baseBody('不要用这笔，改查订单 ORD-2 的利润', { view: 'orders', selected_order: { id: 'order-1', order_code: 'ORD-1', version: 3 } }),
+    toolCalls: [{ name: 'get_order_detail', arguments: { search_text: 'ORD-2', include_related_income: false } }],
+    finalFromTools: tools => `订单 ORD-2 利润 ${toolPayloads(tools)[0].query_result.orders[0].profit}`,
+  });
+  assert.equal(result.body.tool_calls[0]?.status, 'completed', 'an explicitly named other order may be queried when orders.view is allowed');
+  assert.equal(result.body.data.query_results[0].orders[0].id, 'order-2');
+  assert.equal(state.rpcCalls.find(call => call.name === 'ai_order_query').args.p_args.search_text, 'ORD-2');
+  assert.match(result.body.data.answer, /1000/);
+}
+{
+  const state = baseState({ deniedFeatures: ['dashboard.view'] });
+  const result = await runScenario({
+    state, body: baseBody('另外单独查订单 ORD-2 的利润', { view: 'dashboard', period: { start: '2027-01-01', end: '2027-01-31', month: '2027-01' }, date_field: 'orderDate' }),
+    toolCalls: [{ name: 'get_order_detail', arguments: { search_text: 'ORD-2', include_related_income: false } }],
+    finalFromTools: tools => `订单 ORD-2 利润 ${toolPayloads(tools)[0].query_result.orders[0].profit}`,
+  });
+  assert.equal(result.body.tool_calls[0]?.status, 'completed', 'an unrelated rejected page hint must not block an allowed independent order query');
+  assert.equal(result.body.data.query_results[0].orders[0].id, 'order-2');
+  assert.equal(state.rpcCalls.some(call => call.name === 'ai_order_query'), true);
+}
+
+// Route-priority requests execute through the real handler. Explicit new-order
+// instructions must reach draft_accounting even with a GMV pointer; a genuine
+// profit question keeps the query tool alongside intake. Duplicate-only or
+// "check first, do not enter" requests must reject a model's attempted draft.
+{
+  const state = baseState();
+  const result = await runScenario({
+    state, body: baseBody(`新增订单，GMV 见下方\n${routingSheet}`, null, { conversation_id: null }),
+    toolCalls: [{ name: 'draft_accounting', arguments: draftOrderArgs }],
+    finalFromTools: tools => { const draft = toolPayloads(tools).find(payload => payload.draft)?.draft; return `已生成草稿，GMV ${draft?.order?.gmv}`; },
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('draft_accounting'), 'explicit new order with GMV pointer must expose draft_accounting to the model');
+  assert.equal(result.body.tool_calls[0]?.status, 'completed', 'the explicit new-order draft tool must actually execute');
+  assert.equal(result.body.data.draft?.order?.gmv, 24300);
+  assert.match(result.body.data.answer, /已生成订单草稿/);
+}
+{
+  const state = baseState();
+  const result = await runScenario({
+    state, body: baseBody(`新增订单，帮我算一下利润\n${routingSheet}`, null, { conversation_id: null }),
+    toolCalls: [
+      { name: 'draft_accounting', arguments: draftOrderArgs },
+      { name: 'summarize_business', arguments: { date_field: 'order_date', start: '2027-01-01', end: '2027-01-31' } },
+    ],
+    finalFromTools: tools => { const draft = toolPayloads(tools).find(payload => payload.draft)?.draft; return `新增草稿利润 ${Number(draft?.order?.gmv) - Number(draft?.order?.cost)}`; },
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('draft_accounting'));
+  assert.ok(toolNames(request).includes('summarize_business'));
+  assert.deepEqual(result.body.tool_calls.map(call => [call.name, call.status]), [['draft_accounting', 'completed'], ['summarize_business', 'completed']]);
+  assert.equal(result.body.data.draft?.order?.gmv, 24300);
+  assert.equal(result.body.data.draft?.order?.cost, 22667);
+  assert.equal(result.body.data.analysis.summary.gmv, 4000);
+  assert.match(result.body.data.answer, /已生成订单草稿/);
+}
+for (const prefix of ['新增前先查重，不要录入', '这单录过吗']) {
+  const state = baseState();
+  const result = await runScenario({
+    state, body: baseBody(`${prefix}\n${routingSheet}`, null, { conversation_id: null }),
+    toolCalls: [{ name: 'draft_accounting', arguments: draftOrderArgs }],
+    finalAnswer: '当前只应查询查重结果，不能生成草稿。',
+  });
+  const request = state.modelRequests[0];
+  assert.ok(toolNames(request).includes('find_duplicate_orders'), `${prefix} must expose the duplicate-query tool`);
+  assert.equal(toolNames(request).includes('draft_accounting'), false, `${prefix} must not expose draft_accounting`);
+  assert.deepEqual(result.body.tool_calls.map(call => [call.name, call.status]), [['draft_accounting', 'failed']], `${prefix} must reject a model's attempted draft call`);
+  assert.equal(result.body.data.draft, null);
+  assert.equal(state.rpcCalls.some(call => call.name === 'ai_order_query'), false, 'a rejected draft call must not run duplicate/order data queries');
+}
+
+// Explicit refusal must survive all four layers: route selection, tool
+// dispatch, automatic text/material fallback, and draft persistence. Both
+// placements and both model behaviours are exercised through the real handler.
+{
+  const failures = [];
+  const check = (condition, label) => { if (!condition) failures.push(label); };
+  // Independent fixed table: do not derive these from the implementation regex.
+  const establishedReadOnly = ESTABLISHED_READ_ONLY_PHRASES;
+  assert.equal(establishedReadOnly.length, 27, 'the fixed historical read-only table must keep all 27 literal phrasings');
+  const rows = [
+    ...establishedReadOnly.map(text => ({ text, allowDraft: false, queryTool: 'find_duplicate_orders' })),
+    { text: '只核对，先不要录入', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    { text: '新增订单前先查重', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    { text: '新增前先查重，不要录入', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    { text: '这单录过吗', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    { text: '新增订单，GMV 见下方', allowDraft: true, queryTool: null },
+    { text: '', allowDraft: true, queryTool: null },
+  ];
+  for (const row of rows) {
+    for (const placement of ['prefix', 'suffix']) {
+      for (const modelMode of ['no-tool', 'propose-draft']) {
+        const text = placement === 'prefix' ? `${row.text}\n${routingSheet}` : `${routingSheet}\n${row.text}`;
+        const label = `${placement} "${row.text}" / ${modelMode}`;
+        const state = baseState();
+        const result = await runScenario({
+          state,
+          body: baseBody(text, null),
+          toolCalls: modelMode === 'propose-draft' ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+          finalAnswer: '收到，暂不生成草稿。',
+        });
+        const names = toolNames(state.modelRequests[0]);
+        const draftWrites = state.writes.filter(write => write.table === 'order_intake_drafts');
+        const pendingInsert = draftWrites.some(write => write.operation === 'insert' && write.status === 'pending');
+        if (row.allowDraft) {
+          check(Boolean(result.body.data.draft), `${label}: explicit new order must still generate a draft`);
+          check(pendingInsert, `${label}: explicit new order must persist one pending draft`);
+          check(!state.writes.some(write => ['orders', 'ledger_transactions'].includes(write.table)), `${label}: draft handling must not write formal orders or ledger transactions`);
+        } else {
+          check(result.body.data.draft === null, `${label}: refusal must not return a draft`);
+          check(draftWrites.length === 0, `${label}: refusal must not insert/update order_intake_drafts`);
+          check(!names.includes('draft_accounting'), `${label}: refusal must not expose draft_accounting`);
+          check(names.includes('find_duplicate_orders'), `${label}: refusal must remain a read-only query scope`);
+          check(!state.rpcCalls.some(call => ['save_order_with_ledger', 'commit_import_batch'].includes(call.name)), `${label}: refusal must not invoke order/ledger write RPCs`);
+          if (modelMode === 'propose-draft') check(result.body.tool_calls[0]?.status === 'failed', `${label}: model's attempted draft tool must be rejected`);
+          else check(result.body.tool_calls.length === 0, `${label}: no-tool refusal must not invent a tool call`);
+          check(!row.queryTool || names.includes(row.queryTool), `${label}: read-only query scope must keep the duplicate query tool`);
+        }
+      }
+    }
+  }
+
+  const existingDraft = {
+    id: 'existing-draft-1', user_id: 'user-a', conversation_id: 'conv-round6', status: 'pending', intent: 'order',
+    normalized_payload: { intent: 'order', order: { supplier: '保留旧草稿酒店', gmv: 777, cost: 500 } },
+    source_material_names: [], expires_at: '2099-01-01T00:00:00.000Z', updated_at: '2027-01-01T00:00:00.000Z',
+  };
+  const beforeExisting = JSON.stringify(existingDraft.normalized_payload);
+  {
+    const state = baseState({ drafts: [existingDraft] });
+    const result = await runScenario({
+      state, body: baseBody(`新增订单前先查重\n${routingSheet}`, null),
+      toolCalls: [{ name: 'draft_accounting', arguments: draftOrderArgs }], finalAnswer: '收到，暂不生成草稿。',
+    });
+    check(result.body.data.draft === null, 'existing draft: read-only precondition must not return a replacement draft');
+    check(!state.writes.some(write => write.table === 'order_intake_drafts' && ['insert', 'update'].includes(write.operation)), 'existing draft: read-only precondition must not insert or rewrite the stored draft');
+    check(JSON.stringify(state.drafts[0]?.normalized_payload) === beforeExisting, 'existing draft: stored content must remain byte-for-byte equivalent');
+    check(state.drafts[0]?.status === 'pending' && state.drafts[0]?.id === 'existing-draft-1', 'existing draft: id and pending status must be preserved');
+  }
+
+  {
+    const controlDraft = {
+      ...existingDraft, id: 'control-draft-1',
+      normalized_payload: { intent: 'order', order: { supplier: '旧酒店', gmv: 777, cost: 500 } },
+    };
+    const state = baseState({ drafts: [controlDraft] });
+    const result = await runScenario({
+      state, body: baseBody('酒店改成新酒店', null),
+      toolCalls: [{ name: 'update_active_draft', arguments: { changes: { supplier: '新酒店' } } }],
+      finalAnswer: '已更新当前草稿。',
+    });
+    check(result.body.tool_calls[0]?.status === 'completed', 'supplement control: an allowed active-draft update must still execute');
+    check(state.writes.some(write => write.table === 'order_intake_drafts' && write.operation === 'update'), 'supplement control: an allowed active-draft update must still persist');
+    check(state.drafts[0]?.normalized_payload?.order?.supplier === '新酒店', 'supplement control: an allowed update must still modify the draft');
+  }
+
+  // Every established read-only phrase must also protect an existing draft
+  // when the model tries to edit it in the same turn.
+  for (const instruction of establishedReadOnly) {
+    const draft = {
+      ...existingDraft, id: `existing-readonly-${instruction}`,
+      normalized_payload: { intent: 'order', order: { supplier: '保留旧草稿酒店', gmv: 777, cost: 500 } },
+    };
+    const before = JSON.stringify(draft.normalized_payload);
+    const state = baseState({ drafts: [draft] });
+    const result = await runScenario({
+      state, body: baseBody(`${instruction}\n酒店改成新酒店`, null),
+      toolCalls: [{ name: 'update_active_draft', arguments: { changes: { supplier: '新酒店' } } }],
+      finalAnswer: '收到，暂不生成草稿。',
+    });
+    check(result.body.data.draft === null, `existing draft "${instruction}": must not return an edited draft`);
+    check(!state.writes.some(write => write.table === 'order_intake_drafts' && ['insert', 'update'].includes(write.operation)), `existing draft "${instruction}": must not insert/update`);
+    check(JSON.stringify(state.drafts[0]?.normalized_payload) === before, `existing draft "${instruction}": payload must stay unchanged`);
+    check(!toolNames(state.modelRequests[0]).includes('update_active_draft'), `existing draft "${instruction}": must not expose update_active_draft`);
+    check(result.body.tool_calls[0]?.status === 'failed', `existing draft "${instruction}": an attempted edit must be rejected`);
+  }
+
+  const materialText = '入住酒店：示例府邸\n入住日期：2027-01-04\n离店日期：2027-01-10\n入住房型：双卧套房';
+  const material = [{ name: '订单材料.txt', pages: 1, text: materialText }];
+  const attachmentModes = [
+    { action: false, tools: false }, // ordinary attachment turn, model stays silent
+    { action: true, tools: false },  // explicit material quick action, model stays silent
+    { action: false, tools: true },  // ordinary attachment turn, model insists on drafting
+    { action: true, tools: true },   // quick action plus model insists on drafting
+  ];
+  for (const instruction of establishedReadOnly) {
+    for (const mode of attachmentModes) {
+      const state = baseState();
+      const result = await runScenario({
+        state,
+        body: baseBody(instruction, null, { materials: material, ...(mode.action ? { material_action: 'order_draft' } : {}) }),
+        toolCalls: mode.tools ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+        finalAnswer: '收到，暂不生成草稿。', materialFallbackDraft: draftOrderArgs,
+      });
+      const label = `attachment "${instruction}" / action=${mode.action} / tools=${mode.tools}`;
+      check(result.body.data.draft === null, `${label}: must not return a draft`);
+      check(!state.writes.some(write => write.table === 'order_intake_drafts' && ['insert', 'update'].includes(write.operation)), `${label}: must not insert/update order_intake_drafts`);
+      check(!toolNames(state.modelRequests[0]).includes('draft_accounting'), `${label}: must not expose draft_accounting`);
+      if (mode.tools) check(result.body.tool_calls[0]?.status === 'failed', `${label}: model draft tool must be rejected`);
+    }
+  }
+  {
+    const state = baseState();
+    const result = await runScenario({
+      state,
+      body: baseBody('请根据已上传的订单材料生成订单草稿', null, { materials: material, material_action: 'order_draft' }),
+      toolCalls: [], finalAnswer: '收到。', materialFallbackDraft: draftOrderArgs,
+    });
+    check(Boolean(result.body.data.draft), 'material draft control: an allowed material draft must still be generated');
+    check(state.writes.some(write => write.table === 'order_intake_drafts' && write.operation === 'insert' && write.status === 'pending'), 'material draft control: an allowed material draft must still persist pending');
+  }
+  assert.deepEqual(failures, [], failures.join('\n'));
+  console.log('Recheck-4: all 27 historical read-only phrasings plus combined directives use one shared decision across routing, dispatch, text fallback, attachment fallback, material quick action, existing drafts and persistence; normal new-order and active-draft update controls still pass');
+}
+
+// Recheck-5: an empty field at the end of a field sheet must end at its own
+// line. It must never swallow the next user instruction before read-only
+// classification, including with CRLF or an ASCII colon.
+{
+  const failures = [];
+  const check = (condition, label) => { if (!condition) failures.push(label); };
+  const runRefusal = async (text, modelMode) => {
+    const state = baseState();
+    const result = await runScenario({
+      state, body: baseBody(text, null),
+      toolCalls: modelMode === 'propose-draft' ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+      finalAnswer: '收到，暂不生成草稿。',
+    });
+    return { state, result };
+  };
+  const expectNoDraft = (state, result, label, modelMode) => {
+    check(result.body.data.draft === null, `${label}: must not return a draft`);
+    check(!state.writes.some(write => write.table === 'order_intake_drafts' && ['insert', 'update'].includes(write.operation)), `${label}: must not write order_intake_drafts`);
+    check(!toolNames(state.modelRequests[0]).includes('draft_accounting'), `${label}: must not expose draft_accounting`);
+    check(!state.rpcCalls.some(call => ['save_order_with_ledger', 'commit_import_batch'].includes(call.name)), `${label}: must not call order/ledger write RPC`);
+    if (modelMode === 'propose-draft') check(result.body.tool_calls[0]?.status === 'failed', `${label}: model draft attempt must fail`);
+  };
+  const expectAllowedDraft = (state, result, label) => {
+    check(Boolean(result.body.data.draft), `${label}: allowed flow must return a draft`);
+    check(state.writes.some(write => write.table === 'order_intake_drafts' && write.operation === 'insert' && write.status === 'pending'), `${label}: allowed flow must insert one pending draft`);
+  };
+
+  for (const instruction of ESTABLISHED_READ_ONLY_PHRASES) {
+    for (const eol of ['\n', '\r\n']) {
+      for (const modelMode of ['no-tool', 'propose-draft']) {
+        const text = `${routingSheet}${eol}备注：${eol}${instruction}`;
+        const { state, result } = await runRefusal(text, modelMode);
+        expectNoDraft(state, result, `empty remark (${eol === '\r\n' ? 'CRLF' : 'LF'}) "${instruction}" / ${modelMode}`, modelMode);
+      }
+    }
+  }
+
+  // Colon styles, line endings, and other empty labels must all terminate at
+  // the field line rather than consume the instruction on the following line.
+  const emptyFieldVariants = ['备注:', '入住人：', '入住人:', '供应商：', '供应商:', '订单备注：', '订单备注:'];
+  const representativeInstructions = ['只读', '仅核对', '这单录过吗'];
+  for (const emptyField of emptyFieldVariants) {
+    for (const eol of ['\n', '\r\n']) {
+      for (const instruction of representativeInstructions) {
+        for (const modelMode of ['no-tool', 'propose-draft']) {
+          const text = `${routingSheet}${eol}${emptyField}${eol}${instruction}`;
+          const { state, result } = await runRefusal(text, modelMode);
+          expectNoDraft(state, result, `empty field "${emptyField}" (${eol === '\r\n' ? 'CRLF' : 'LF'}) "${instruction}" / ${modelMode}`, modelMode);
+        }
+      }
+    }
+  }
+
+  for (const modelMode of ['no-tool', 'propose-draft']) {
+    // A refusal phrase inside a field value is data, not a top-level instruction.
+    {
+      const state = baseState();
+      const result = await runScenario({
+        state, body: baseBody(`${routingSheet}\n备注：不要生成草稿`, null),
+        toolCalls: modelMode === 'propose-draft' ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+        finalAnswer: '收到，暂不生成草稿。',
+      });
+      expectAllowedDraft(state, result, `remark field value "不要生成草稿" / ${modelMode}`);
+    }
+    // Empty field followed by an ordinary explicit new-order instruction.
+    for (const eol of ['\n', '\r\n']) {
+      const state = baseState();
+      const result = await runScenario({
+        state, body: baseBody(`${routingSheet}${eol}备注：${eol}新增订单，GMV 见下方`, null),
+        toolCalls: modelMode === 'propose-draft' ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+        finalAnswer: '收到。',
+      });
+      expectAllowedDraft(state, result, `empty remark then allowed new order (${eol === '\r\n' ? 'CRLF' : 'LF'}) / ${modelMode}`);
+    }
+    // A pure paste with an empty trailing field still behaves as a new order.
+    {
+      const state = baseState();
+      const result = await runScenario({
+        state, body: baseBody(`${routingSheet}\n备注：`, null),
+        toolCalls: modelMode === 'propose-draft' ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+        finalAnswer: '收到。',
+      });
+      expectAllowedDraft(state, result, `pure paste with empty trailing field / ${modelMode}`);
+    }
+  }
+
+  // An existing-draft supplement must still be recognized after an empty field.
+  for (const eol of ['\n', '\r\n']) {
+    const controlDraft = {
+      id: `empty-field-control-${eol === '\r\n' ? 'crlf' : 'lf'}`, user_id: 'user-a', conversation_id: 'conv-round6', status: 'pending', intent: 'order',
+      normalized_payload: { intent: 'order', order: { supplier: '旧酒店', gmv: 777, cost: 500 } },
+      source_material_names: [], expires_at: '2099-01-01T00:00:00.000Z', updated_at: '2027-01-01T00:00:00.000Z',
+    };
+    const state = baseState({ drafts: [controlDraft] });
+    const result = await runScenario({
+      state, body: baseBody(`备注：${eol}入住人：${eol}供应商：${eol}酒店改成新酒店`, null),
+      toolCalls: [{ name: 'update_active_draft', arguments: { changes: { supplier: '新酒店' } } }],
+      finalAnswer: '已更新当前草稿。',
+    });
+    const label = `empty remark then active-draft supplement (${eol === '\r\n' ? 'CRLF' : 'LF'})`;
+    check(result.body.tool_calls[0]?.status === 'completed', `${label}: supplement must execute`);
+    check(state.writes.some(write => write.table === 'order_intake_drafts' && write.operation === 'update'), `${label}: supplement must persist the update`);
+    check(state.drafts[0]?.normalized_payload?.order?.supplier === '新酒店', `${label}: supplement must modify the existing draft`);
+  }
+  assert.deepEqual(failures, [], failures.join('\n'));
+  console.log('Recheck-5: empty field lines no longer consume the next instruction; 27 phrasings with LF/CRLF, Chinese/ASCII colons, other empty fields, both model behaviours, field-value control, allowed new-order controls and active-draft supplement all pass');
+}
+
+assert.equal(cases.length, 6);
+console.log(`Round 6 real-handler controlled-model regression passed: ${cases.map(entry => `${entry.name}[${entry.tool} -> ${entry.drillId}]`).join('; ')}; stale/missing/permission rejected objects blocked under forced model calls; explicitly named other orders and unrelated page hints remain queryable; explicit new orders invoke draft_accounting, mixed profit keeps both tools, and duplicate/no-intake requests reject attempted drafts`);

@@ -59,7 +59,7 @@ assert.match(source, /同时比较无早与含早时不要传 meal_type/, 'the t
 assert.match(source, /required_feature: TRAVEL_RAW_PRICE_FEATURE/, 'travel pricing must check the per-account raw-price permission');
 assert.match(source, /const customerTravelView = !canViewRawTravelPrice;/, 'missing raw-price permission must select the customer view');
 assert.match(source, /chatPrompt\(today, route, customerTravelView\)/, 'the prompt must know whether the request uses the customer view');
-assert.match(source, /\{ conversationId, userId: user\.id, customerTravelView \}/, 'travel tool execution must receive the customer-view flag');
+assert.match(source, /\{ conversationId, userId: user\.id, customerTravelView, writeBlocked: route\.writeBlocked \}/, 'travel tool execution must receive the customer-view flag and the current read-only decision');
 assert.match(source, /\?\s*\(result\.data \|\| \[\]\)\.map\(applyCustomerTravelHotel\)/, 'customer hotel search results must be repriced before leaving the server');
 assert.match(source, /const rates = customerTravelView \? rawRates\.map\(applyCustomerTravelRate\) : rawRates;/, 'customer room rates must be repriced before grouping and model exposure');
 assert.match(source, /customer_pricing: customerTravelView/, 'travel results must record the pricing view for permission-aware history');

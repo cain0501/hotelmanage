@@ -8,6 +8,8 @@ import {
   applyCustomerTravelHotel,
   applyCustomerTravelRate,
   customerTravelAmount,
+  shapeTravelRateResult,
+  travelRatePriceBasis,
   travelReferenceViewFlags,
 } from '../supabase/functions/ai-accounting/travel-customer-pricing.ts';
 
@@ -63,6 +65,31 @@ assert.equal(customerRate.hotel.bookingUrl, undefined);
 assert.equal(customerRate.hotel.referencePrice.amount, 2616.5);
 assert.equal(rate.amount, 5982, 'the source rate must not be mutated');
 
+const customerShaped = shapeTravelRateResult(customerRate, true);
+assert.equal(customerShaped.average_price, 6400.74, 'customer view keeps the marked-up visible reference');
+assert.equal(customerShaped.price_nature, 'customer_reference');
+assert.equal(customerShaped.cost_basis_available, false, 'a customer reference is not a channel cost basis');
+assert.equal(customerShaped.is_on_request, null, 'a missing is_on_request must stay unknown, not become false');
+assert.equal(customerShaped.inventory_status, 'unknown');
+assert.equal(customerShaped.inventory_remaining, null, 'unknown inventory must not become zero');
+
+const rawShaped = shapeTravelRateResult(rate, false);
+assert.equal(rawShaped.average_price, 5982, 'permissioned raw view keeps the supplier amount');
+assert.equal(rawShaped.price_nature, 'channel_cost_reference');
+assert.equal(rawShaped.cost_basis_available, true);
+const knownStock = shapeTravelRateResult({ ...rate, inventoryStatus: 'known', inventoryRemaining: 3 }, false);
+assert.equal(knownStock.inventory_status, 'known');
+assert.equal(knownStock.inventory_remaining, 3);
+const incompleteStock = shapeTravelRateResult({ ...rate, inventoryStatus: 'known' }, false);
+assert.equal(incompleteStock.inventory_status, 'unknown', 'a known status without an integer count is still unknown');
+assert.equal(incompleteStock.inventory_remaining, null);
+assert.deepEqual(travelRatePriceBasis(true), { price_nature: 'customer_reference', cost_basis_available: false });
+assert.deepEqual(travelRatePriceBasis(false), { price_nature: 'channel_cost_reference', cost_basis_available: true });
+
+const functionSource = await readFile(resolve(root, 'supabase/functions/ai-accounting/index.ts'), 'utf8');
+assert.match(functionSource, /shapeTravelRateResult\(rate, customerTravelView\)/, 'rate results must carry the server-decided price nature');
+assert.match(functionSource, /price_nature=channel_cost_reference.*cost_basis_available=true/, 'the tool prompt must distinguish cost references from customer references');
+
 assert.deepEqual(travelReferenceViewFlags(true), { customer_pricing: true, booking_disabled: true });
 assert.deepEqual(travelReferenceViewFlags(false), { customer_pricing: false, booking_disabled: false });
 
@@ -77,10 +104,14 @@ assert.match(appSource, /联系奢隐专员预定/, 'customer booking controls m
 assert.match(appSource, /aria-disabled="true"/, 'the customer contact control must be marked non-clickable');
 assert.doesNotMatch(appSource, /function travelBookButton[\s\S]{0,400}<a[^>]*disabled/, 'the disabled control must not be rendered as an anchor');
 assert.match(appSource, /function assistantMessageHiddenFromTravelPricing/, 'legacy travel messages must be filtered for accounts without raw-price permission');
+assert.match(appSource, /plan\.price_nature!=='channel_cost_reference'\|\|plan\.cost_basis_available!==true/, 'cost must require the server price-source marker');
+assert.match(appSource, /plan\.inventory_status==='known'&&Number\.isInteger\(plan\.inventory_remaining\)/, 'inventory must require an explicit known count');
 assert.match(appSource, /item\?\.customer_pricing!==true/, 'legacy messages without the customer-pricing marker must be treated as raw history');
-assert.match(appSource, /assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\)\.slice\(-12\)/, 'hidden travel history must not render in the conversation');
+assert.match(appSource, /assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\);/, 'hidden travel history must not render, while loaded older messages remain reviewable');
 assert.match(appSource, /visibleHistory=assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\)/, 'hidden travel history must not be sent back to the model');
-assert.match(appSource, /if\(previousFeatures!==\[\.\.\.currentFeatures\]\.sort\(\)\.join\('\|'\)\)renderAssistantConversation\(\)/, 'a permission change must re-render history visibility');
+assert.match(appSource, /if\(previousFeatures!==\[\.\.\.currentFeatures\]\.sort\(\)\.join\('\|'\)\|\|quoteChanged\)renderAssistantConversation\(\)/, 'a permission change must re-render history visibility and quote permissions');
+assert.match(appSource, /function reconcileTravelQuotePermissions\(\)/, 'permission changes must reconcile selected travel plans');
+assert.match(appSource, /travelPlanRequiresRawPermission\(plan\)&&!canFeature\('travel\.raw_price'\)/, 'draft creation must re-check current raw-price permission');
 
 const hiddenStart = appSource.indexOf('function assistantMessageHiddenFromTravelPricing(');
 const hiddenEnd = appSource.indexOf('\nconst memoryKindText', hiddenStart);
@@ -106,7 +137,7 @@ assert.equal(rawHidden(legacyRawMessage), false, 'accounts with raw-price permis
 assert.equal(rawHidden(rawPricedMessage), false, 'accounts with raw-price permission keep raw travel messages');
 
 const indexHtml = await readFile(resolve(root, 'public/index.html'), 'utf8');
-assert.match(indexHtml, /app\.js\?v=20261230-122/, 'the new customer UI must load a fresh client bundle');
+assert.match(indexHtml, /app\.js\?v=20261230-135/, 'the new customer UI must load a fresh client bundle');
 const duskCss = await readFile(resolve(root, 'public/dusk.css'), 'utf8');
 assert.match(duskCss, /\.travel-book-btn\.is-disabled/, 'the disabled customer control needs a non-clickable visual state');
 

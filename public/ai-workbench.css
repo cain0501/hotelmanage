@@ -322,11 +322,12 @@ body:has(#aiView.active) .top-actions.dashboard-controls{display:none}
   flex:1;min-height:0;
   max-height:none!important;
   margin:0!important;
-  padding:25px 32px 0;
+  padding:25px 32px 12px;
   border:0;border-radius:0;
   background:var(--aw-paper);
   display:flex;flex-direction:column;
   overflow:auto;
+  scroll-padding-bottom:24px;
   scroll-behavior:smooth;
   scrollbar-width:thin;
   scrollbar-color:#D7CBB8 transparent;
@@ -338,7 +339,7 @@ body:has(#aiView.active) .top-actions.dashboard-controls{display:none}
   margin:0 auto;padding-bottom:24px;
   display:flex;flex-direction:column;gap:23px;
 }
-.assistant-thread-inner:has(.assistant-message:not(.empty)){margin-top:auto}
+.assistant-thread-inner:has(.assistant-message:not(.empty)){margin-top:0}
 #aiView .assistant-conversation .assistant-message{
   width:auto;max-width:100%;
   padding:0;border:0;border-radius:0;
@@ -672,9 +673,9 @@ body:has(#aiView.active) .top-actions.dashboard-controls{display:none}
 @media(max-width:980px){
   .ai-workbench{display:block}
   .ai-chat-pane{height:100%}
-  .ai-inspector{
+  #appShell#appShell .ai-inspector{
     position:fixed;left:0;right:0;bottom:0;z-index:70;
-    width:100%;max-height:82vh;
+    width:100%;max-height:82vh;margin:0;
     border-left:0;border-top:1px solid var(--aw-line);
     border-radius:16px 16px 0 0;
     box-shadow:0 -18px 55px rgba(13,40,34,.18);
@@ -730,4 +731,122 @@ body:has(#aiView.active) .top-actions.dashboard-controls{display:none}
   .ai-inspector-head,.ai-inspector-foot{padding-left:16px;padding-right:16px}
   .ai-inspector-body{padding-left:16px;padding-right:16px}
   #aiView .ai-examples{gap:4px 9px}
+}
+.assistant-load-earlier{display:flex;justify-content:center;padding:4px 0 12px}
+.assistant-load-earlier button{border:1px solid rgba(190,160,110,.35);border-radius:999px;background:transparent;color:inherit;font-size:11px;padding:5px 13px;opacity:.78}
+.assistant-load-earlier button:hover:not(:disabled){opacity:1}
+.assistant-load-earlier button:disabled{opacity:.45;cursor:default}
+.assistant-history-search{display:block;padding:0 14px 10px}
+.assistant-history-search input{width:100%;box-sizing:border-box;border:1px solid rgba(255,255,255,.12);border-radius:8px;background:rgba(255,255,255,.04);color:#F3EADB;font-size:11px;padding:7px 9px;outline:none}
+.assistant-history-search input::placeholder{color:#8D9E95}
+.assistant-history-search input:focus{border-color:rgba(214,170,99,.55);background:rgba(255,255,255,.07)}
+.assistant-history-group+.assistant-history-group{margin-top:10px}
+.assistant-history-date{font-size:9px;letter-spacing:.12em;color:#8FA196;padding:6px 14px 4px;text-transform:uppercase}
+.assistant-history-context{display:block;font-size:9.5px;color:#A9B8AE;line-height:1.4;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#assistantConversationHistory .assistant-history-item.current .assistant-history-context{color:#D7C6A8}
+.assistant-message-meta{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+.assistant-message-meta small{margin-bottom:0!important}
+.assistant-copy-message{border:0;background:transparent;color:#929B91;font-size:10px;padding:2px 5px;border-radius:5px;opacity:.7;cursor:pointer}
+.assistant-copy-message:hover,.assistant-copy-message:focus-visible{opacity:1;background:rgba(20,59,54,.06);color:#2C5146}
+.assistant-md{min-width:0;overflow-wrap:anywhere}
+.assistant-message,.assistant-thread-inner,.assistant-long-content{min-width:0;max-width:100%}
+.assistant-md p{margin:0 0 8px!important}
+.assistant-md p:last-child{margin-bottom:0!important}
+.assistant-md h3,.assistant-md h4,.assistant-md h5,.assistant-md h6{margin:10px 0 6px;color:#25433A;font-family:"Noto Serif SC",serif;line-height:1.35}
+.assistant-md h3{font-size:17px}.assistant-md h4{font-size:15px}.assistant-md h5,.assistant-md h6{font-size:13px}
+.assistant-md ul,.assistant-md ol{margin:4px 0 9px;padding-left:20px}
+.assistant-md li{margin:2px 0}
+.assistant-md blockquote{margin:6px 0 9px;padding:4px 11px;border-left:2px solid #C9B58D;color:#6E6A5E;background:rgba(201,181,141,.09)}
+.assistant-md code{font-family:"DM Mono",monospace;font-size:.92em;background:rgba(20,59,54,.07);border-radius:4px;padding:1px 4px}
+.assistant-md hr.assistant-md-rule{border:0;border-top:1px solid #E7DDCB;margin:10px 0}
+.assistant-code-block{position:relative;margin:6px 0 9px}
+.assistant-code-block pre{margin:0;padding:11px 12px;overflow:auto;border:1px solid #E4D8C4;border-radius:8px;background:#F8F3E9;white-space:pre}
+.assistant-code-block code{background:none;padding:0}
+.assistant-code-copy{position:absolute;top:6px;right:7px;border:1px solid #E1D3BC;border-radius:5px;background:#FFFDF8;color:#7E6A4B;font-size:9.5px;padding:2px 6px;cursor:pointer}
+.assistant-long-content{margin-top:4px}
+.assistant-long-content>summary{cursor:pointer;color:#7C7768;font-size:11px;margin-bottom:7px;list-style:none}
+.assistant-long-content>summary::-webkit-details-marker{display:none}
+.assistant-long-content>summary::before{content:'▾ ';color:#B49A6A}
+.assistant-long-content:not([open])>summary::before{content:'▸ '}
+.assistant-table-box{margin:7px 0 10px;border:1px solid #E4D8C4;border-radius:9px;overflow:hidden;background:#FFFDF8;width:100%;min-width:0;max-width:100%}
+.assistant-query-card .assistant-table-box{margin:8px 0 0}
+.assistant-table-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;background:#F8F2E7;border-bottom:1px solid #E9DDCA;color:#6E6759;font-size:10px}
+.assistant-table-tools{display:flex;gap:6px}
+.assistant-table-tools button{border:1px solid #DFD0B7;border-radius:5px;background:#FFFDF8;color:#7C633B;font-size:9.5px;padding:2px 6px;cursor:pointer}
+.assistant-table-tools button:hover{background:#F3E8D4}
+.assistant-table-scroll{overflow-x:auto;max-width:100%;scrollbar-width:thin}
+.assistant-table-scroll:focus-visible{outline:2px solid #B99A64;outline-offset:-2px}
+.assistant-md-table{width:100%;min-width:520px;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:11.5px}
+.assistant-md-table th,.assistant-md-table td{padding:7px 9px;border-bottom:1px solid #EFE5D4;text-align:left;white-space:nowrap;vertical-align:top}
+.assistant-md-table th{position:sticky;top:0;background:#FBF6EC;color:#716B5D;font-weight:600;font-size:10px}
+.assistant-md-table tbody tr:hover{background:#FCF8F0}
+.assistant-md-table .align-right{text-align:right}
+.assistant-md-table .align-center{text-align:center}
+.assistant-md-table tfoot td{background:#F8F1E4;font-weight:600;color:#4B4A40;border-bottom:0}
+.assistant-md-table td[data-numeric="true"]{white-space:nowrap}
+.assistant-missing{color:#A9A397}
+.assistant-material-remove{border:0;background:transparent;color:#9B7A54;font-size:10px;cursor:pointer;padding:2px 4px;border-radius:4px}
+.assistant-material-remove:hover{background:#F2E7D4}
+.ai-run-control[hidden]{display:none!important}
+.assistant-business-context{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px}
+.assistant-context-chip{display:inline-flex;align-items:center;max-width:100%;padding:4px 8px;border-radius:999px;border:1px solid #e2d4bd;background:#faf5ea;color:#6f6452;font-size:10px;line-height:1.35;overflow-wrap:anywhere}
+.assistant-context-chip.is-off{border-style:dashed;color:#918a7b;background:transparent}
+.assistant-context-toggle{border:0;background:transparent;color:#8c6a39;font-size:10px;padding:3px 4px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.assistant-context-toggle:hover{color:#5f4a28}
+.travel-quote-dialog{width:min(720px,calc(100vw - 24px));max-height:92vh;padding:0;border:0;border-radius:16px;background:var(--aw-paper,#fffdf8);color:#26372e;box-shadow:0 28px 80px rgba(13,40,34,.28)}
+.travel-quote-dialog::backdrop{background:rgba(10,30,24,.55);backdrop-filter:blur(3px)}
+.travel-quote-shell{padding:22px;overflow:auto;max-height:92vh}
+.travel-quote-form{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin:4px 0 14px}
+.travel-quote-form label{display:grid;gap:5px;color:#777368;font-size:11px}
+.travel-quote-form .is-wide{grid-column:1/-1}
+.travel-quote-picker{display:grid;gap:8px;margin:4px 0 10px}
+.travel-quote-picker[hidden]{display:none}
+.travel-quote-picker-title{margin:0 0 3px;color:#655d4e;font-size:12px;line-height:1.6}
+.travel-quote-choice{display:grid;gap:4px;width:100%;text-align:left;border:1px solid #dcccb2;border-radius:9px;background:#fffaf0;color:#33453c;padding:10px 12px;cursor:pointer}
+.travel-quote-choice:hover,.travel-quote-choice:focus-visible{background:#f7ecd8;border-color:#b99a66}
+.travel-quote-choice strong{font:600 13px "Noto Serif SC",serif}
+.travel-quote-choice span{font-size:11px;line-height:1.5;color:#716a5c;overflow-wrap:anywhere}
+.travel-quote-form[hidden],.travel-quote-preview-label[hidden],.travel-quote-preview[hidden],.travel-quote-actions[hidden]{display:none!important}
+.travel-quote-form input,.travel-quote-form select{width:100%;box-sizing:border-box}
+.travel-quote-preview-label{font-size:10px;letter-spacing:.08em;color:#8a897e;margin:0 0 7px}
+.travel-quote-preview{border:1px solid #e2d6c2;border-radius:12px;background:#fbf7ee;padding:17px;min-height:160px}
+.travel-quote-empty{color:#8b806e;font-size:12px;padding:22px 6px;text-align:center}
+.travel-quote-card-head .eyebrow{margin:0 0 5px}
+.travel-quote-card-head h3{margin:0;color:#173f37;font:600 22px/1.3 "Noto Serif SC",serif}
+.travel-quote-card-head p:last-child{margin:4px 0 0;color:#6d6a5e;font-size:12px}
+.travel-quote-fields{display:grid;grid-template-columns:1fr 1fr;gap:0 18px;margin:13px 0 0;border-top:1px solid #e8dcc8;padding-top:9px}
+.travel-quote-fields div{display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;padding:4px 0;font-size:11.5px}
+.travel-quote-fields dt{color:#989184}.travel-quote-fields dd{margin:0;color:#36483f;overflow-wrap:anywhere}
+.travel-quote-total{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:10px;padding-top:11px;border-top:1px solid #e8dcc8}
+.travel-quote-total span{color:#7f765f;font-size:12px}.travel-quote-total strong{color:#8a5c24;font:600 25px "Noto Serif SC",serif}
+.travel-quote-confirm{margin:9px 0 0;color:#9a5f2a;font-size:11px;line-height:1.55}
+.travel-quote-note{margin:9px 0 0;color:#5d6257;font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.travel-quote-foot{margin:10px 0 0;color:#9b9587;font-size:10px}
+.travel-quote-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:13px}
+.travel-quote-actions .button{font-size:11px;padding:7px 10px}
+@media(max-width:560px){
+  .travel-quote-shell{padding:17px}
+  .travel-quote-form,.travel-quote-fields{grid-template-columns:1fr}
+  .travel-quote-fields div{grid-template-columns:92px minmax(0,1fr)}
+  .travel-quote-total strong{font-size:22px}
+}
+@media(max-width:720px){
+  .assistant-history-search{padding:0 10px 8px}
+  .assistant-md-table{min-width:480px}
+  .assistant-table-head{padding:6px 8px}
+}
+@media(min-width:721px){
+  #appShell#appShell .travel-board-search .travel-scroll{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #appShell#appShell .travel-board-search .travel-scroll:has(> .travel-card:nth-child(2):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
+  #appShell#appShell .travel-board-search .travel-scroll:not(:has(> .travel-card:only-child)) > .travel-card:first-child{grid-column:auto;display:flex;grid-template-columns:none}
+  #appShell#appShell .travel-board-search .travel-scroll:not(:has(> .travel-card:only-child)) > .travel-card:first-child .travel-media{height:150px;min-height:0}
+  #appShell#appShell .travel-board-search .travel-scroll:not(:has(> .travel-card:only-child)) > .travel-card:first-child .travel-card-body{justify-content:flex-start;gap:var(--space-xs);padding:var(--space-md)}
+  #appShell#appShell .travel-board-search .travel-scroll:not(:has(> .travel-card:only-child)) > .travel-card:first-child h4{font-size:var(--text-md)}
+  #appShell#appShell .travel-board-search .travel-scroll:not(:has(> .travel-card:only-child)) > .travel-card:first-child .travel-location{white-space:nowrap}
+  #appShell#appShell .travel-board-search .travel-scroll:not(:has(> .travel-card:only-child)) > .travel-card:first-child .travel-price-row b{font-size:var(--text-xl)}
+  #appShell#appShell .travel-board-search .travel-scroll:has(> .travel-card:only-child) > .travel-card:first-child{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr)}
+}
+@media(min-width:721px) and (max-width:980px){
+  #appShell#appShell .travel-board-search .travel-scroll{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #appShell#appShell .travel-board-search .travel-scroll:has(> .travel-card:only-child) > .travel-card:first-child{grid-column:1/-1}
 }
