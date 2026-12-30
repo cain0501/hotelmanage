@@ -435,3 +435,68 @@
 - 保留状态：A/B 原通过项（来源价格与当前权限分离、清空方案隔离、未知库存与人工确认状态）继续通过；真实 RollingGo 无明确余量的限制不变，真实报价仍不能自动转订单草稿。
 - 未完成/阻塞（单列）：真实模型端到端行为、第二真实授权价格来源、真实库存数据与线上网络未验收；渠道保持关闭，没有虚拟库存或以测试替身冒充真实模型。`tsconfig.round6.json` 只覆盖供应商适配器，不等同于整个 Edge Function 类型检查。
 - 交付：实现提交 `918f708` 后仅追加本记录，保留原分支交 Codex 再次独立复审；未 push、未部署、未并入 preview/main。
+
+## 第六轮第三次返工复审（recheck-3：明确拒绝录入不得生成草稿）
+
+- 复审依据：`origin/main` 的 `68b1480 docs: 第六轮第三次返工复审与只读指令回归用例`，即 `docs/round6-recheck-3.md`；副本 `E:\hotelmanage-round6-evidence-20261230-2346\round6-recheck-3-origin-main.txt`。复审确认上次具体反例全部通过，仅剩本地阻塞项：用户明确拒绝生成草稿时，默认路径仍可返回 `text_fallback` 草稿并插入 `order_intake_drafts(status=pending)`。
+- 起止范围：`78b3065` → 本轮返工。实现提交 `00ef988`（`fix: enforce read-only refusal through draft routing and persistence`），交付记录随后单独提交。分支仍为 `round6-execution`，未 push、未部署、未调用真实模型、未操作生产库。
+- 本轮只改服务端聊天路由、工具循环、材料意图与测试；前端资源未改，`app.js?v=20261230-135`、`hotels.js?v=123`、`journal.js?v=122`、`ai-workbench.css?v=20261230-123` 保持原值。无 SQL 变更。
+- 修改文件：`supabase/functions/ai-accounting/chat-routing.ts`、`index.ts`、`material-intent.ts`、`tests/round6-agent-tool-loop-regression.mjs`、`tests/material-draft-regression.mjs`、`tests/ai-travel-regression.mjs`。
+
+### 改前失败证据
+
+- `recheck3-nolwrite-fail-before-fix.log` 完整记录了 7 类指令 × 前后置 × 两种模型行为的改前失败，并覆盖已有草稿与附件：
+  - 「不要生成草稿」「先不要录入」在模型不调用工具时仍返回草稿、插入 `order_intake_drafts(status=pending)`，且 `draft_accounting` 仍在可选工具中；
+  - 「只核对，先不要录入」虽未直接建单，但工具列表仍包含 `draft_accounting`；模型提出该工具时实际插入草稿；
+  - 「新增订单前先查重」未等待查重即生成草稿；前置和后置均复现；
+  - 已有草稿时，「新增订单前先查重」被模型强行调用 `draft_accounting` 后改写了原 pending 草稿；
+  - 附件与「不要生成草稿」同发时，材料自动兜底仍生成草稿并插入 pending；
+  - 「新增前先查重，不要录入」「这单录过吗」当时已正确拦截；「新增订单，GMV 见下方」作为允许对照仍正常生成，证明不是关闭全部草稿。
+- 测试客户端已按复审要求补充 `insert/update` 替身：记录表名、操作、payload/status，并为 `order_intake_drafts` 返回虚拟 id、支持读取既有 pending 草稿；不再因只读替身缺少 insert 而掩盖写入。改前日志能看到对草稿表的真实写入意图。
+
+### 修复：读取决策在四层均生效
+
+1. **工具选择（chat-routing）**
+   - `ChatRoute` 新增 `writeBlocked`；显式拒绝（`NO_WRITE_QUERY`）、先决查重（`PRECONDITION_CHECK`）和未伴随明确新增的查重询问均进入只读决策。
+   - `PRECONDITION_CHECK` 识别「新增订单前先查重」等“先决条件”与“立即新增”的差异；此类指令不设置 `explicitNewAllowed`，不会立刻生成或暴露草稿。
+   - `writeBlocked` 时 `orderIntake=false`、`draftIntakeAmbiguous=false`、`activeDraftAssignment/Supplement=false`，不暴露 `draft_accounting`、`draft_data_change`、`update_active_draft`、`discard_active_draft` 或 `get_active_draft`。
+   - 最终对选中的工具做兜底清理，并删除 `accounting`、`data_change`、`draft_edit` 意图；没有其他意图时仅补入只读查询工具，不进入 `fallbackAll` 全工具开放。
+   - 「新增订单，GMV 见下方」等明确新增仍保留 `draft_accounting`；「新增订单，帮我算一下利润」仍同时保留建单与查询。
+2. **工具执行（index）**
+   - 工具循环在分发前检查 `route.writeBlocked && DRAFT_WRITE_TOOL_NAMES.includes(toolName)`，即使模型仍提出写入工具也返回错误、记录失败，不调用 `executeChatTool`。
+   - `executeChatTool` 自身也接收 `writeBlocked` 并拒绝草稿写入工具，形成第二道执行层防线。
+   - 被拒绝上下文的对象 guard 继续独立生效，不复用或削弱。
+3. **自动生成（文本与附件兜底）**
+   - 模型未调用工具时，文本兜底明确要求 `!route.writeBlocked`，因此「不要生成草稿」「先不要录入」「新增订单前先查重」不再由 `orderIntake` 自动补草稿。
+   - 材料自动兜底改为 `forceMaterialDraft && !route.writeBlocked`；`material-intent.ts` 的只读识别新增「不要生成草稿」「只核对」「先不要录入」「新增订单前先查重」等表达，即使附件已上传、材料中可解析出订单，也不再自动生成。
+   - 模型返回无工具纯文本“收到，暂不生成草稿”时，保持该回答，不触发两种 fallback。
+4. **草稿持久化**
+   - 所有 `saveActiveOrderDraft` 路径均受 `route.writeBlocked` 保护，包括文本兜底、工具返回草稿和最终草稿持久化；工具返回的 `draft`/`draft_discarded` 在只读决策下被忽略，最终返回前也清空草稿状态。
+   - 测试替身捕获到的写入目标只有 `order_intake_drafts`；拒绝场景未出现 insert/update，未执行正式订单或资金流水写入 RPC。
+
+### 改后回归
+
+- 真实 handler 表测：7 类指令（不要生成草稿、先不要录入、只核对先不要录入、新增订单前先查重、新增前先查重不要录入、这单录过吗、新增订单 GMV 见下方）× 前缀/后缀 × 模型不调用工具/模型提出 `draft_accounting`，共 28 组。拒绝组均断言：
+  - 响应无 `draft`；
+  - `order_intake_drafts` 无 insert/update；
+  - 模型请求工具集不含 `draft_accounting`，只保留只读查询范围；
+  - 模型强行调用时记录为失败；无工具时不凭空产生调用；无订单/流水写入 RPC。
+- 允许对照：明确新增+GMV 指引两种模型路径都生成并插入 `status=pending` 的草稿；无工具时走 `text_fallback`，有工具时实际调用 `draft_accounting`。
+- 已有草稿对照：拒绝前置查重时，原 pending 草稿的 id、status、payload 字节等价保留，不被替换；正常「酒店改成新酒店」的活跃草稿补充仍成功执行 `update_active_draft` 并持久化，确认没有误伤正常更新流程。
+- 附件拒绝对照：文本「不要生成草稿」与材料同发，模型不调用工具、材料自动兜底夹具可返回订单时，仍无草稿、无 insert/update。
+- 通过证据：`recheck3-agent-final.log`、`recheck3-unit-final.log`、`recheck3-browser-final.log`。
+
+### 本轮最终验证
+
+| 验证 | 结果 | 证据 |
+|---|---|---|
+| `node --experimental-strip-types --test tests/*.mjs` | 通过，49/49，零跳过，exit 0 | `recheck3-unit-final.log` |
+| `node scripts/check-round2-browser.mjs` | 通过，exit 0；既有 A/B、权限边界、R6 浏览器组保持通过 | `recheck3-browser-final.log` |
+| `node --experimental-strip-types tests/round6-agent-tool-loop-regression.mjs` | 通过；含 28 组只读表测、已有草稿、正常补充对照、附件拒绝、六场景和拒绝对象回归 | `recheck3-agent-final.log` |
+| `node node_modules/typescript/bin/tsc -p tsconfig.round6.json` | 通过，exit 0；仅覆盖供应商适配器范围，非整个 Edge Function 类型检查 | `recheck3-typecheck-final.log` |
+| SQL 复跑三脚本 | 全部通过，exit 0；无 SQL 变更 | `recheck3-check-reconcile-sql.log`、`recheck3-check-round2-sql.log`、`recheck3-check-round3-audit-sql.log` |
+| `git diff --check` | 通过 | 最终本地输出 |
+
+- 保留状态：上次 A、B、第 2 节、第 3 节、第 4 节所有具体反例和对照继续通过；正常新增、明确补充草稿、直接粘贴单据流程保留。
+- 外部限制单列：真实模型端到端、第二真实授权渠道、真实库存数据和线上网络未验收；RollingGo 当前无明确库存余量时仍不能自动转订单草稿。与本次本地代码阻塞项分开记录，未伪造库存或渠道。
+- 交付：实现提交 `00ef988` 后仅追加本记录，保留原分支交 Codex 再次独立复审；未 push、未部署、未并入 preview/main。
