@@ -19,6 +19,8 @@ assert.equal(isMaterialOrderDraftRequest('帮我根据材料建单', 2, ''), tru
 assert.equal(isMaterialOrderDraftRequest('本月酒店业务赚了多少钱？', 1, ''), false, 'business queries must not force a material draft');
 assert.equal(isMaterialOrderDraftRequest('材料里的订单号是什么？', 1, ''), false, 'material questions must not force a draft');
 assert.equal(isMaterialOrderDraftRequest('帮我读取材料，不要建单', 1, ''), false, 'explicit read-only intent must not force a draft');
+assert.equal(isMaterialOrderDraftRequest('不要生成草稿', 1, ''), false, 'explicit refusal wording must not force a material draft');
+assert.equal(isMaterialOrderDraftRequest('新增订单前先查重', 1, ''), false, 'a duplicate-check precondition must not force a material draft');
 assert.equal(isMaterialOrderDraftRequest('请生成订单草稿', 0, MATERIAL_ORDER_DRAFT_ACTION), false, 'no material means no material draft');
 assert.equal(isMaterialOrderDraftRequest('请生成订单草稿', 1, MATERIAL_ORDER_DRAFT_ACTION), true, 'explicit action must force a draft with material');
 assert.equal(isMaterialOrderDraftRequest('不要建单，只分析', 1, MATERIAL_ORDER_DRAFT_ACTION), true, 'the explicit material action wins when the user clicks it');
@@ -30,7 +32,8 @@ assert.equal(rewriteDraftSaveClaim('草稿不会自动保存，请核对后填�
 
 assert.match(functionSource, /from '\.\/material-intent\.ts'/, 'AI function must use the tested material-intent helper');
 assert.match(functionSource, /const forceMaterialDraft = isMaterialOrderDraftRequest/, 'chat request must compute the forced material draft flag');
-assert.match(functionSource, /if \(!draft && forceMaterialDraft\)/, 'chat must backfill a missing material draft');
+assert.match(functionSource, /if \(!draft && forceMaterialDraft && !route\.writeBlocked\)/, 'chat must backfill a missing material draft only when the read-only decision allows it');
+assert.match(functionSource, /route\.writeBlocked && DRAFT_WRITE_TOOL_NAMES\.includes\(toolName\)/, 'write tools must be rejected at dispatch when the route forbids writes');
 assert.match(functionSource, /extractMaterialOrderDraft\(/, 'a dedicated fallback extractor must exist');
 assert.match(functionSource, /draft_source: 'material_fallback'/, 'fallback drafts must identify their source');
 assert.match(functionSource, /if \(guestNames\) order\.guest_names = guestNames;/, 'labelled-text normalization must not wipe a guest name extracted from a material');

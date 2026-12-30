@@ -23,7 +23,7 @@ import type { OrderDraftRow } from './order-draft.ts';
 import { KNOWLEDGE_SELECT_FIELDS, rankKnowledgeRows } from './knowledge-retrieval.ts';
 import type { KnowledgeMatch, KnowledgeRow } from './knowledge-retrieval.ts';
 import { callBusinessSummary, callIncomeQuery, callOrderQuery, normalizeQueryDate } from './order-query.ts';
-import { routeChatRequest } from './chat-routing.ts';
+import { DRAFT_WRITE_TOOL_NAMES, routeChatRequest } from './chat-routing.ts';
 import type { ChatRoute } from './chat-routing.ts';
 
 const travelSearchEnabled = isTravelProviderConfigured();
@@ -1124,7 +1124,10 @@ function buildTravelStaticRequest(args: Record<string, unknown>): { identifier: 
   };
 }
 
-async function executeChatTool(toolName: string, args: Record<string, unknown>, client: any, today: string, hasMaterials = false, executionContext: { conversationId?: string | null; userId?: string; customerTravelView?: boolean } = {}) {
+async function executeChatTool(toolName: string, args: Record<string, unknown>, client: any, today: string, hasMaterials = false, executionContext: { conversationId?: string | null; userId?: string; customerTravelView?: boolean; writeBlocked?: boolean } = {}) {
+  if (executionContext.writeBlocked === true && DRAFT_WRITE_TOOL_NAMES.includes(toolName)) {
+    throw new Error('当前请求明确暂不录入或仅核对/查重，不能调用写入工具。');
+  }
   const customerTravelView = executionContext.customerTravelView === true;
   if (toolName === 'get_active_draft') {
     const active = await loadActiveOrderDraft(client, executionContext.conversationId || null);
@@ -1805,7 +1808,15 @@ Deno.serve(async (request) => {
           } catch {
             finalData = { answer: String(message.content || '当前没有可回答的内容。') };
           }
-          if (!draft && forceMaterialDraft) {
+          if (route.writeBlocked) {
+            // A refusal/precondition is a read-only decision for this whole run.
+            // Clear any draft that could have arrived through a fallback before
+            // text/material generation or persistence is considered.
+            draft = null;
+            persistedDraftId = null;
+            discardedDraft = null;
+          }
+          if (!draft && forceMaterialDraft && !route.writeBlocked) {
             const fallbackDraft = await extractMaterialOrderDraft(baseUrl, apiKey, model, temperature, text, effectiveMaterials, today);
             if (fallbackDraft) {
               draft = fallbackDraft;
@@ -1822,7 +1833,7 @@ Deno.serve(async (request) => {
               };
             }
           }
-          if (!draft && !activeOrderDraft && !effectiveMaterials.length && route.orderIntake && route.toolNames.includes('draft_accounting')) {
+          if (!route.writeBlocked && !draft && !activeOrderDraft && !effectiveMaterials.length && route.orderIntake && route.toolNames.includes('draft_accounting')) {
             const fallbackDraft = normalizeAccountingDraftFromText(
               {
                 intent: 'order',
@@ -1874,7 +1885,7 @@ Deno.serve(async (request) => {
               finalData = { ...finalData, answer: '已放弃当前订单草稿，未删除任何订单。' };
             }
           }
-          if (draft && !persistedDraftId) {
+          if (draft && !persistedDraftId && !route.writeBlocked) {
             try {
               const savedDraft = await saveActiveOrderDraft(userClient, {
                 userId: user.id,
@@ -1927,7 +1938,11 @@ Deno.serve(async (request) => {
             args: normalizedArgs,
             userText: text,
           });
-          if (blockedByRejectedContext) {
+          const blockedByReadOnlyDecision = route.writeBlocked && DRAFT_WRITE_TOOL_NAMES.includes(toolName);
+          if (blockedByReadOnlyDecision) {
+            toolResult = { error: '当前请求明确暂不录入或仅核对/查重，不能调用写入工具；请保持只读处理。' };
+            toolFailureCounts.set(failureSignature, priorFailures + 1);
+          } else if (blockedByRejectedContext) {
             toolResult = { error: '当前选中的订单上下文已失效或无权使用，不能沿用该对象查询或生成草稿。请重新打开订单或重新选择后再试。' };
             toolFailureCounts.set(failureSignature, priorFailures + 1);
           } else if (!routeToolNames.has(toolName)) {
@@ -1937,7 +1952,7 @@ Deno.serve(async (request) => {
           } else {
             try {
               await updateAssistantRun(adminClient, runId, { current_step: `tool:${toolName}` });
-              toolResult = await executeChatTool(toolName, normalizedArgs, userClient, today, route.includeMaterials, { conversationId, userId: user.id, customerTravelView });
+              toolResult = await executeChatTool(toolName, normalizedArgs, userClient, today, route.includeMaterials, { conversationId, userId: user.id, customerTravelView, writeBlocked: route.writeBlocked });
             } catch (error) {
               toolResult = { error: error instanceof Error ? error.message : '工具执行失败' };
             }
@@ -1945,7 +1960,7 @@ Deno.serve(async (request) => {
             else toolFailureCounts.delete(failureSignature);
           }
           if (toolResult.analysis) analysis = toolResult.analysis as Record<string, unknown>;
-          if (toolResult.draft) {
+          if (toolResult.draft && !route.writeBlocked) {
             draft = toolResult.draft as Record<string, unknown>;
             persistedDraftId = toolResult.draft_id ? String(toolResult.draft_id) : null;
             discardedDraft = null;
@@ -1968,7 +1983,7 @@ Deno.serve(async (request) => {
               }
             }
           }
-          if (toolResult.draft_discarded) {
+          if (toolResult.draft_discarded && !route.writeBlocked) {
             draft = null;
             persistedDraftId = null;
             discardedDraft = toolResult.draft_discarded as Record<string, unknown>;

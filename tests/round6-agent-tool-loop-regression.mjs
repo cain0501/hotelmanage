@@ -65,7 +65,7 @@ const incomes = [
 const baseState = (overrides = {}) => ({
   user: { id: 'user-a' }, profile: { user_id: 'user-a', role: 'staff', account_status: 'approved' },
   settings: { user_id: 'user-a', base_url: 'https://api.openai.com/v1', model: 'controlled-model', temperature: 0, enabled: true },
-  deniedFeatures: [], orders, incomes, assistant_memories: [], rpcCalls: [], source: 'live', ...overrides,
+  deniedFeatures: [], orders, incomes, assistant_memories: [], rpcCalls: [], writes: [], drafts: [], source: 'live', ...overrides,
 });
 
 function resolveTable(table, state, query) {
@@ -74,6 +74,7 @@ function resolveTable(table, state, query) {
   else if (table === 'ai_settings') rows = [state.settings];
   else if (table === 'orders') rows = state.orders;
   else if (table === 'assistant_memories') rows = state.assistant_memories;
+  else if (table === 'order_intake_drafts') rows = state.drafts;
   else rows = [];
   for (const filter of query.filters) {
     rows = rows.filter(row => {
@@ -92,15 +93,34 @@ function makeClient(state) {
   return {
     auth: { getUser: async () => ({ data: { user: state.user }, error: null }) },
     from(table) {
-      const query = { mode: 'many', limit: null, filters: [] };
+      const query = { mode: 'many', limit: null, filters: [], operation: 'select', payload: null };
       const chain = {
         select() { return chain; }, eq(column, value) { query.filters.push({ op: 'eq', column, value }); return chain; },
         gte(column, value) { query.filters.push({ op: 'gte', column, value }); return chain; },
         lte(column, value) { query.filters.push({ op: 'lte', column, value }); return chain; },
         order() { return chain; }, limit(value) { query.limit = Number(value); return chain; },
         maybeSingle() { query.mode = 'one'; return chain; }, single() { query.mode = 'one'; return chain; },
+        insert(payload) { query.operation = 'insert'; query.payload = payload; return chain; },
+        update(payload) { query.operation = 'update'; query.payload = payload; return chain; },
         then(resolve, reject) {
-          return Promise.resolve().then(() => ({ data: resolveTable(table, state, query), error: null })).then(resolve, reject);
+          return Promise.resolve().then(() => {
+            if (query.operation === 'insert') {
+              const row = { id: `mock-draft-${state.writes.length + 1}`, ...(query.payload || {}) };
+              state.writes.push({ table, operation: 'insert', status: row.status || '', payload: query.payload });
+              if (table === 'order_intake_drafts') state.drafts.push(row);
+              return { data: query.mode === 'one' ? row : null, error: null };
+            }
+            if (query.operation === 'update') {
+              state.writes.push({ table, operation: 'update', status: query.payload?.status || '', payload: query.payload, filters: query.filters.map(filter => ({ ...filter })) });
+              let updated = null;
+              if (table === 'order_intake_drafts') {
+                updated = state.drafts.find(row => query.filters.every(filter => filter.op !== 'eq' || String(row[filter.column] ?? '') === String(filter.value ?? ''))) || null;
+                if (updated) Object.assign(updated, query.payload);
+              }
+              return { data: query.mode === 'one' ? updated : null, error: null };
+            }
+            return { data: resolveTable(table, state, query), error: null };
+          }).then(resolve, reject);
         },
       };
       return chain;
@@ -166,6 +186,9 @@ globalThis.fetch = async (input, options = {}) => {
   if (url === 'https://api.openai.com/v1/chat/completions') {
     const payload = JSON.parse(String(options.body || '{}'));
     currentRun.state.modelRequests.push(payload);
+    if (String(payload.messages?.[0]?.content || '').includes('材料建单强制规则')) {
+      return jsonResponse({ choices: [{ message: { role: 'assistant', content: JSON.stringify(currentRun.materialFallbackDraft || {}) } }] });
+    }
     const toolMessages = (payload.messages || []).filter(message => message.role === 'tool');
     const needsToolCall = currentRun.toolCalls?.length && !toolMessages.length;
     const content = needsToolCall ? null : JSON.stringify({
@@ -191,10 +214,10 @@ globalThis.fetch = async (input, options = {}) => {
   throw new Error(`Unexpected network call in round-6 handler regression: ${url}`);
 };
 
-async function runScenario({ state, body, toolCalls = [], finalFromTools, finalAnswer }) {
+async function runScenario({ state, body, toolCalls = [], finalFromTools, finalAnswer, materialFallbackDraft = null }) {
   state.modelRequests = []; state.mcpCalls = [];
   globalThis.__round6CreateSupabaseClient = () => makeClient(state);
-  currentRun = { state, toolCalls, finalFromTools, finalAnswer };
+  currentRun = { state, toolCalls, finalFromTools, finalAnswer, materialFallbackDraft };
   const response = await handler(new Request('http://localhost/functions/v1/ai-accounting', {
     method: 'POST', headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }));
@@ -540,6 +563,104 @@ for (const prefix of ['新增前先查重，不要录入', '这单录过吗']) {
   assert.deepEqual(result.body.tool_calls.map(call => [call.name, call.status]), [['draft_accounting', 'failed']], `${prefix} must reject a model's attempted draft call`);
   assert.equal(result.body.data.draft, null);
   assert.equal(state.rpcCalls.some(call => call.name === 'ai_order_query'), false, 'a rejected draft call must not run duplicate/order data queries');
+}
+
+// Explicit refusal must survive all four layers: route selection, tool
+// dispatch, automatic text/material fallback, and draft persistence. Both
+// placements and both model behaviours are exercised through the real handler.
+{
+  const failures = [];
+  const check = (condition, label) => { if (!condition) failures.push(label); };
+  const rows = [
+    { text: '不要生成草稿', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    { text: '先不要录入', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    { text: '只核对，先不要录入', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    { text: '新增订单前先查重', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    { text: '新增前先查重，不要录入', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    { text: '这单录过吗', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    { text: '新增订单，GMV 见下方', allowDraft: true, queryTool: null },
+  ];
+  for (const row of rows) {
+    for (const placement of ['prefix', 'suffix']) {
+      for (const modelMode of ['no-tool', 'propose-draft']) {
+        const text = placement === 'prefix' ? `${row.text}\n${routingSheet}` : `${routingSheet}\n${row.text}`;
+        const label = `${placement} "${row.text}" / ${modelMode}`;
+        const state = baseState();
+        const result = await runScenario({
+          state,
+          body: baseBody(text, null),
+          toolCalls: modelMode === 'propose-draft' ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+          finalAnswer: '收到，暂不生成草稿。',
+        });
+        const names = toolNames(state.modelRequests[0]);
+        const draftWrites = state.writes.filter(write => write.table === 'order_intake_drafts');
+        const pendingInsert = draftWrites.some(write => write.operation === 'insert' && write.status === 'pending');
+        if (row.allowDraft) {
+          check(Boolean(result.body.data.draft), `${label}: explicit new order must still generate a draft`);
+          check(pendingInsert, `${label}: explicit new order must persist one pending draft`);
+          check(!state.writes.some(write => ['orders', 'ledger_transactions'].includes(write.table)), `${label}: draft handling must not write formal orders or ledger transactions`);
+        } else {
+          check(result.body.data.draft === null, `${label}: refusal must not return a draft`);
+          check(draftWrites.length === 0, `${label}: refusal must not insert/update order_intake_drafts`);
+          check(!names.includes('draft_accounting'), `${label}: refusal must not expose draft_accounting`);
+          check(names.includes('find_duplicate_orders'), `${label}: refusal must remain a read-only query scope`);
+          check(!state.rpcCalls.some(call => ['save_order_with_ledger', 'commit_import_batch'].includes(call.name)), `${label}: refusal must not invoke order/ledger write RPCs`);
+          if (modelMode === 'propose-draft') check(result.body.tool_calls[0]?.status === 'failed', `${label}: model's attempted draft tool must be rejected`);
+          else check(result.body.tool_calls.length === 0, `${label}: no-tool refusal must not invent a tool call`);
+          check(!row.queryTool || names.includes(row.queryTool), `${label}: read-only query scope must keep the duplicate query tool`);
+        }
+      }
+    }
+  }
+
+  const existingDraft = {
+    id: 'existing-draft-1', user_id: 'user-a', conversation_id: 'conv-round6', status: 'pending', intent: 'order',
+    normalized_payload: { intent: 'order', order: { supplier: '保留旧草稿酒店', gmv: 777, cost: 500 } },
+    source_material_names: [], expires_at: '2099-01-01T00:00:00.000Z', updated_at: '2027-01-01T00:00:00.000Z',
+  };
+  const beforeExisting = JSON.stringify(existingDraft.normalized_payload);
+  {
+    const state = baseState({ drafts: [existingDraft] });
+    const result = await runScenario({
+      state, body: baseBody(`新增订单前先查重\n${routingSheet}`, null),
+      toolCalls: [{ name: 'draft_accounting', arguments: draftOrderArgs }], finalAnswer: '收到，暂不生成草稿。',
+    });
+    check(result.body.data.draft === null, 'existing draft: read-only precondition must not return a replacement draft');
+    check(!state.writes.some(write => write.table === 'order_intake_drafts' && ['insert', 'update'].includes(write.operation)), 'existing draft: read-only precondition must not insert or rewrite the stored draft');
+    check(JSON.stringify(state.drafts[0]?.normalized_payload) === beforeExisting, 'existing draft: stored content must remain byte-for-byte equivalent');
+    check(state.drafts[0]?.status === 'pending' && state.drafts[0]?.id === 'existing-draft-1', 'existing draft: id and pending status must be preserved');
+  }
+
+  {
+    const controlDraft = {
+      ...existingDraft, id: 'control-draft-1',
+      normalized_payload: { intent: 'order', order: { supplier: '旧酒店', gmv: 777, cost: 500 } },
+    };
+    const state = baseState({ drafts: [controlDraft] });
+    const result = await runScenario({
+      state, body: baseBody('酒店改成新酒店', null),
+      toolCalls: [{ name: 'update_active_draft', arguments: { changes: { supplier: '新酒店' } } }],
+      finalAnswer: '已更新当前草稿。',
+    });
+    check(result.body.tool_calls[0]?.status === 'completed', 'supplement control: an allowed active-draft update must still execute');
+    check(state.writes.some(write => write.table === 'order_intake_drafts' && write.operation === 'update'), 'supplement control: an allowed active-draft update must still persist');
+    check(state.drafts[0]?.normalized_payload?.order?.supplier === '新酒店', 'supplement control: an allowed update must still modify the draft');
+  }
+
+  const materialText = '入住酒店：示例府邸\n入住日期：2027-01-04\n离店日期：2027-01-10\n入住房型：双卧套房';
+  {
+    const state = baseState();
+    const result = await runScenario({
+      state,
+      body: baseBody('不要生成草稿', null, { materials: [{ name: '订单材料.txt', pages: 1, text: materialText }] }),
+      toolCalls: [], finalAnswer: '收到，暂不生成草稿。', materialFallbackDraft: draftOrderArgs,
+    });
+    check(result.body.data.draft === null, 'attachment refusal: material auto-draft must not return a draft');
+    check(!state.writes.some(write => write.table === 'order_intake_drafts' && ['insert', 'update'].includes(write.operation)), 'attachment refusal: material auto-draft must not persist a draft');
+    check(!state.rpcCalls.some(call => ['save_order_with_ledger', 'commit_import_batch'].includes(call.name)), 'attachment refusal: no formal order/ledger write may run');
+  }
+  assert.deepEqual(failures, [], failures.join('\n'));
+  console.log('Recheck-3: explicit no-write instructions are enforced across routing, dispatch, text fallback, material fallback and draft persistence for both placements and both model behaviours; refused active drafts stay untouched, allowed active-draft updates still persist, and explicit new-order controls still create pending drafts');
 }
 
 assert.equal(cases.length, 6);
