@@ -176,6 +176,21 @@ body #appShell[data-page=ai] .main-content{height:calc(100dvh - 64px);padding-bo
 #appShell #aiView .ai-entry-body{flex-shrink:0}
 #appShell .ai-more-menu summary svg{stroke:var(--ink);width:18px;height:18px}
 #appShell .dashboard-money-grid{margin-bottom:16px}
+/* Keep both report tracks independent of the intrinsic width of chart canvases. */
+@media(min-width:1101px){
+  #dashboardView .dashboard-grid{grid-template-columns:minmax(0,1.35fr) minmax(0,.8fr)}
+  #dashboardView .dashboard-grid>.panel{min-width:0}
+}
+#actionQueue .action-row{
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;
+  width:100%;min-width:0;text-align:left;gap:12px;padding:12px 0;
+  border:0;border-top:1px solid var(--line);background:transparent;
+  color:var(--ink);font:13px var(--font-body);cursor:pointer
+}
+#actionQueue .action-row:hover{background:var(--canvas)}
+#actionQueue .action-row>span:last-child{min-width:0;overflow-wrap:anywhere}
+#actionQueue .action-row p{font-size:13px}
+#actionQueue .action-row small{display:block;margin-top:3px;font-size:12px;color:var(--muted)}
 @media(max-width:950px){
  #appShell #aiView.active{flex-direction:column}
  #aiView .assistant-sidebar{flex:0 0 auto;max-height:94px;width:100%;padding:6px 12px}

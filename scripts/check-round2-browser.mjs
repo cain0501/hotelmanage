@@ -613,6 +613,26 @@ await login(USER_A, 'account A');
 await waitUntil(async () => await page.evaluate(() => Boolean(window.echarts)), 15000, 'lazy ECharts runtime');
 assert.equal(await page.locator('script[data-vendor="echarts"]').count(), 1, 'ECharts must be inserted once on first dashboard use');
 assert.ok(await page.locator('#trendChart canvas').count() > 0, 'the dashboard chart must render after lazy ECharts loading');
+// A chart's intrinsic size must not leave a blank strip beside the report grid.
+const originalViewport = page.viewportSize();
+await page.setViewportSize({width:1920,height:1080});
+const reportWidths = await page.evaluate(() => {
+  const right = selector => document.querySelector(selector).getBoundingClientRect().right;
+  const queue = document.getElementById('actionQueue');
+  const css = getComputedStyle(queue);
+  return {
+    trend: right('.dashboard-trend-panel'),
+    tasks: right('.action-panel'),
+    ranking: right('.bubble-panel'),
+    inner: queue.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight),
+    rows: [...queue.querySelectorAll('.action-row')].map(row => row.offsetWidth),
+  };
+});
+assert.ok(Math.abs(reportWidths.tasks-reportWidths.trend)<1 && Math.abs(reportWidths.ranking-reportWidths.trend)<1,
+  'task and ranking panels must align with the trend on wide desktops');
+assert.ok(reportWidths.rows.length && reportWidths.rows.every(width=>Math.abs(width-reportWidths.inner)<=1),
+  'every task button must fill the available row regardless of text length');
+await page.setViewportSize(originalViewport);
 assert.equal(await page.locator('script[data-vendor="xlsx"]').count(), 0, 'XLSX must not load before the first import');
 assert.equal(await page.locator('script[data-vendor="mammoth"]').count(), 0, 'Mammoth must not load before the first Word import');
 await page.click('[data-view="orders"]');
