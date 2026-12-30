@@ -76,8 +76,11 @@
 @media(max-width:720px){.hotel-portfolio-row{grid-template-columns:25px minmax(120px,1fr) 82px 62px;gap:8px;padding:8px 4px}.portfolio-gmv{grid-column:3}.portfolio-profit{grid-column:4}.portfolio-margin{grid-column:4;grid-row:2}.portfolio-hotel{grid-column:2;grid-row:1 / span 2}.hotel-portfolio-toolbar{flex-wrap:wrap}.hotel-portfolio-toolbar small{width:100%;margin-left:0}}
 
 /* Ledger cards distinguish money already moved from supplier amounts still owed. */
-.ledger-summary{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ledger-summary{grid-template-columns:repeat(5,minmax(0,1fr))}
 .pending-amount{color:var(--gold)}
+.ledger-data-notice{margin:0 0 14px;padding:10px 14px;border:1px solid rgba(177,131,60,.42);border-radius:10px;background:color-mix(in srgb,var(--gold) 12%,transparent);color:var(--ink-2);font-size:12px;line-height:1.6}
+.ledger-data-notice.error{border-color:rgba(196,71,71,.45);background:color-mix(in srgb,var(--red) 10%,transparent);color:var(--red)}
+.mini-ledger-notice{padding:8px 10px;margin-bottom:8px;border-radius:8px;background:color-mix(in srgb,var(--gold) 12%,transparent);color:var(--muted);font-size:11px;line-height:1.5}
 @media(max-width:720px){.ledger-summary{grid-template-columns:1fr}}
 
 /* Desktop distribution panels: use the available width for the bars and keep

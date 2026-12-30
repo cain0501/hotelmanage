@@ -258,11 +258,14 @@ assert.match(functionSource, /replaceMaterialSource: true/, 'new drafts must rep
 assert.doesNotMatch(functionSource, /\.from\('orders'\)\.insert/, 'AI draft tools must not create orders');
 
 assert.match(appSource, /loadActiveOrderDraftForConversation/, 'front-end must load the active draft on conversation open');
-assert.match(appSource, /markOrderDraftApplied/, 'front-end must mark the draft after filling the form');
 assert.match(appSource, /data\.draft_id\|\|null/, 'front-end must keep the persisted draft id');
 assert.match(appSource, /dataset\.aiDraftId=activeDraftId/, 'filling a draft must attach it to the order form');
-assert.match(appSource, /savedAiDraftId=form\.dataset\.aiDraftId/, 'the draft is consumed only after the order form saves');
-assert.match(appSource, /markOrderDraftApplied\(savedAiDraftId,aiDraftDiff\)/, 'saving an order must mark its draft applied with edit telemetry');
+assert.match(appSource, /const draftIdForSave=form\.dataset\.aiDraftId\|\|'';/, 'the draft is consumed only after the order form saves');
+assert.match(appSource, /saveOrderAtomically\(\{order,expectedVersion:editId\?editVersion:null,requestId:mutationKey,draftId:draftIdForSave\|\|null,draftDiff:aiDraftDiff,financialDates\}\)/, 'saving an order must send the draft id, cash dates and edit telemetry inside the atomic RPC');
+assert.match(appSource, /if\(draftIdForSave\)\{delete form\.dataset\.aiDraftId;delete form\.dataset\.aiDraftSnapshot;\}/, 'the draft is cleared only after the atomic save succeeds');
+assert.doesNotMatch(appSource, /markOrderDraftApplied/, 'draft status must be changed by the server transaction, not a separate client update');
+assert.match(appSource, /p_draft_field_changes: Number\(draftDiff\?\.count \|\| 0\)/, 'the RPC payload must include the human edit count');
+assert.match(appSource, /p_draft_changed_fields: Array\.isArray\(draftDiff\?\.fields\)/, 'the RPC payload must include only changed field ids');
 assert.match(appSource, /Boolean\(data\.material_order\)/, 'front-end must remember that a restored draft came from material');
 assert.match(appSource, /source_material_names/, 'front-end must load the material source metadata');
 assert.match(appSource, /if\(data\.draft_discarded\)\{resetAiDraftUi\(\);\}/, 'front-end must clear the draft panel after discard');

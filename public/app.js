@@ -1,12 +1,44 @@
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 0 });
 const compactCurrency = value => `¥${Math.round(value).toLocaleString('zh-CN')}`;
-const dateFmt = date => date ? new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' }).format(new Date(`${date}T00:00:00`)).replace('/', '-') : '—';
+const dateFmtFormatter = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' });
+const dateFmtCache = new Map();
+const dateFmt = date => {
+  if (!date) return '—';
+  const key = String(date);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(key)) return key.slice(5);
+  if (dateFmtCache.has(key)) return dateFmtCache.get(key);
+  const formatted = dateFmtFormatter.format(new Date(`${key}T00:00:00`)).replace('/', '-');
+  dateFmtCache.set(key, formatted);
+  return formatted;
+};
 const hotelDomain = globalThis.HotelOperationsDomain;
 if (!hotelDomain) throw new Error('运营规则模块未加载');
 const hotelCalculator = globalThis.HotelOperationsCalculator;
 if (!hotelCalculator) throw new Error('金额计算器模块未加载');
 const evaluateCalculation = hotelCalculator.evaluate;
-const today = hotelDomain.dateKeyInChina();
+const ledgerCore = globalThis.HotelOperationsLedger;
+if (!ledgerCore) throw new Error('资金流水规则模块未加载');
+const importCore = globalThis.HotelOperationsImport;
+if (!importCore) throw new Error('订单导入规则模块未加载');
+const cloudPaging = globalThis.HotelOperationsCloudPaging;
+if (!cloudPaging) throw new Error('云端分页模块未加载');
+const vendorLoader = globalThis.HotelOperationsVendorLoader;
+if (!vendorLoader) throw new Error('前端组件加载器未加载');
+const viewRenderModule = globalThis.HotelOperationsViewRender;
+if (!viewRenderModule) throw new Error('页面渲染调度模块未加载');
+const realtimeBatchModule = globalThis.HotelOperationsRealtimeBatch;
+if (!realtimeBatchModule) throw new Error('实时通知批量模块未加载');
+const realtimeSyncModule = globalThis.HotelOperationsRealtimeSync;
+if (!realtimeSyncModule) throw new Error('实时同步状态模块未加载');
+const dashboardCoreModule = globalThis.HotelOperationsDashboardCore;
+if (!dashboardCoreModule) throw new Error('工作台计算模块未加载');
+const ensureVendor = name => vendorLoader.ensure(name);
+const viewRender = viewRenderModule.createViewRenderScheduler({
+  renderers:{dashboard:renderDashboard,orders:renderOrders,ledger:renderLedger,quality:renderQuality,otherIncome:renderOtherIncome},
+  getActiveView:()=>activeView,
+});
+const realtimeBatch = realtimeBatchModule.createRealtimeBatcher({flush:flushRealtimeUpdates,delayMs:16});
+const chinaToday = () => hotelDomain.dateKeyInChina();
 
 const seedOrders = [
   { id:'HT-20261010-001', type:'hotel', customer:'于深', booker:'小李', orderDate:'2026-10-10', serviceDate:'2026-10-11', location:'广州', supplier:'广州瑰丽', product:'豪华大床', rooms:1, nights:1, tickets:0, confirmation:'9715880', gmv:1680, cost:1516, received:1000, status:'confirmed' },
@@ -50,7 +82,7 @@ let qualityTypeFilter = 'all';
 let qualitySearch = '';
 let qualityStatusFilter = 'open';
 let otherIncomePeriod = 'all';
-let otherIncomeMonth = today.slice(0, 7);
+let otherIncomeMonth = chinaToday().slice(0, 7);
 let otherIncomeDateStart = '';
 let otherIncomeDateEnd = '';
 let otherIncomeKind = 'all';
@@ -83,7 +115,10 @@ const localOtherIncomes = JSON.parse(localStorage.getItem('qizhang-other-income-
 let otherIncomes = [];
 let ledgerTransactions = [];
 let ledgerAvailable = false;
+let ledgerDataMode = 'legacy';
+let ledgerDataMessage = '';
 let pendingImport = null;
+const pendingPaymentOperations = new Map();
 
 const byId = id => document.getElementById(id);
 const materialEmailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
@@ -125,10 +160,14 @@ const SUPABASE_URL = 'https://onomizgpzhqrmiuqeikf.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_PfLkfwLJTSGCIchlm3_xiQ_LuLj_JOC';
 const supabaseClient = window.supabase?.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 let currentUser = null;
+let sessionEpoch = 0;
+const sessionUserId = () => currentUser?.id || '';
+const isSessionCurrent = (userId, epoch) => sessionEpoch === epoch && sessionUserId() === userId;
 let accountStatusTimer = null;
 const userStorageKey = base => currentUser?.id ? `${base}-${currentUser.id}` : `${base}-guest`;
 const aiSettingsStorageKey = () => userStorageKey('qizhang-ai-settings-draft');
 let realtimeChannel = null;
+let realtimeSetupSequence = 0;
 let cloudReady = false;
 let cloudBusy = false;
 let qualityActions = {};
@@ -143,11 +182,13 @@ const qualityActionKey = (order,kind) => `${order.id}::${kind}`;
 async function loadQualityActions(){
   qualityActions=readLocalQualityActions();qualityActionsCloudAvailable=false;
   if(!cloudReady||!currentUser||!supabaseClient){renderQuality();return;}
+  const userId=currentUser.id,epoch=sessionEpoch;
   const {data,error}=await supabaseClient.from('quality_issue_actions').select('id,order_id,issue_kind,status,updated_at').order('updated_at',{ascending:false});
+  if(!isSessionCurrent(userId,epoch))return;
   if(error){if(!isMissingQualityActionsTable(error))console.warn('Quality actions unavailable',error.message);renderQuality();return;}
   qualityActionsCloudAvailable=true;
   if(data?.length){qualityActions=Object.fromEntries(data.map(row=>[row.id,{status:row.status,updatedAt:row.updated_at||''}]));saveLocalQualityActions();}
-  else if(Object.keys(qualityActions).length){const rows=Object.entries(qualityActions).map(([id,action])=>{const [orderId,...kindParts]=id.split('::');return {id,user_id:currentUser.id,order_id:orderId,issue_kind:kindParts.join('::'),status:action.status,updated_at:action.updatedAt||new Date().toISOString()};});const result=await supabaseClient.from('quality_issue_actions').upsert(rows,{onConflict:'user_id,id'});if(result.error)console.warn('Quality actions migration unavailable',result.error.message);}
+  else if(Object.keys(qualityActions).length){const rows=Object.entries(qualityActions).map(([id,action])=>{const [orderId,...kindParts]=id.split('::');return {id,user_id:userId,order_id:orderId,issue_kind:kindParts.join('::'),status:action.status,updated_at:action.updatedAt||new Date().toISOString()};});const result=await supabaseClient.from('quality_issue_actions').upsert(rows,{onConflict:'user_id,id'});if(!isSessionCurrent(userId,epoch))return;if(result.error)console.warn('Quality actions migration unavailable',result.error.message);}
   renderQuality();
 }
 async function saveQualityActionToCloud(id,orderId,kind,status,updatedAt){
@@ -163,63 +204,38 @@ const syncOrderRows = async rows => {
   if (error) { setSyncStatus(`同步失败：${error.message}`, 'sync-error'); throw error; }
   setSyncStatus('已同步到云端', 'synced');
 };
-const saveOrdersBatch = async () => syncOrderRows(orders);
 const saveOrdersSubset = async ids => syncOrderRows(orders.filter(order => ids.has(String(order.id))));
-const saveOrder = async order => {
-  if (!cloudReady || !currentUser) { saveLocalOrders(); return; }
-  setSyncStatus('正在同步订单…', 'syncing');
-  const { error } = await supabaseClient.from('orders').upsert([orderToRow(order)], { onConflict: 'user_id,id' });
-  if (error) { setSyncStatus(`同步失败：${error.message}`, 'sync-error'); throw error; }
-  setSyncStatus('已同步到云端', 'synced');
-};
-const saveLedgerTransaction = async ({ orderId, kind, amount, date, note, source='manual', mutationKey='' }) => {
-  const record = { order_id: orderId || null, kind, amount: Number(amount || 0), occurred_at: date || today, note: note || '', source, import_key: source === 'import' && orderId ? `${orderId}::${kind}` : null, transaction_key: mutationKey || null };
-  if (!cloudReady || !currentUser || !ledgerAvailable) return;
-  const { data, error } = await supabaseClient.from('ledger_transactions').insert({ ...record, user_id: currentUser.id }).select('id,order_id,kind,amount,occurred_at,note,source').single();
-  if (error) {
-    if (source === 'import' && error.code === '23505') return;
-    throw error;
+const saveOrderAtomically = async ({ order, expectedVersion=null, requestId, draftId=null, draftDiff=null, financialDates={} }) => {
+  if (!requestId) throw new Error('缺少订单保存请求编号');
+  if (!cloudReady || !currentUser) {
+    saveLocalOrders();
+    return { status:'local', order_id:order.id, version:Number(expectedVersion ?? order.version ?? 0), ledger_inserted:0, ledger_reused:0, draft_applied:false };
   }
-  mergeLedgerTransaction(data);
-};
-const removeLedgerTransactionsForOrder = async orderId => {
-  if (!orderId) return;
-  if (cloudReady && currentUser && ledgerAvailable) {
-    const { error } = await supabaseClient.from('ledger_transactions').delete().eq('order_id', orderId);
-    if (error) throw error;
-  }
-  ledgerTransactions = ledgerTransactions.filter(item => item.orderId !== orderId);
-};
-const purgeFailedOrderLedgers = async orderIds => {
-  const ids = [...new Set(orderIds.filter(Boolean).map(String))];
-  if (!ids.length) return;
-  if (cloudReady && currentUser && ledgerAvailable) {
-    const { error } = await supabaseClient.from('ledger_transactions').delete().in('order_id', ids);
-    if (error) throw error;
-  }
-  const failedIds = new Set(ids);
-  ledgerTransactions = ledgerTransactions.filter(item => !failedIds.has(String(item.orderId || '')));
+  const payload=orderToRow(order);
+  delete payload.user_id;
+  const { data, error }=await supabaseClient.rpc('save_order_with_ledger', {
+    p_order: payload,
+    p_expected_version: expectedVersion,
+    p_request_id: requestId,
+    p_draft_id: draftId || null,
+    p_draft_field_changes: Number(draftDiff?.count || 0),
+    p_draft_changed_fields: Array.isArray(draftDiff?.fields) ? draftDiff.fields.slice(0,100) : [],
+    p_financial_dates: financialDates || {},
+  });
+  if (error) throw error;
+  return data;
 };
 const importFingerprint = async file => {
   const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
   const hash=[...new Uint8Array(digest)].map(byte=>byte.toString(16).padStart(2,'0')).join('');
   return `sha256:${hash}`;
 };
-async function createImportBatch(file, sheetName, rowCount, { create=true }={}){
+async function findExistingImportBatch(file,knownFingerprint=''){
   if(!cloudReady||!currentUser)return null;
-  const fingerprint=await importFingerprint(file);
-  const existing=await supabaseClient.from('import_batches').select('id,status,file_name,created_at').eq('user_id',currentUser.id).eq('file_fingerprint',fingerprint).maybeSingle();
+  const fingerprint=knownFingerprint||await importFingerprint(file);
+  const existing=await supabaseClient.from('import_batches').select('id,status,file_name,created_at').eq('user_id',currentUser.id).eq('file_fingerprint',fingerprint).eq('status','active').maybeSingle();
   if(existing.error&&!['42P01','PGRST205'].includes(existing.error.code)&&existing.error.status!==404)throw existing.error;
-  if(existing.data?.status==='active')return {duplicate:existing.data};
-  if(existing.data?.status==='reverted'&&create){
-    const restored=await supabaseClient.from('import_batches').update({file_name:file.name,sheet_name:sheetName,row_count:rowCount,status:'active',reverted_at:null}).eq('id',existing.data.id).eq('user_id',currentUser.id).select('id').single();
-    if(restored.error)throw restored.error;
-    return {id:restored.data.id};
-  }
-  if(!create)return null;
-  const result=await supabaseClient.from('import_batches').insert({user_id:currentUser.id,file_name:file.name,sheet_name:sheetName,file_fingerprint:fingerprint,row_count:rowCount,status:'active'}).select('id').single();
-  if(result.error){if(['42P01','PGRST205'].includes(result.error.code)||result.error.status===404)return null;throw result.error;}
-  return {id:result.data.id};
+  return existing.data||null;
 }
 const saveOtherIncomesBatch = async () => {
   saveLocalOtherIncomes();
@@ -246,7 +262,7 @@ const nextOrderCode = () => {
   while (usedCodes.has(candidate)) candidate = `ORD-${String(++next).padStart(5, '0')}`;
   return candidate;
 };
-const newOrderId = type => `${type === 'hotel' ? 'HT' : 'FL'}-${today.replaceAll('-', '')}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+const newOrderId = type => `${type === 'hotel' ? 'HT' : 'FL'}-${chinaToday().replaceAll('-', '')}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 const settlementMode = hotelDomain.settlementMode;
 const isCommissionOrder = hotelDomain.isCommissionOrder;
 const platformName = order => {
@@ -278,6 +294,22 @@ const settlementText = order => {
 };
 const customerReceivable = hotelDomain.isReceivable;
 const supplierPayable = hotelDomain.isPayable;
+function otherIncomeNet(item) { return Number(item.amount || 0) - Number(item.expense || 0); }
+const dashboardCore = dashboardCoreModule.createDashboardCore({
+  today: chinaToday,
+  dateField: 'orderDate',
+  business: {
+    profit,
+    isFailedOrder,
+    isCommissionOrder,
+    commissionOutstanding,
+    directCost,
+    isReceivable: customerReceivable,
+    isPayable: supplierPayable,
+    supplierPaid,
+    otherIncomeNet,
+  },
+});
 const paymentIssue = order => isFailedOrder(order) ? false : isCommissionOrder(order) ? commissionOutstanding(order)>0 : customerReceivable(order)||supplierPayable(order);
 const invoiceStatus = order => order.invoiceStatus === 'issued' && /无发票/.test(order.invoiceCompany || '') ? 'no_invoice' : order.invoiceStatus || (order.invoiceCompany ? 'issued' : 'unissued');
 const invoiceText = order => ({ issued:'已开票', unissued:'未开票', no_invoice:'无发票' })[invoiceStatus(order)] || '未开票';
@@ -313,12 +345,16 @@ const rowToOrder = row => ({
   gmv: asNumber(row.gmv), cost: asNumber(row.cost), received: asNumber(row.received), paymentStatus: row.payment_status || 'paid', customerPaymentStatus: row.customer_payment_status || row.payment_status || 'paid', supplierPaid: asNumber(row.supplier_paid), supplierPaymentStatus: row.supplier_payment_status || 'unknown', paymentPlatform: row.payment_platform || '',
   invoiceStatus: row.invoice_status || 'unissued', invoiceCompany: row.invoice_company || '', settlementMode: row.settlement_mode || 'agency_pay', guestPaymentTo: row.guest_payment_to || '', commissionPlatform: row.commission_platform || '', commissionExpected: asNumber(row.commission_expected), commissionReceived: asNumber(row.commission_received), commissionStatus: row.commission_status || 'none', directCost: asNumber(row.direct_cost), commissionReceivedDate: row.commission_received_date || '', profitOverride: row.profit_override === null || row.profit_override === undefined ? null : asNumber(row.profit_override),
   channel: row.channel || '', platformOrderNo: row.platform_order_no || '', guestNames: row.guest_names || '', guestCount: asNumber(row.guest_count), mealPlan: row.meal_plan || '', checkOutDate: row.check_out_date || '', upstreamName: row.upstream_name || '', paymentDeadline: row.payment_deadline || '', cancelPolicy: row.cancel_policy || 'unknown', freeCancelUntil: row.free_cancel_until || '',
-  status: row.status || 'booked', issues: Array.isArray(row.issues) ? row.issues : [], importBatchId: row.import_batch_id || '', sourceRow: row.source_row || null
+  status: row.status || 'booked', issues: Array.isArray(row.issues) ? row.issues : [], importBatchId: row.import_batch_id || '', sourceRow: row.source_row || null, version: Number(row.version || 0)
 });
 const incomeOrderIds = item => Array.isArray(item.orderIds) ? item.orderIds : item.orderId ? [item.orderId] : [];
-const otherIncomeToRow = item => ({ id: item.id, user_id: currentUser?.id, income_date: emptyToNull(item.date) || today, name: item.name || '', payer: item.payer || '', payee: item.payee || '', order_id: incomeOrderIds(item).join(','), amount: asNumber(item.amount), expense: asNumber(item.expense) });
-const rowToOtherIncome = row => ({ id: row.id, date: row.income_date || '', name: row.name || '', payer: row.payer || '', payee: row.payee || '', orderId: row.order_id || '', orderIds: String(row.order_id || '').split(',').map(id=>id.trim()).filter(Boolean), amount: asNumber(row.amount), expense: asNumber(row.expense) });
-const rowToLedgerTransaction = row => ({ id: row.id, orderId: row.order_id || '', kind: row.kind || '', amount: asNumber(row.amount), date: row.occurred_at || '', note: row.note || '', source: row.source || 'manual' });
+const otherIncomeToRow = item => ({ id: item.id, user_id: currentUser?.id, income_date: emptyToNull(item.date) || chinaToday(), name: item.name || '', payer: item.payer || '', payee: item.payee || '', order_id: incomeOrderIds(item).join(','), amount: asNumber(item.amount), expense: asNumber(item.expense) });
+const rowToOtherIncome = row => ({ id: row.id, date: row.income_date || '', name: row.name || '', payer: row.payer || '', payee: row.payee || '', orderId: row.order_id || '', orderIds: String(row.order_id || '').split(',').map(id=>id.trim()).filter(Boolean), amount: asNumber(row.amount), expense: asNumber(row.expense), updatedAt: row.updated_at || '' });
+const rowToLedgerTransaction = row => ({ id: row.id, orderId: row.order_id || '', kind: row.kind || '', amount: asNumber(row.amount), date: row.occurred_at || '', note: row.note || '', source: row.source || 'manual', createdAt: row.created_at || '' });
+const createSessionRealtimeSync = () => realtimeSyncModule.createRealtimeSync({
+  converters:{ orders:rowToOrder, other_income:rowToOtherIncome, ledger_transactions:rowToLedgerTransaction },
+});
+let realtimeSync = createSessionRealtimeSync();
 const mergeLedgerTransaction = row => {
   const next=rowToLedgerTransaction(row);
   const index=ledgerTransactions.findIndex(item=>item.id===next.id);
@@ -336,7 +372,8 @@ function syncAiSettingsForm(){
 const aiIntentText=intent=>({order:'新增订单',other_income:'其它收入',other_expense:'其它支出',payment:'登记收款',commission:'登记返佣',unknown:'待确认'})[intent]||'待确认';
 async function loadAiSettings(){
   if(!currentUser||!supabaseClient)return;
-  try{const {data,error}=await supabaseClient.from('ai_settings').select('provider,base_url,model,temperature,enabled').eq('user_id',currentUser.id).maybeSingle();if(error)throw error;if(data){aiSettings={provider:data.provider||'openai-compatible',baseUrl:data.base_url||'https://api.openai.com/v1',model:data.model||'gpt-4o-mini',temperature:Number(data.temperature??0.1),enabled:Boolean(data.enabled)};localStorage.removeItem(AI_SETTINGS_STORAGE_KEY);}else{const draft=JSON.parse(localStorage.getItem(AI_SETTINGS_STORAGE_KEY)||'null');if(draft)aiSettings={...aiSettings,...draft};}syncAiSettingsForm();}catch(error){byId('aiConfigStatus').textContent='AI配置读取失败';console.warn('AI settings unavailable',error.message);}
+  const userId=currentUser.id,epoch=sessionEpoch;
+  try{const {data,error}=await supabaseClient.from('ai_settings').select('provider,base_url,model,temperature,enabled').eq('user_id',userId).maybeSingle();if(error)throw error;if(!isSessionCurrent(userId,epoch))return;if(data){aiSettings={provider:data.provider||'openai-compatible',baseUrl:data.base_url||'https://api.openai.com/v1',model:data.model||'gpt-4o-mini',temperature:Number(data.temperature??0.1),enabled:Boolean(data.enabled)};localStorage.removeItem(AI_SETTINGS_STORAGE_KEY);}else{const draft=JSON.parse(localStorage.getItem(AI_SETTINGS_STORAGE_KEY)||'null');if(draft)aiSettings={...aiSettings,...draft};}syncAiSettingsForm();}catch(error){if(!isSessionCurrent(userId,epoch))return;byId('aiConfigStatus').textContent='AI配置读取失败';console.warn('AI settings unavailable',error.message);}
 }
 async function saveAiSettings(){
   const status=byId('aiSettingsStatus'),button=byId('aiSettingsForm').querySelector('button[type="submit"]');button.disabled=true;status.textContent='正在保存…';status.className='ai-status';
@@ -613,8 +650,8 @@ function fillFromAiDraft(){
     const explicitReceived=Number(order.received??order.customer_received??order.customer_received_amount??0);
     const received=customerStatus==='paid'?(explicitReceived>0?Math.min(explicitReceived,gmv):gmv):customerStatus==='partial'?Math.min(Math.max(0,explicitReceived),gmv):0;
     const supplierPaid=mode==='guest_pay_commission'||mode==='no_funds'?0:supplierStatus==='paid'?(supplierPaidValue||supplierCost):supplierPaidValue;
-     const aiCustomer=aiValue(order.customer),aiGuestNames=aiValue(order.guest_names||order.guestNames);byId('openOrderDialog').click();setOrderType(order.type==='flight'?'flight':'hotel');byId('customer').value=aiCustomer||aiGuestNames;byId('booker').value=aiValue(order.booker);byId('guestNames').value=aiGuestNames;byId('guestNamesDifferent').checked=Boolean(aiGuestNames&&aiCustomer&&aiGuestNames!==aiCustomer);syncGuestNameFields();byId('orderDate').value=aiValue(order.order_date)||today;byId('serviceDate').value=aiValue(order.service_date)||today;byId('checkOutDate').value=aiValue(order.check_out_date)||'';byId('location').value=aiValue(order.location);byId('supplier').value=aiValue(order.supplier);byId('product').value=aiValue(order.product);byId('confirmation').value=aiValue(order.confirmation);byId('rooms').value=order.rooms||1;byId('nights').value=order.nights||'';byId('nights').dataset.autoCalculated=order.nights?'false':'true';byId('tickets').value=order.tickets||1;byId('gmv').value=gmv;byId('cost').value=mode==='guest_pay_commission'?0:(order.cost||0);byId('settlementMode').value=mode;byId('guestPaymentTo').value=mode==='guest_pay_commission'?(aiValue(order.guest_payment_to)||'酒店前台'):'';byId('commissionPlatform').value=mode==='guest_pay_commission'?(aiValue(order.commission_platform)||aiValue(order.payment_platform)):'';byId('commissionExpected').value=mode==='guest_pay_commission'?expectedCommission:'';byId('commissionReceived').value=mode==='guest_pay_commission'?receivedCommission:'';byId('commissionStatus').value=mode==='guest_pay_commission'?aiCommissionStatus(order):'none';byId('commissionReceivedDate').value=mode==='guest_pay_commission'?aiValue(order.commission_received_date):'';byId('directCost').value=mode==='guest_pay_commission'?(order.direct_cost||0):'';byId('paymentStatus').value=mode==='guest_pay_commission'?'not_applicable':customerStatus;byId('received').value=mode==='guest_pay_commission'?0:received;byId('paymentPlatform').value=mode==='guest_pay_commission'?'':aiValue(order.payment_platform);byId('supplierPaymentStatus').value=mode==='guest_pay_commission'?'not_required':supplierStatus;byId('supplierPaid').value=supplierPaid;byId('orderStatus').value=order.status||'booked';syncSettlementFields();syncNightsFromDates();refreshFormPreview();clearAiDraftPreview();showView('orders');return;}
-  if(data.intent==='other_income'||data.intent==='other_expense'){openOtherIncomeForm();byId('otherIncomeDate').value=aiValue(income.date)||today;byId('otherIncomeName').value=aiValue(income.name)||'一句话记账';byId('otherIncomePayer').value=aiValue(income.payer);byId('otherIncomePayee').value=aiValue(income.payee);byId('otherIncomeAmount').value=income.amount||0;byId('otherIncomeExpense').value=income.expense||0;byId('otherIncomeNet').textContent=compactCurrency(Number(income.amount||0)-Number(income.expense||0));clearAiDraftPreview();showView('otherIncome');return;}
+     const aiCustomer=aiValue(order.customer),aiGuestNames=aiValue(order.guest_names||order.guestNames);byId('openOrderDialog').click();setOrderType(order.type==='flight'?'flight':'hotel');byId('customer').value=aiCustomer||aiGuestNames;byId('booker').value=aiValue(order.booker);byId('guestNames').value=aiGuestNames;byId('guestNamesDifferent').checked=Boolean(aiGuestNames&&aiCustomer&&aiGuestNames!==aiCustomer);syncGuestNameFields();byId('orderDate').value=aiValue(order.order_date)||chinaToday();byId('serviceDate').value=aiValue(order.service_date)||chinaToday();byId('checkOutDate').value=aiValue(order.check_out_date)||'';byId('location').value=aiValue(order.location);byId('supplier').value=aiValue(order.supplier);byId('product').value=aiValue(order.product);byId('confirmation').value=aiValue(order.confirmation);byId('rooms').value=order.rooms||1;byId('nights').value=order.nights||'';byId('nights').dataset.autoCalculated=order.nights?'false':'true';byId('tickets').value=order.tickets||1;byId('gmv').value=gmv;byId('cost').value=mode==='guest_pay_commission'?0:(order.cost||0);byId('settlementMode').value=mode;byId('guestPaymentTo').value=mode==='guest_pay_commission'?(aiValue(order.guest_payment_to)||'酒店前台'):'';byId('commissionPlatform').value=mode==='guest_pay_commission'?(aiValue(order.commission_platform)||aiValue(order.payment_platform)):'';byId('commissionExpected').value=mode==='guest_pay_commission'?expectedCommission:'';byId('commissionReceived').value=mode==='guest_pay_commission'?receivedCommission:'';byId('commissionStatus').value=mode==='guest_pay_commission'?aiCommissionStatus(order):'none';byId('commissionReceivedDate').value=mode==='guest_pay_commission'?aiValue(order.commission_received_date):'';byId('directCost').value=mode==='guest_pay_commission'?(order.direct_cost||0):'';byId('paymentStatus').value=mode==='guest_pay_commission'?'not_applicable':customerStatus;byId('received').value=mode==='guest_pay_commission'?0:received;byId('paymentPlatform').value=mode==='guest_pay_commission'?'':aiValue(order.payment_platform);byId('supplierPaymentStatus').value=mode==='guest_pay_commission'?'not_required':supplierStatus;byId('supplierPaid').value=supplierPaid;byId('orderStatus').value=order.status||'booked';syncSettlementFields();syncNightsFromDates();refreshFormPreview();clearAiDraftPreview();showView('orders');return;}
+  if(data.intent==='other_income'||data.intent==='other_expense'){openOtherIncomeForm();byId('otherIncomeDate').value=aiValue(income.date)||chinaToday();byId('otherIncomeName').value=aiValue(income.name)||'一句话记账';byId('otherIncomePayer').value=aiValue(income.payer);byId('otherIncomePayee').value=aiValue(income.payee);byId('otherIncomeAmount').value=income.amount||0;byId('otherIncomeExpense').value=income.expense||0;byId('otherIncomeNet').textContent=compactCurrency(Number(income.amount||0)-Number(income.expense||0));clearAiDraftPreview();showView('otherIncome');return;}
   const search=aiValue(income.search_text)||aiValue(order.confirmation)||aiValue(order.customer);const candidate=orders.filter(item=>orderSearchText(item).includes(search.toLowerCase()));if(candidate.length===1){openDetails(candidate[0].id);window.alert(`已找到匹配订单 ${orderCode(candidate[0])}，请在详情中登记收款或返佣。`);}else{window.alert('这句话需要关联已有订单，请补充订单编号、确认号或客户姓名后再识别。');}
  }
 const fillFromAiDraftBase=fillFromAiDraft;
@@ -682,13 +719,16 @@ const featureText = status => ({pending:'待审核', approved:'已通过', rejec
 
 async function loadAccessProfile(){
   if(!currentUser||!supabaseClient)return null;
-  const profileResult=await supabaseClient.from('profiles').select('user_id,email,display_name,role,account_status,approved_at,approved_by,rejected_reason,created_at,updated_at').eq('user_id',currentUser.id).maybeSingle();
+  const userId=currentUser.id,epoch=sessionEpoch;
+  const profileResult=await supabaseClient.from('profiles').select('user_id,email,display_name,role,account_status,approved_at,approved_by,rejected_reason,created_at,updated_at').eq('user_id',userId).maybeSingle();
   if(profileResult.error)throw profileResult.error;
+  if(!isSessionCurrent(userId,epoch))return null;
   currentProfile=profileResult.data;
   currentFeatures=new Set();
   if(currentProfile?.account_status==='approved'){
-    const permissions=await supabaseClient.from('user_feature_permissions').select('feature_key').eq('user_id',currentUser.id).eq('enabled',true);
+    const permissions=await supabaseClient.from('user_feature_permissions').select('feature_key').eq('user_id',userId).eq('enabled',true);
     if(permissions.error)throw permissions.error;
+    if(!isSessionCurrent(userId,epoch))return null;
     currentFeatures=new Set((permissions.data||[]).map(item=>item.feature_key));
   }
   return currentProfile;
@@ -772,67 +812,222 @@ function showPasswordRecoveryUI(show){
     setTimeout(()=>byId('recoveryPassword')?.focus(),0);
   }
 }
+function canCommitCloudLoad(userId, epoch, loadId, sync = realtimeSync) {
+  return sync === realtimeSync && isSessionCurrent(userId, epoch) && sync.isLatestLoad(userId, loadId);
+}
+
+async function confirmMissingVersionDelete(table, id, seq) {
+  const sync = realtimeSync;
+  if (!sync.hasPendingDeleteConfirmation({ table, id, seq })) return;
+  if (!currentUser || !supabaseClient) return;
+  const userId = currentUser.id, epoch = sessionEpoch;
+  const select = table === 'ledger_transactions' ? 'id,order_id,kind,amount,occurred_at,note,source,created_at' : '*';
+  try {
+    const { data, error } = await supabaseClient.from(table).select(select).eq('id', id).eq('user_id', userId).maybeSingle();
+    if (!isSessionCurrent(userId, epoch) || sync !== realtimeSync) return;
+    if (error) throw error;
+    if (!data) {
+      sync.confirmDeleteAbsent({ table, id, seq });
+      return;
+    }
+    const restored = sync.acceptDeleteConfirmation({ table, id, seq, rawRow: data });
+    if (!restored.applied) return;
+    if (table === 'orders') orders = [...orders.filter(order => String(order.id) !== id), restored.row];
+    else if (table === 'other_income') otherIncomes = [...otherIncomes.filter(item => String(item.id) !== id), restored.row];
+    else ledgerTransactions = [restored.row, ...ledgerTransactions.filter(item => String(item.id) !== id)];
+    realtimeBatch.request();
+  } catch (error) {
+    console.warn('删除状态确认失败', error?.message || error);
+  }
+}
+
 async function loadCloudData({ allowMigration=true, silent=false }={}) {
   if (!currentUser || !supabaseClient) return;
-  const [ordersResult, incomesResult] = await Promise.all([
-    supabaseClient.from('orders').select('*').order('order_date', { ascending: false }),
-    supabaseClient.from('other_income').select('*').order('income_date', { ascending: false })
-  ]);
-  if (ordersResult.error) throw ordersResult.error;
-  if (incomesResult.error) throw incomesResult.error;
-  orders = (ordersResult.data || []).map(rowToOrder);
-  otherIncomes = (incomesResult.data || []).map(rowToOtherIncome);
-  ledgerAvailable = false; ledgerTransactions = [];
-  const ledgerResult = await supabaseClient.from('ledger_transactions').select('id,order_id,kind,amount,occurred_at,note,source').order('occurred_at', { ascending: false });
-  if (!ledgerResult.error) { ledgerAvailable = true; ledgerTransactions = (ledgerResult.data || []).map(rowToLedgerTransaction); }
-  else if (!['42P01', 'PGRST205'].includes(ledgerResult.error.code) && ledgerResult.error.status !== 404) console.warn('资金流水表暂不可用', ledgerResult.error.message);
-  cloudReady = true;
-  if (ledgerAvailable) { try { await purgeFailedOrderLedgers(orders.filter(isFailedOrder).map(order => order.id)); } catch (error) { console.warn('已取消订单流水清理失败', error.message); } }
-  saveLocalOrders(); saveLocalOtherIncomes();
-  setSyncStatus(`云端数据 · ${orders.length} 笔订单`, 'synced');
+  const userId=currentUser.id,epoch=sessionEpoch;
+  const sync=realtimeSync;
+  const { loadId }=sync.beginLoad({ userId, epoch });
+  try{
+    const pagingOptions={client:supabaseClient,pageSize:cloudPaging.DEFAULT_PAGE_SIZE,maxPages:cloudPaging.DEFAULT_MAX_PAGES,maxAttempts:cloudPaging.DEFAULT_MAX_ATTEMPTS};
+    const ledgerRequest=cloudPaging.fetchTablePages({...pagingOptions,table:'ledger_transactions',select:'id,order_id,kind,amount,occurred_at,note,source,created_at',orderBy:'occurred_at',ascending:false,verifyColumns:['occurred_at','amount','order_id','kind','note','source']})
+      .then(rows=>({rows,error:null}))
+      .catch(error=>({rows:null,error}));
+    const [orderRows,incomeRows] = await Promise.all([
+      cloudPaging.fetchTablePages({...pagingOptions,table:'orders',select:'*',orderBy:'order_date',ascending:false,verifyColumns:['order_date','updated_at']}),
+      cloudPaging.fetchTablePages({...pagingOptions,table:'other_income',select:'*',orderBy:'income_date',ascending:false,verifyColumns:['income_date','updated_at']})
+    ]);
+    if(!canCommitCloudLoad(userId,epoch,loadId,sync))return;
+    const {rows:ledgerRows,error:ledgerError}=await ledgerRequest;
+    if(!canCommitCloudLoad(userId,epoch,loadId,sync))return;
+    const nextOrders=sync.mergeSnapshot({table:'orders',rawRows:orderRows,currentRows:orders,loadId});
+    const nextOtherIncomes=sync.mergeSnapshot({table:'other_income',rawRows:incomeRows,currentRows:otherIncomes,loadId});
+    const nextLedger=ledgerError?null:sync.mergeSnapshot({table:'ledger_transactions',rawRows:ledgerRows,currentRows:ledgerTransactions,loadId});
+    orders=nextOrders; otherIncomes=nextOtherIncomes;
+    ledgerAvailable = false; ledgerTransactions = []; ledgerDataMode = 'error'; ledgerDataMessage = '资金流水正在加载或上次加载失败，现金数据暂不可用。';
+    if (!ledgerError) {
+      ledgerAvailable = true; ledgerDataMode = 'ready'; ledgerDataMessage = '';
+      ledgerTransactions = nextLedger;
+    } else if (['42P01', 'PGRST205'].includes(ledgerError.code) || ledgerError.status === 404) {
+      ledgerDataMode = 'legacy';
+      ledgerDataMessage = '历史兼容模式：当前数据库没有资金流水表，仅按订单快照估算，可能遗漏退款。';
+    } else {
+      ledgerDataMode = 'error';
+      ledgerDataMessage = `资金流水加载失败：${ledgerError.message}。现金汇总、流水明细和待退款暂不可用，未使用订单快照替代，避免遗漏退款。请刷新重试。`;
+      console.warn('资金流水加载失败', ledgerError.message);
+    }
+    cloudReady = true;
+    saveLocalOrders(); saveLocalOtherIncomes();
+    setSyncStatus(`云端数据 · ${orders.length} 笔订单`, 'synced');
+    renderAll();
+    // 多用户模式下禁止登录后自动迁移本地数据，避免把上一个账号的数据上传到当前账号。
+    if (!silent) setAuthStatus('已连接云端', 'success');
+  } finally {
+    sync.finishLoad(loadId);
+  }
+}
+function applyRealtimeOrderChange(payload, context = null) {
+  if (!payload?.eventType) return false;
+  const row=payload.eventType==='DELETE' ? payload.old : payload.new;
+  if (!row?.id) return false;
+  const sync=context?.sync||realtimeSync;
+  if(context&&(context.sync!==realtimeSync||!isSessionCurrent(context.userId,context.epoch)))return false;
+  if(!currentUser||(row.user_id&&String(row.user_id)!==String(currentUser.id)))return false;
+  const result=sync.receiveEvent({table:'orders',eventType:payload.eventType,rawRow:row,list:orders});
+  if(!result.applied)return false;
+  orders=result.list;
+  realtimeBatch.request();
+  if(result.needsDeleteConfirmation)confirmMissingVersionDelete('orders',String(row.id),result.seq);
+  return true;
+}
+function applyRealtimeIncomeChange(payload, context = null) {
+  if (!payload?.eventType) return false;
+  const row=payload.eventType==='DELETE' ? payload.old : payload.new;
+  if (!row?.id) return false;
+  const sync=context?.sync||realtimeSync;
+  if(context&&(context.sync!==realtimeSync||!isSessionCurrent(context.userId,context.epoch)))return false;
+  if(!currentUser||(row.user_id&&String(row.user_id)!==String(currentUser.id)))return false;
+  const result=sync.receiveEvent({table:'other_income',eventType:payload.eventType,rawRow:row,list:otherIncomes});
+  if(!result.applied)return false;
+  otherIncomes=result.list;
+  realtimeBatch.request();
+  if(result.needsDeleteConfirmation)confirmMissingVersionDelete('other_income',String(row.id),result.seq);
+  return true;
+}
+function applyRealtimeLedgerChange(payload, context = null) {
+  if (!payload?.eventType) return false;
+  const row=payload.eventType==='DELETE' ? payload.old : payload.new;
+  if (!row?.id) return false;
+  const sync=context?.sync||realtimeSync;
+  if(context&&(context.sync!==realtimeSync||!isSessionCurrent(context.userId,context.epoch)))return false;
+  if(!currentUser||(row.user_id&&String(row.user_id)!==String(currentUser.id)))return false;
+  if(payload.eventType==='DELETE'&&!row.user_id&&!sync.hasActiveLoads()&&!ledgerTransactions.some(item=>String(item.id)===String(row.id)))return false;
+  if(payload.eventType!=='DELETE'&&String(row.user_id||'')!==String(currentUser.id))return false;
+  const result=sync.receiveEvent({table:'ledger_transactions',eventType:payload.eventType,rawRow:row,list:ledgerTransactions});
+  if(!result.applied)return false;
+  ledgerTransactions=result.list;
+  // 实时通知只更新单条缓存，不代表资金流水已完整加载成功。只有 loadCloudData
+  // 的完整查询成功才能把 ledgerAvailable/ledgerDataMode 恢复为 ready。
+  realtimeBatch.request();
+  if(result.needsDeleteConfirmation)confirmMissingVersionDelete('ledger_transactions',String(row.id),result.seq);
+  return true;
+}
+function flushRealtimeUpdates(){
+  const dirty=realtimeSync.consumeDirty();
+  if(!currentUser)return;
+  const dirtyOrders=dirty.orders,dirtyIncomes=dirty.otherIncome;
+  if(!dirtyOrders&&!dirtyIncomes&&!dirty.ledger)return;
+  if(dirtyOrders)saveLocalOrders();
+  if(dirtyIncomes)saveLocalOtherIncomes();
   renderAll();
-  // 多用户模式下禁止登录后自动迁移本地数据，避免把上一个账号的数据上传到当前账号。
-  if (!silent) setAuthStatus('已连接云端', 'success');
-}
-function applyRealtimeOrderChange(payload) {
-  if (!payload?.eventType) return;
-  const row=payload.eventType==='DELETE' ? payload.old : payload.new;
-  if (!row?.id) return;
-  if (payload.eventType==='DELETE') orders=orders.filter(order=>order.id!==row.id);
-  else {
-    const next=rowToOrder(row); const index=orders.findIndex(order=>order.id===next.id);
-    if (index>=0) orders[index]=next; else orders.push(next);
-  }
-  saveLocalOrders(); renderAll();
-}
-function applyRealtimeIncomeChange(payload) {
-  if (!payload?.eventType) return;
-  const row=payload.eventType==='DELETE' ? payload.old : payload.new;
-  if (!row?.id) return;
-  if (payload.eventType==='DELETE') otherIncomes=otherIncomes.filter(item=>item.id!==row.id);
-  else {
-    const next=rowToOtherIncome(row); const index=otherIncomes.findIndex(item=>item.id===next.id);
-    if (index>=0) otherIncomes[index]=next; else otherIncomes.push(next);
-  }
-  saveLocalOtherIncomes(); renderAll();
-}
-function applyRealtimeLedgerChange(payload) {
-  if (!payload?.eventType) return;
-  const row=payload.eventType==='DELETE' ? payload.old : payload.new;
-  if (!row?.id) return;
-  const next=rowToLedgerTransaction(row);
-  if (payload.eventType==='DELETE') ledgerTransactions=ledgerTransactions.filter(item=>item.id!==next.id);
-  else mergeLedgerTransaction(row);
-  ledgerAvailable=true; renderAll();
 }
 async function setupRealtime() {
   if (!supabaseClient || !currentUser) return;
-  if (realtimeChannel) await supabaseClient.removeChannel(realtimeChannel);
-  realtimeChannel = supabaseClient.channel(`ledger-sync-${currentUser.id}`)
-    .on('postgres_changes', { event:'*', schema:'public', table:'orders', filter:`user_id=eq.${currentUser.id}` }, payload => applyRealtimeOrderChange(payload))
-    .on('postgres_changes', { event:'*', schema:'public', table:'other_income', filter:`user_id=eq.${currentUser.id}` }, payload => applyRealtimeIncomeChange(payload))
-    .on('postgres_changes', { event:'*', schema:'public', table:'ledger_transactions', filter:`user_id=eq.${currentUser.id}` }, payload => applyRealtimeLedgerChange(payload))
+  const sync=realtimeSync,userId=currentUser.id,epoch=sessionEpoch,setupId=++realtimeSetupSequence;
+  const previousChannel=realtimeChannel;
+  realtimeChannel=null;
+  if (previousChannel) await supabaseClient.removeChannel(previousChannel);
+  if(setupId!==realtimeSetupSequence||!isSessionCurrent(userId,epoch)||sync!==realtimeSync)return;
+  const context={sync,userId,epoch};
+  const channel = supabaseClient.channel(`ledger-sync-${userId}`)
+    .on('postgres_changes', { event:'*', schema:'public', table:'orders', filter:`user_id=eq.${userId}` }, payload => applyRealtimeOrderChange(payload,context))
+    .on('postgres_changes', { event:'*', schema:'public', table:'other_income', filter:`user_id=eq.${userId}` }, payload => applyRealtimeIncomeChange(payload,context))
+    // 资金流水主键只有 id。默认 REPLICA IDENTITY 下 DELETE 的 old 不含 user_id，
+    // 因此不能使用 user_id 过滤；INSERT/UPDATE 由回调校验 user_id，DELETE 仅移除
+    // 当前本地缓存中存在的 id（或加载期间的待核对 id），避免跨账号误删。
+    // 若要恢复服务端 user_id 过滤，需要数据库批准 REPLICA IDENTITY FULL，本轮未改生产。
+    .on('postgres_changes', { event:'*', schema:'public', table:'ledger_transactions' }, payload => applyRealtimeLedgerChange(payload,context))
     .subscribe();
+  if(setupId!==realtimeSetupSequence||!isSessionCurrent(userId,epoch)||sync!==realtimeSync){await supabaseClient.removeChannel(channel);return;}
+  realtimeChannel=channel;
+}
+function clearSessionScopedState(){
+  pendingImport=null;
+  pendingPaymentOperations.clear();
+  realtimeBatch.cancel();
+  realtimeSetupSequence+=1;
+  realtimeSync.destroy();
+  realtimeSync=createSessionRealtimeSync();
+  aiDraft=null;
+  aiDraftMatch={status:'new',candidates:[],order:null,selectedId:''};
+  assistantPendingAction=null;
+  assistantMaterials=[];
+  assistantMessages=[];
+  assistantConversations=[];
+  assistantContext={};
+  assistantKnowledge=[];
+  assistantMemories=[];
+  assistantMemoryDraft=null;
+  assistantConversationId=null;
+  assistantWorkspaceAvailable=false;
+  assistantHistoryOpen=false;
+  assistantActiveProcess=null;
+  if(assistantProcessPoll){clearInterval(assistantProcessPoll);assistantProcessPoll=null;}
+  analysisResult=null;
+  cleanupPreviewOrders=[];
+  cleanupPreviewField='';cleanupPreviewFrom='';cleanupPreviewTo='';
+  selectedOrderId=null;
+  selectedOtherIncomeOrderIds=[];
+  adminUsers=[];selectedAdminUserId=null;
+  const adminUserTable=byId('adminUserTable');
+  if(adminUserTable)adminUserTable.innerHTML='';
+  const adminAuditTable=byId('adminAuditTable');
+  if(adminAuditTable)adminAuditTable.innerHTML='';
+  const adminPermissionPanel=byId('adminPermissionPanel');
+  if(adminPermissionPanel)adminPermissionPanel.hidden=true;
+  const adminCreateUserPanel=byId('adminCreateUserPanel');
+  if(adminCreateUserPanel)adminCreateUserPanel.hidden=true;
+  viewRender.reset();
+  dashboardChartLoadInFlight=false;
+  try{disposeDashboardCharts();}catch{}
+  aiSettings={provider:'openai-compatible',baseUrl:'https://api.openai.com/v1',model:'gpt-4o-mini',temperature:0.1,enabled:false};
+  const importStatus=byId('importStatus');
+  if(importStatus){importStatus.textContent='';importStatus.className='import-status';}
+  const importButton=byId('importExcel');
+  if(importButton){importButton.textContent='导入 Excel';importButton.disabled=false;}
+  const analysis=byId('analysisResult');
+  if(analysis){analysis.hidden=true;analysis.innerHTML='';}
+  try{resetAiDraftUi();}catch{}
+  try{clearPendingAction();}catch{}
+  const orderForm=byId('orderForm');
+  if(orderForm){
+    delete orderForm.dataset.editId;
+    delete orderForm.dataset.editVersion;
+    delete orderForm.dataset.draftId;
+    delete orderForm.dataset.saveMutationId;
+    delete orderForm.dataset.saveFinancialDates;
+    delete orderForm.dataset.aiDraftId;
+    delete orderForm.dataset.aiDraftSnapshot;
+    orderForm.reset();
+  }
+  for(const id of ['orderDialog','detailDialog','otherIncomeDialog','calculatorDialog']){
+    const dialog=byId(id);
+    if(dialog&&dialog.open)dialog.close();
+  }
+  const cleanup=byId('cleanupPreview');
+  if(cleanup)cleanup.innerHTML='';
+  const excelFile=byId('excelFile');
+  if(excelFile)excelFile.value='';
+  const otherIncomeForm=byId('otherIncomeForm');
+  if(otherIncomeForm){delete otherIncomeForm.dataset.editId;otherIncomeForm.reset();}
 }
 async function handleSession(session, authEvent='') {
   if(authEvent==='PASSWORD_RECOVERY'){
@@ -841,28 +1036,39 @@ async function handleSession(session, authEvent='') {
     return;
   }
   const sessionKey=session?.user?.id||'guest';if(sessionKey===lastHandledSessionKey)return;lastHandledSessionKey=sessionKey;
+  sessionEpoch+=1;
+  clearSessionScopedState();
+  orders=[];otherIncomes=[];ledgerTransactions=[];ledgerAvailable=false;ledgerDataMode='legacy';ledgerDataMessage='';qualityActions={};qualityActionsCloudAvailable=false;
+  currentProfile=null;currentFeatures=new Set();cloudReady=false;
   currentUser = session?.user || null;
+  const runUserId=sessionUserId(),runEpoch=sessionEpoch;
   AI_SETTINGS_STORAGE_KEY=aiSettingsStorageKey();
   if (!currentUser) {
     if(accountStatusTimer){clearInterval(accountStatusTimer);accountStatusTimer=null;}
-    currentProfile=null; currentFeatures=new Set(); cloudReady=false; ledgerAvailable=false; ledgerTransactions=[]; qualityActions={}; qualityActionsCloudAvailable=false; orders=[]; otherIncomes=[]; assistantMemories=[]; assistantMemoryDraft=null; showApprovalUI(false); showAuthenticatedUI(false); setAuthStatus(''); AI_SETTINGS_STORAGE_KEY='qizhang-ai-settings-draft-guest';
-    if (realtimeChannel && supabaseClient) { await supabaseClient.removeChannel(realtimeChannel); realtimeChannel=null; }
+    currentProfile=null; currentFeatures=new Set(); cloudReady=false; ledgerAvailable=false; ledgerTransactions=[]; ledgerDataMode='legacy'; ledgerDataMessage=''; qualityActions={}; qualityActionsCloudAvailable=false; orders=[]; otherIncomes=[]; assistantMemories=[]; assistantMemoryDraft=null; showApprovalUI(false); showAuthenticatedUI(false); setAuthStatus(''); AI_SETTINGS_STORAGE_KEY='qizhang-ai-settings-draft-guest';
+    const channelToRemove=realtimeChannel; realtimeChannel=null; realtimeSetupSequence+=1;
+    if (channelToRemove && supabaseClient) await supabaseClient.removeChannel(channelToRemove);
     return;
   }
   showAuthenticatedUI(true); byId('currentUserEmail').textContent=currentUser.email || ''; setSyncStatus('正在检查账户权限…', 'syncing');
   try {
     await loadAccessProfile();
+    if(!isSessionCurrent(runUserId,runEpoch))return;
     applyFeatureVisibility();
     if(currentProfile?.account_status!=='approved'){
       showApprovalUI(true);
       return;
     }
     showApprovalUI(false); setSyncStatus('正在读取云端数据…', 'syncing');
-    await loadCloudData({allowMigration:false}); await loadQualityActions(); await setupRealtime(); await loadAiSettings(); await loadAssistantWorkspace();
+    await loadCloudData({allowMigration:false}); if(!isSessionCurrent(runUserId,runEpoch))return;
+    await loadQualityActions(); if(!isSessionCurrent(runUserId,runEpoch))return;
+    await setupRealtime(); if(!isSessionCurrent(runUserId,runEpoch))return;
+    await loadAiSettings(); if(!isSessionCurrent(runUserId,runEpoch))return;
+    await loadAssistantWorkspace(); if(!isSessionCurrent(runUserId,runEpoch))return;
     startAccountStatusMonitor();
     applyFeatureVisibility();
     if(!canFeature('dashboard.view')){const fallback=Object.entries(featureForView).find(([view,feature])=>view!=='admin'&&canFeature(feature));if(fallback)showView(fallback[0]);}
-  } catch (error) { cloudReady=false; setSyncStatus(`云端连接失败：${error.message}`, 'sync-error'); window.alert(`云端数据库还未准备好或连接失败：${error.message}\n\n请先完成最新的多用户权限迁移。`); renderAll(); }
+  } catch (error) { if(!isSessionCurrent(runUserId,runEpoch))return; cloudReady=false; setSyncStatus(`云端连接失败：${error.message}`, 'sync-error'); window.alert(`云端数据库还未准备好或连接失败：${error.message}\n\n请先完成最新的多用户权限迁移。`); renderAll(); }
 }
 async function signIn() {
   if (!supabaseClient) { setAuthStatus('Supabase 客户端未加载，请检查网络后刷新。', 'error'); return; }
@@ -919,7 +1125,7 @@ const issueEntries = () => orders.flatMap(order => {
   const issues = [...(order.issues || [])];
   if (!isCommissionOrder(order) && !order.cost && order.gmv) issues.push('成本金额为 0');
   if (!order.serviceDate) issues.push('缺少业务日期');
-  const servicePassed=Boolean(order.serviceDate&&order.serviceDate<today);
+  const servicePassed=Boolean(order.serviceDate&&order.serviceDate<chinaToday());
   if (isCommissionOrder(order) && commissionOutstanding(order)>0) { issues.push(servicePassed?'返佣逾期':'存在待返佣'); }
   else {
     if (customerReceivable(order)) issues.push(servicePassed&&order.type==='hotel'?'已入住未收款':servicePassed&&order.type==='flight'&&order.status==='ticketed'?'已出票未收款':'客户存在待收款');
@@ -931,68 +1137,37 @@ const issueEntries = () => orders.flatMap(order => {
   return [...new Set(issues)].map(issue => ({ order, issue }));
 });
 
-function legacyFilteredOrders() {
-  return orders.filter(order => { const date=order[dateField]||''; return (activeType === 'all' || order.type === activeType) && (statusFilter==='all'||order.status===statusFilter) && (paymentFilter==='all'||customerPaymentStatus(order)===paymentFilter) && (supplierPaymentFilter==='all'||supplierPaymentStatus(order)===supplierPaymentFilter) && (invoiceFilter==='all'||invoiceStatus(order)===invoiceFilter) && `${order.customer} ${order.booker} ${order.supplier} ${order.product} ${order.confirmation} ${order.location}`.toLowerCase().includes(searchTerm.toLowerCase()) && String(order.location||'').toLowerCase().includes(locationFilter.toLowerCase()) && String(order.supplier||'').toLowerCase().includes(supplierFilter.toLowerCase()) && (!dateStart || date>=dateStart) && (!dateEnd || date<=dateEnd); });
-}
 const orderStatusOptions=type=>type==='flight'?[['pending','待出票'],['ticketed','已出票'],['cancelled','已取消'],['refunded','已退票']]:type==='hotel'?[['booked','预订中'],['confirming','确认中'],['confirmed','已确认'],['cancelled','已取消']]:[['booked','预订中'],['confirming','确认中'],['confirmed','已确认'],['cancelled','已取消'],['pending','待出票'],['ticketed','已出票'],['refunded','已退票']];
 function updateStatusOptions(){const type=byId('typeSelect').value;const options=[['all','全部状态'],...orderStatusOptions(type)];byId('statusFilter').innerHTML=options.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');if(options.some(([v])=>v===statusFilter))byId('statusFilter').value=statusFilter;else{statusFilter='all';byId('statusFilter').value='all';}}
 function syncDashboardMonthPicker() {
   const select=byId('periodSelect'); const month=byId('periodMonth');
-  if(!month.value) month.value=today.slice(0,7);
-  if(select.value==='current') month.value=today.slice(0,7);
+  if(!month.value) month.value=chinaToday().slice(0,7);
+  if(select.value==='current') month.value=chinaToday().slice(0,7);
   month.disabled=select.value==='all';
 }
-function legacyDashboardOrders() { const period=byId('periodSelect').value; const month=period==='current'?today.slice(0,7):byId('periodMonth').value; const active=orders.filter(order=>!isFailedOrder(order)); return period==='all' ? active : active.filter(order => (order[dashboardDateField] || '').slice(0, 7) === month); }
-function legacyDashboardOtherIncomes() { const period=byId('periodSelect').value; const month=period==='current'?today.slice(0,7):byId('periodMonth').value; return period==='all' ? otherIncomes : otherIncomes.filter(item => (item.date || '').slice(0, 7) === month); }
 let dashboardDrillFilter='';
-const dashboardDateValue = order => String(order?.[dashboardDateField] || order?.orderDate || order?.serviceDate || '');
+const dashboardDateValue = order => dashboardCore.dashboardDateValue(order,dashboardDateField);
 function periodWindow(period,month){
-  if(period==='all')return null;
-  const key=period==='current'?today.slice(0,7):month||today.slice(0,7);
-  const [year,monthNumber]=key.split('-').map(Number);
-  if(!year||!monthNumber)return null;
-  const lastDay=new Date(Date.UTC(year,monthNumber,0)).getUTCDate();
-  return {start:`${key}-01`,end:`${key}-${String(lastDay).padStart(2,'0')}`,month:key};
+  return dashboardCore.periodWindow(period,month);
 }
 function previousWindow(window){
-  if(!window)return null;
-  const [year,monthNumber]=window.month.split('-').map(Number);
-  const previousDate=new Date(Date.UTC(year,monthNumber-2,1));
-  const previousKey=`${previousDate.getUTCFullYear()}-${String(previousDate.getUTCMonth()+1).padStart(2,'0')}`;
-  return periodWindow('custom',previousKey);
+  return dashboardCore.previousWindow(window);
 }
 function ordersForWindow(window){
-  const active=orders.filter(order=>!isFailedOrder(order));
-  return window?active.filter(order=>{const date=dashboardDateValue(order);return date>=window.start&&date<=window.end;}):active;
+  return dashboardCore.ordersForWindow({orders,window,dateField:dashboardDateField});
 }
 function incomesForWindow(window){
-  return window?otherIncomes.filter(item=>{const date=String(item.date||'');return date>=window.start&&date<=window.end;}):otherIncomes;
+  return dashboardCore.incomesForWindow({incomes:otherIncomes,window});
 }
 function receivableOrdersForWindow(window){
-  return ordersForWindow(window).filter(order=>customerReceivable(order));
+  return dashboardCore.receivableOrdersForWindow({orders,window,dateField:dashboardDateField});
 }
 function dashboardSnapshot(window){
-  const orderData=ordersForWindow(window),incomeData=incomesForWindow(window);
-  const orderProfit=orderData.reduce((sum,order)=>sum+profit(order),0);
-  const otherNet=incomeData.reduce((sum,item)=>sum+otherIncomeNet(item),0);
-  const receivableOrders=receivableOrdersForWindow(window);
-  const payableOrders=orderData.filter(supplierPayable);
-  const payable=payableOrders.reduce((sum,order)=>sum+Math.max(0,Number(order.cost||0)-supplierPaid(order)),0);
-  const commissionOrders=orderData.filter(order=>isCommissionOrder(order));
-  const commission=commissionOrders.reduce((sum,order)=>sum+commissionOutstanding(order),0);
-  const supplierCost=orderData.filter(order=>!isCommissionOrder(order)).reduce((sum,order)=>sum+Number(order.cost||0),0);
-  const directCostAmount=commissionOrders.reduce((sum,order)=>sum+directCost(order),0);
-  const orderRevenue=orderProfit+supplierCost+directCostAmount;
-  return {orders:orderData,incomes:incomeData,orderProfit,otherNet,net:orderProfit+otherNet,receivable:receivableOrders.reduce((sum,order)=>sum+Math.max(0,Number(order.gmv||0)-Number(order.received||0)),0),receivableOrders,payable,payableOrders,commission,commissionOrders,orderRevenue,supplierCost,directCost:directCostAmount};
+  return dashboardCore.dashboardSnapshot({orders,incomes:otherIncomes,window,dateField:dashboardDateField});
 }
-function dashboardPeriodWindow(){return periodWindow(byId('periodSelect')?.value||'current',byId('periodMonth')?.value||today.slice(0,7));}
+function dashboardPeriodWindow(){return periodWindow(byId('periodSelect')?.value||'current',byId('periodMonth')?.value||chinaToday().slice(0,7));}
 function dashboardDelta(current,previous,inverse){
-  if(!dashboardPeriodWindow()||previous===null||previous===undefined)return {text:'—',className:''};
-  if(current===0&&previous===0)return {text:'—',className:''};
-  if(previous===0)return {text:'↑ 新增',className:inverse?'is-bad':'is-good'};
-  const change=(current-previous)/Math.abs(previous),direction=change>=0?'↑':'↓';
-  const good=inverse?change<=0:change>=0;
-  return {text:`${direction} ${Math.abs(change*100).toFixed(1)}%`,className:good?'is-good':'is-bad'};
+  return dashboardCore.periodDelta({current,previous,inverse,hasPeriod:Boolean(dashboardPeriodWindow())});
 }
 function ensureDashboardKpiUI(){
   const mapping=[['receivable','receivable'],['payable','payable'],['commissionReceivable','commission']];
@@ -1001,9 +1176,9 @@ function ensureDashboardKpiUI(){
   [['hotelOrders','hotel'],['flightOrders','flight']].forEach(([id,drill])=>{const card=byId(id)?.closest('.metric-card');if(card){card.dataset.drill=drill;card.tabIndex=0;card.setAttribute('role','button');}});
 }
 function setDashboardDelta(drill,current,previous,inverse=false){const delta=dashboardDelta(current,previous,inverse);const node=document.querySelector(`[data-delta-for="${drill}"]`);if(node){node.textContent=delta.text;node.className=`metric-delta ${delta.className}`;}const heroDelta=document.querySelector('.hero-delta');if(drill==='net'&&heroDelta){heroDelta.textContent=delta.text;heroDelta.className=`hero-delta ${delta.className}`;}}
-function renderDashboardComparisons(){
+function renderDashboardComparisons(currentSnapshot=null,currentWindow=null){
   ensureDashboardKpiUI();
-  const current=dashboardSnapshot(dashboardPeriodWindow()),previousWindowValue=previousWindow(dashboardPeriodWindow()),previous=previousWindowValue?dashboardSnapshot(previousWindowValue):null;
+  const window=currentWindow||dashboardPeriodWindow(),current=currentSnapshot||dashboardSnapshot(window),previousWindowValue=previousWindow(window),previous=previousWindowValue?dashboardSnapshot(previousWindowValue):null;
   byId('receivable').textContent=compactCurrency(current.receivable);byId('receivableHint').textContent=`${current.receivableOrders.length} 笔需跟进`;
   byId('payable').textContent=compactCurrency(current.payable);byId('payableHint').textContent=`${current.payableOrders.length} 笔需跟进`;
   byId('commissionReceivable').textContent=compactCurrency(current.commission);byId('commissionReceivableHint').textContent=`${current.commissionOrders.filter(order=>commissionOutstanding(order)>0).length} 笔待到账`;
@@ -1017,114 +1192,101 @@ function dashboardFilterMatch(order){
   return true;
 }
 function filteredOrders(){
-  return orders.filter(order=>{const date=order[dateField]||'';const customerFilter=paymentFilter==='outstanding'?['unpaid','partial'].includes(customerPaymentStatus(order)):paymentFilter==='all'||customerPaymentStatus(order)===paymentFilter;const supplierFilterMatch=supplierPaymentFilter==='outstanding'?['unpaid','partial'].includes(supplierPaymentStatus(order)):supplierPaymentFilter==='all'||supplierPaymentStatus(order)===supplierPaymentFilter;return dashboardFilterMatch(order)&&(activeType==='all'||order.type===activeType)&&(statusFilter==='all'||order.status===statusFilter)&&customerFilter&&supplierFilterMatch&&(invoiceFilter==='all'||invoiceStatus(order)===invoiceFilter)&&`${order.customer} ${order.booker} ${order.supplier} ${order.product} ${order.confirmation} ${order.platformOrderNo||''} ${order.location}`.toLowerCase().includes(searchTerm.toLowerCase())&&String(order.location||'').toLowerCase().includes(locationFilter.toLowerCase())&&String(order.supplier||'').toLowerCase().includes(supplierFilter.toLowerCase())&&(!dateStart||date>=dateStart)&&(!dateEnd||date<=dateEnd);});
+  const searchNeedle=searchTerm.toLowerCase();
+  const locationNeedle=locationFilter.toLowerCase();
+  const supplierNeedle=supplierFilter.toLowerCase();
+  return orders.filter(order=>{
+    const date=order[dateField]||'';
+    const customerFilter=paymentFilter==='outstanding'?['unpaid','partial'].includes(customerPaymentStatus(order)):paymentFilter==='all'||customerPaymentStatus(order)===paymentFilter;
+    const supplierFilterMatch=supplierPaymentFilter==='outstanding'?['unpaid','partial'].includes(supplierPaymentStatus(order)):supplierPaymentFilter==='all'||supplierPaymentStatus(order)===supplierPaymentFilter;
+    return dashboardFilterMatch(order)
+      &&(activeType==='all'||order.type===activeType)
+      &&(statusFilter==='all'||order.status===statusFilter)
+      &&customerFilter&&supplierFilterMatch
+      &&(invoiceFilter==='all'||invoiceStatus(order)===invoiceFilter)
+      &&(!searchNeedle||`${order.customer} ${order.booker} ${order.supplier} ${order.product} ${order.confirmation} ${order.platformOrderNo||''} ${order.location}`.toLowerCase().includes(searchNeedle))
+      &&(!locationNeedle||String(order.location||'').toLowerCase().includes(locationNeedle))
+      &&(!supplierNeedle||String(order.supplier||'').toLowerCase().includes(supplierNeedle))
+      &&(!dateStart||date>=dateStart)&&(!dateEnd||date<=dateEnd);
+  });
 }
 function dashboardOrders(){return ordersForWindow(dashboardPeriodWindow());}
 function dashboardOtherIncomes(){return incomesForWindow(dashboardPeriodWindow());}
-function otherIncomeNet(item) { return Number(item.amount || 0) - Number(item.expense || 0); }
+function ledgerModeStatus(){
+  const mode=ledgerCore.resolveLedgerDataMode({ledgerAvailable,dataMode:ledgerDataMode});
+  return {mode,notice:ledgerCore.ledgerDataNotice({dataMode:mode,detail:ledgerDataMessage})};
+}
 function transactionRows() {
-  const orderRows=dashboardOrders().flatMap(order => {
-    const rows = [];
-    if (isCommissionOrder(order)) { if (commissionReceived(order)) rows.push({ date: order.commissionReceivedDate || order.orderDate || order.serviceDate, kind:'平台返佣', amount:commissionReceived(order), party:order.commissionPlatform||order.supplier, note:`佣金到账 · ${order.confirmation||orderCode(order)}`, order }); if (directCost(order)) rows.push({ date: order.orderDate || order.serviceDate, kind:'直接费用', amount:-directCost(order), party:order.supplier, note:'返佣订单直接费用', order }); }
-    else { if (order.received) rows.push({ date: order.orderDate || order.serviceDate, kind:'收款', amount:Number(order.received), party:order.customer, note:'订单收款', order }); if (order.cost) rows.push({ date: order.orderDate || order.serviceDate, kind:'成本付款', amount:-Number(order.cost), party:order.supplier, note:'供应商结算', order }); }
-    return rows;
-  });
+  const orderRows=ledgerCore.orderCashRows({orders,ledgerTransactions,ledgerAvailable,dataMode:ledgerDataMode});
   const otherRows=otherIncomes.map(item=>{const linked=incomeOrderIds(item).map(id=>orders.find(order=>order.id===id)).filter(Boolean);return [{date:item.date,kind:'其它收入',amount:Number(item.amount||0),party:item.payer||item.name,note:linked.length?`关联 ${linked.map(order=>orderCode(order)).join('、')}`:'未关联订单',order:{id:item.id}} , item.expense?{date:item.date,kind:'其它支出',amount:-Number(item.expense),party:item.payee||item.name,note:'其它收入支出',order:{id:item.id}}:null].filter(Boolean)}).flat();
   return [...orderRows,...otherRows].sort((a,b) => (b.date || '').localeCompare(a.date || ''));
 }
 function sums(list) { return list.reduce((acc, order) => ({ gmv:acc.gmv + Number(order.gmv), cost:acc.cost + Number(order.cost), profit:acc.profit + profit(order), received:acc.received + Number(order.received) }), {gmv:0,cost:0,profit:0,received:0}); }
 
-// Keep the ledger on the same basis as the split payment fields. The legacy
-// renderer above is retained for compatibility, then replaced here so partial
-// supplier payments never appear as a full cost payment.
-const ledgerSnapshotKinds=new Set(['customer_receipt','supplier_payment','commission_receipt','direct_cost']);
-function orderLedgerSnapshot(order){
-  const rows=[];
-  if(isCommissionOrder(order)){
-    if(commissionReceived(order)>0)rows.push({date:order.commissionReceivedDate||order.orderDate||order.serviceDate,kind:'平台返佣',amount:commissionReceived(order),party:order.commissionPlatform||order.supplier,note:`当前已收返佣 · ${order.confirmation||orderCode(order)}`,order});
-    if(directCost(order)>0)rows.push({date:order.orderDate||order.serviceDate,kind:'直接费用',amount:-directCost(order),party:order.supplier,note:'已登记直接费用',order});
-  }else{
-    if(Number(order.received||0)>0)rows.push({date:order.orderDate||order.serviceDate,kind:'收款',amount:Number(order.received),party:order.customer,note:`当前客户实收 · ${order.confirmation||orderCode(order)}`,order});
-    if(supplierPaid(order)>0)rows.push({date:order.orderDate||order.serviceDate,kind:'成本付款',amount:-supplierPaid(order),party:order.supplier,note:`当前已付供应商 · ${order.confirmation||orderCode(order)}`,order});
-  }
-  return rows;
-}
-function transactionRowsWithSplit(){
-  const kindLabels={customer_receipt:'收款',supplier_payment:'成本付款',commission_receipt:'平台返佣',refund:'退款',direct_cost:'直接费用'};
-  const orderRows=dashboardOrders().flatMap(order=>{
-    const snapshot=orderLedgerSnapshot(order);
-    if(!ledgerAvailable)return snapshot;
-    const extras=ledgerTransactions.filter(item=>item.orderId===order.id&&!ledgerSnapshotKinds.has(item.kind)).map(item=>({date:item.date,kind:kindLabels[item.kind]||item.kind,amount:item.amount,party:item.kind==='refund'?order.customer:order.supplier,note:item.note||kindLabels[item.kind]||'资金流水',order}));
-    return [...snapshot,...extras];
-  });
-  const otherRows=otherIncomes.map(item=>{const linked=incomeOrderIds(item).map(id=>orders.find(order=>order.id===id)).filter(Boolean);return [{date:item.date,kind:'其它收入',amount:Number(item.amount||0),party:item.payer||item.name,note:linked.length?`关联 ${linked.map(order=>orderCode(order)).join('、')}`:'未关联订单',order:{id:item.id}},item.expense?{date:item.date,kind:'其它支出',amount:-Number(item.expense),party:item.payee||item.name,note:'其它收入支出',order:{id:item.id}}:null].filter(Boolean)}).flat();
-  return [...orderRows,...otherRows].sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-}
-transactionRows = transactionRowsWithSplit;
-
 function renderDashboard() {
   placeReceivableAgingPanel(); syncDashboardMonthPicker();
-  const data = dashboardOrders(); const total = sums(data);
-  const incomeData = dashboardOtherIncomes(); const otherNet = incomeData.reduce((sum,item)=>sum+otherIncomeNet(item),0); const combinedNet = total.profit+otherNet;
+  const currentWindow=dashboardPeriodWindow(),snapshot = dashboardSnapshot(currentWindow);
+  const data = snapshot.orders; const total = sums(data);
+  const incomeData = snapshot.incomes; const otherNet = snapshot.otherNet; const combinedNet = snapshot.net;
   const hotels = data.filter(o => o.type === 'hotel'); const flights = data.filter(o => o.type === 'flight');
   const period=byId('periodSelect').value; const selectedMonth=byId('periodMonth').value; const periodLabel=period==='all'?'全部数据':period==='current'?'本月':selectedMonth?`${selectedMonth.slice(0,4)}年${Number(selectedMonth.slice(5,7))}月`:'指定月份';
   byId('heroPeriodLabel').textContent=`${periodLabel}综合净收益`;
   byId('heroGmv').textContent = compactCurrency(combinedNet);
-  byId('heroMeta').textContent = `订单业务利润 ${compactCurrency(total.profit)} · 其它收入净额 ${compactCurrency(otherNet)} · ${data.length} 笔订单 / ${incomeData.length} 笔其它收入`;
-  byId('heroMargin').textContent = total.gmv ? `${(total.profit / total.gmv * 100).toFixed(1)}%` : '—';
+  byId('heroMeta').textContent = `订单业务利润 ${compactCurrency(snapshot.orderProfit)} · 其它收入净额 ${compactCurrency(otherNet)} · ${data.length} 笔订单 / ${incomeData.length} 笔其它收入`;
+  byId('heroMargin').textContent = total.gmv ? `${(snapshot.orderProfit / total.gmv * 100).toFixed(1)}%` : '—';
   const hotelGmv=sums(hotels).gmv,hotelRoomNights=hotels.reduce((n,o)=>n+roomNights(o),0); byId('hotelOrders').textContent = hotels.length; byId('hotelOrderHint').textContent = `${compactCurrency(hotelGmv)} GMV`;
   byId('roomNights').textContent = hotelRoomNights; byId('roomNightAvgGmv').textContent=hotelRoomNights?`平均每晚 GMV ¥${(hotelGmv/hotelRoomNights).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}`:'平均每晚 GMV —';
   byId('flightOrders').textContent = flights.length; byId('flightOrderHint').textContent = `${compactCurrency(sums(flights).gmv)} GMV`;
   byId('ticketCount').textContent = flights.reduce((n,o)=>n+Number(o.tickets||0),0);
-  const outstanding = data.filter(customerReceivable); const due = outstanding.reduce((n,o)=>n+Math.max(0,o.gmv-o.received),0); const payable = data.filter(supplierPayable); const payableDue=payable.reduce((n,o)=>n+Math.max(0,Number(o.cost||0)-supplierPaid(o)),0); const commissionDue=data.filter(isCommissionOrder).reduce((n,o)=>n+commissionOutstanding(o),0); const commissionOrders=data.filter(o=>isCommissionOrder(o)&&commissionOutstanding(o)>0).length;
-  byId('receivable').textContent = compactCurrency(due); byId('receivableHint').textContent = `${outstanding.length} 笔需跟进`; byId('payable').textContent=compactCurrency(payableDue); byId('payableHint').textContent=`${payable.length} 笔需跟进`; byId('commissionReceivable').textContent=compactCurrency(commissionDue); byId('commissionReceivableHint').textContent=`${commissionOrders} 笔待到账`;
-  renderDashboardComparisons(); renderTrend(); renderQueue(); renderRankingResponsive(); renderBookerRanking(); renderRecentLedger(); renderPaymentPlatformDistribution(); renderCityDistribution(); renderReceivableAging(); renderProfitWaterfallResponsive();
+  byId('receivable').textContent = compactCurrency(snapshot.receivable); byId('receivableHint').textContent = `${snapshot.receivableOrders.length} 笔需跟进`; byId('payable').textContent=compactCurrency(snapshot.payable); byId('payableHint').textContent=`${snapshot.payableOrders.length} 笔需跟进`; byId('commissionReceivable').textContent=compactCurrency(snapshot.commission); byId('commissionReceivableHint').textContent=`${snapshot.commissionOrders.filter(order=>commissionOutstanding(order)>0).length} 笔待到账`;
+  renderDashboardComparisons(snapshot,currentWindow); renderTrend(); renderQueue(); renderRankingResponsive(); renderBookerRanking(); renderRecentLedger(); renderPaymentPlatformDistribution(); renderCityDistribution(); renderReceivableAging(); renderProfitWaterfallResponsive();
 }
-function legacyRenderTrend() {
-  const monthly = {};
-  dashboardOrders().forEach(o => { const key=(o[dashboardDateField] || '').slice(0,7) || '—'; monthly[key] ||= {gmv:0,profit:0}; monthly[key].gmv += Number(o.gmv); monthly[key].profit += profit(o); });
-  const items=Object.entries(monthly).sort(([a],[b])=>a.localeCompare(b)).slice(-6); const max=Math.max(...items.map(([,v])=>v.gmv),1);
-  byId('trendChart').innerHTML=items.map(([month,v],index)=>{const [year,monthNumber]=month.split('-');const label=year&&monthNumber?`${year}年${Number(monthNumber)}月`:month;const gmvHeight=Math.max(4,v.gmv/max*100),profitHeight=Math.max(3,v.profit/max*100);return `<div class="bar-col" data-month="${label}" style="--bar-delay:${index*70}ms"><div class="bar-tooltip"><b>${label}</b><span>GMV ${compactCurrency(v.gmv)}</span><span>利润 ${compactCurrency(v.profit)}</span></div><div class="bar-pair"><span class="bar gmv" title="GMV ${compactCurrency(v.gmv)}" style="height:${gmvHeight}%"></span><span class="bar profit" title="利润 ${compactCurrency(v.profit)}" style="height:${profitHeight}%"></span></div><div class="bar-values"><span>${compactCurrency(v.gmv)}</span><span>${compactCurrency(v.profit)}</span></div></div>`}).join('') || '<div class="empty-state">暂无趋势数据</div>';
-}
+function renderDashboardCharts(){renderTrend();renderRankingResponsive();renderProfitWaterfallResponsive();}
 function renderQueue() {
   const issues=issueEntries().slice(0,5); byId('issueCount').textContent=issueEntries().length;
   byId('actionQueue').innerHTML=issues.length?issues.map(({order,issue})=>`<button class="action-row" data-detail="${escapeHtml(order.id)}"><span class="badge ${issue.includes('待收')?'warn':''}">${escapeHtml(typeName(order))}</span><span><p>${escapeHtml(issue)}</p><small>${escapeHtml(orderCode(order))} · ${escapeHtml(order.customer||'')}</small></span></button>`).join(''):'<div class="empty-state">暂无待处理事项</div>';
-}
-function legacyRenderRanking() {
-  const ranked=Object.values(orders.filter(o=>o.type==='hotel').reduce((map,o)=>{(map[o.supplier] ||= 0);map[o.supplier]+=Number(o.gmv);return map},{})).length;
-  const list=Object.entries(dashboardOrders().filter(o=>o.type==='hotel').reduce((map,o)=>{map[o.supplier]=(map[o.supplier]||0)+Number(o.gmv);return map},{})).sort((a,b)=>b[1]-a[1]).slice(0,10);
-  const max=list[0]?.[1]||1; byId('hotelRanking').innerHTML=list.map(([name,amount],i)=>`<div class="rank-row"><b>0${i+1}</b><div><span class="rank-name">${escapeHtml(name)}</span><div class="rank-line"><span style="width:${amount/max*100}%"></span></div></div><strong>${compactCurrency(amount)}</strong></div>`).join('') || '<div class="empty-state">暂无酒店订单</div>';
 }
 function renderBookerRanking() {
   const bookerMap=dashboardOrders().reduce((map,order)=>{const name=String(order.booker||'未填写').trim()||'未填写';const item=map[name]||{gmv:0,orders:0};item.gmv+=Number(order.gmv||0);item.orders+=1;map[name]=item;return map},{});
   const list=Object.entries(bookerMap).sort((a,b)=>b[1].gmv-a[1].gmv).slice(0,10);const max=list[0]?.[1].gmv||1;
   byId('bookerRanking').innerHTML=list.map(([name,item],i)=>`<div class="rank-row booker-rank-row"><b>${String(i+1).padStart(2,'0')}</b><div><span class="rank-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span><div class="rank-line"><span style="width:${item.gmv/max*100}%"></span></div><small class="rank-sub">${item.orders} 笔订单</small></div><strong>${compactCurrency(item.gmv)}</strong></div>`).join('')||'<div class="empty-state">暂无预订人数据</div>';
 }
-function legacyRenderPaymentPlatformDistribution() {
-  const platformMap=dashboardOrders().reduce((map,order)=>{const platform=platformName(order);map[platform]=(map[platform]||0)+Number(order.gmv||0);return map},{});
-  const sorted=Object.entries(platformMap).sort((a,b)=>b[1]-a[1]);const total=sorted.reduce((sum,[,value])=>sum+value,0);const top=sorted.slice(0,7);const rest=sorted.slice(7).reduce((sum,[,value])=>sum+value,0);if(rest>0)top.push(['其他',rest]);
-  const colors=['#1f5b4e','#bd843b','#6d9b8d','#d6b47a','#8b6d4b','#47796f','#b6c9c0','#d8d1c4'];let cursor=0;const stops=top.map(([name,value],index)=>{const start=cursor;cursor+=total?value/total*360:0;return `${colors[index%colors.length]} ${start}deg ${cursor}deg`;});
-  byId('platformTotal').textContent=compactCurrency(total);byId('platformDonut').style.background=top.length?`conic-gradient(${stops.join(',')})`:'conic-gradient(#ded7c7 0deg 360deg)';byId('platformLegend').innerHTML=top.map(([name,value],index)=>{const share=total?Math.round(value/total*100):0;return `<div class="city-legend-row" title="${escapeHtml(name)} · ${compactCurrency(value)}" style="--legend-delay:${index*65}ms;--city-share:${share}%;color:${colors[index%colors.length]}"><i style="background:${colors[index%colors.length]}"></i><span>${escapeHtml(name)}</span><b>${share}%</b></div>`}).join('')||'<div class="empty-state">暂无付款平台数据</div>';
+function renderRecentLedger() {
+  const status=ledgerModeStatus();
+  if(status.mode==='error'){byId('recentLedger').innerHTML='<div class="empty-state">资金流水加载失败，暂无法显示现金流水；未使用订单快照替代。</div>';return;}
+  const notice=status.notice?`<div class="mini-ledger-notice">${escapeHtml(status.notice)}</div>`:'';
+  byId('recentLedger').innerHTML=notice+(transactionRows().slice(0,4).map(row=>`<div class="mini-ledger-row"><div><p>${escapeHtml(row.kind)} · ${escapeHtml(row.party||'')}</p><small>${dateFmt(row.date)} · ${escapeHtml(row.order.id)}</small></div><strong class="amount ${row.amount>=0?'income':'expense'}">${row.amount>=0?'+':'−'}${compactCurrency(Math.abs(row.amount))}</strong></div>`).join('') || '<div class="empty-state">暂无资金流水</div>');
 }
-function legacyRenderCityDistribution() {
-  const cityMap=dashboardOrders().reduce((map,order)=>{const city=String(order.location||'未填写').trim()||'未填写';map[city]=(map[city]||0)+Number(order.gmv||0);return map},{});
-  const sorted=Object.entries(cityMap).sort((a,b)=>b[1]-a[1]);const total=sorted.reduce((n,[,value])=>n+value,0);const top=sorted.slice(0,7);const rest=sorted.slice(7).reduce((n,[,value])=>n+value,0);if(rest>0)top.push(['其他',rest]);const colors=['#1f5b4e','#bd843b','#6d9b8d','#d6b47a','#8b6d4b','#47796f','#b6c9c0','#d8d1c4'];let cursor=0;const stops=top.map(([city,value],index)=>{const start=cursor;cursor+=total?value/total*360:0;return `${colors[index%colors.length]} ${start}deg ${cursor}deg`;});byId('cityTotal').textContent=compactCurrency(total);byId('cityDonut').style.background=top.length?`conic-gradient(${stops.join(',')})`:'conic-gradient(#ded7c7 0deg 360deg)';byId('cityLegend').innerHTML=top.map(([city,value],index)=>{const share=total?Math.round(value/total*100):0;return `<div class="city-legend-row" title="${escapeHtml(city)} · ${compactCurrency(value)}" style="--legend-delay:${index*65}ms;--city-share:${share}%;color:${colors[index%colors.length]}"><i style="background:${colors[index%colors.length]}"></i><span>${escapeHtml(city)}</span><b>${share}%</b></div>`}).join('')||'<div class="empty-state">暂无城市数据</div>';
-}
-function renderRecentLedger() { byId('recentLedger').innerHTML=transactionRows().slice(0,4).map(row=>`<div class="mini-ledger-row"><div><p>${escapeHtml(row.kind)} · ${escapeHtml(row.party||'')}</p><small>${dateFmt(row.date)} · ${escapeHtml(row.order.id)}</small></div><strong class="amount ${row.amount>=0?'income':'expense'}">${row.amount>=0?'+':'−'}${compactCurrency(Math.abs(row.amount))}</strong></div>`).join('') || '<div class="empty-state">暂无资金流水</div>'; }
 
 const dashboardCharts=new Map();
 let dashboardResizeTimer=null;
+let dashboardChartLoadInFlight=false;
 const dashboardColor=token=>getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-function legacyDashboardChart(id){
-  const el=byId(id);if(!el||!globalThis.echarts)return null;
-  const chart=globalThis.echarts.getInstanceByDom(el)||globalThis.echarts.init(el);dashboardCharts.set(id,chart);return chart;
-}
 function disposeDashboardChart(id){const chart=dashboardCharts.get(id)||byId(id)&&globalThis.echarts?.getInstanceByDom(byId(id));if(chart){chart.dispose();dashboardCharts.delete(id);}}
 function disposeDashboardCharts(){[...dashboardCharts.keys()].forEach(disposeDashboardChart);}
+function ensureDashboardCharts(){
+  if(!currentUser||activeView!=='dashboard'||globalThis.echarts)return;
+  if(dashboardChartLoadInFlight)return;
+  dashboardChartLoadInFlight=true;
+  const userId=sessionUserId(),epoch=sessionEpoch;
+  ensureVendor('echarts').then(()=>{
+    dashboardChartLoadInFlight=false;
+    if(!isSessionCurrent(userId,epoch)||activeView!=='dashboard')return;
+    renderDashboardCharts();
+  }).catch(error=>{dashboardChartLoadInFlight=false;console.warn('图表组件加载失败',error.message);});
+}
 function resizeDashboardCharts(){dashboardCharts.forEach(chart=>chart.resize());}
 window.addEventListener('resize',()=>{clearTimeout(dashboardResizeTimer);dashboardResizeTimer=setTimeout(resizeDashboardCharts,150);},{passive:true});
 const dashboardShowViewBase=showView;
-showView=function(view){if(view!=='dashboard')disposeDashboardCharts();dashboardShowViewBase(view);if(view==='dashboard'){renderDashboard();requestAnimationFrame(resizeDashboardCharts);}};
+showView=function(view){
+  if(view!=='dashboard')disposeDashboardCharts();
+  dashboardShowViewBase(view);
+  if(view==='dashboard'){
+    // 调度器刚做过完整渲染时图表已重建；同数据重进只补画图表，避免再次全量 renderDashboard。
+    if(globalThis.echarts&&!dashboardCharts.size)renderDashboardCharts();
+    requestAnimationFrame(resizeDashboardCharts);
+  }
+};
 function resolveDashboardColors(value){if(Array.isArray(value))return value.map(resolveDashboardColors);if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([key,item])=>[key,resolveDashboardColors(item)]));if(typeof value==='string'&&value.startsWith('var(')){const token=value.slice(4,-1).trim();return dashboardColor(token)||value;}return value;}
 function dashboardChart(id){const el=byId(id);if(!el||!globalThis.echarts)return null;const chart=globalThis.echarts.getInstanceByDom(el)||globalThis.echarts.init(el);if(!chart.__dashboardColorPatch){const setOption=chart.setOption.bind(chart);chart.setOption=(option,...args)=>setOption(resolveDashboardColors(option),...args);chart.__dashboardColorPatch=true;}dashboardCharts.set(id,chart);return chart;}
 function monthLabel(key){const [year,monthNumber]=String(key||'').split('-');return year&&monthNumber?`${year}-${monthNumber}`:key||'—';}
@@ -1142,10 +1304,8 @@ function renderDistributionBars(selector,map,totalLabel,limit=5){const wrap=docu
 function renderPaymentPlatformDistribution(){const platformMap=dashboardOrders().reduce((map,order)=>{const platform=platformName(order);map[platform]=(map[platform]||0)+Number(order.gmv||0);return map},{});renderDistributionBars('.platform-panel .city-chart-wrap',platformMap,'平台 GMV');}
 function renderCityDistribution(){const cityMap=dashboardOrders().reduce((map,order)=>{const city=String(order.location||'未填写').trim()||'未填写';map[city]=(map[city]||0)+Number(order.gmv||0);return map},{});renderDistributionBars('#dashboardView .city-panel:not(.platform-panel) .city-chart-wrap',cityMap,'城市 GMV',10);}
 function placeReceivableAgingPanel(){const aging=byId('receivableAgingPanel'),grid=document.querySelector('#dashboardView .dashboard-grid');if(aging&&grid&&aging.previousElementSibling!==grid)grid.after(aging);}
-function renderReceivableAging(){const panel=byId('receivableAging'),data=dashboardOrders(),receivable=receivableOrdersForWindow(dashboardPeriodWindow()),buckets=[{label:'0–30天',amount:0},{label:'31–60天',amount:0},{label:'61–90天',amount:0},{label:'90天以上',amount:0}];if(!data.length){panel.innerHTML='<div class="chart-empty">本月暂无订单</div>';return;}receivable.forEach(order=>{const date=new Date(`${order.serviceDate||order.orderDate}T00:00:00`),days=Math.max(0,Math.floor((new Date(`${today}T00:00:00`)-date)/86400000)),index=days<=30?0:days<=60?1:days<=90?2:3;buckets[index].amount+=Math.max(0,Number(order.gmv||0)-Number(order.received||0));});const total=buckets.reduce((sum,bucket)=>sum+bucket.amount,0);panel.innerHTML=buckets.map((bucket,index)=>`<div class="aging-row ${index>=2?'is-late':''}"><span class="aging-label">${bucket.label}</span><span class="aging-track"><span class="aging-fill" style="width:${total?bucket.amount/total*100:0}%"></span></span><span class="aging-amount">${compactCurrency(bucket.amount)}</span></div>`).join('');}
 function renderProfitWaterfall(){const el=byId('profitWaterfall');if(!el)return;const snapshot=dashboardSnapshot(dashboardPeriodWindow()),hasData=snapshot.orders.length||snapshot.incomes.length;if(!hasData){disposeDashboardChart('profitWaterfall');el.innerHTML='<div class="chart-empty">本月暂无数据</div>';return;}const segments=[{name:'订单收入',value:snapshot.orderRevenue},{name:'供应商成本',value:-snapshot.supplierCost},{name:'直接费用',value:-snapshot.directCost},{name:'其它收入净额',value:snapshot.otherNet}];let running=0;const base=[],height=[];segments.forEach(segment=>{const next=running+segment.value;base.push(Math.min(running,next));height.push({value:Math.abs(segment.value),itemStyle:{color:segment.value>=0?'var(--green)':'var(--red)'}});running=next;});base.push(0);height.push({value:Math.abs(snapshot.net),itemStyle:{color:'var(--gold)'}});const labels=[...segments.map(segment=>segment.name),'综合净收益'];const chart=dashboardChart('profitWaterfall');if(!chart){el.innerHTML='<div class="chart-empty">图表组件未加载</div>';return;}chart.setOption({animation:true,tooltip:{trigger:'axis',axisPointer:{type:'shadow'},formatter:params=>{const index=params[0]?.dataIndex;const value=index===labels.length-1?snapshot.net:segments[index]?.value||0;return `${labels[index]}<br/>${value<0?'−':'+'}${compactCurrency(Math.abs(value))}`;}},grid:{left:48,right:18,top:24,bottom:56},xAxis:{type:'category',data:labels,axisLabel:{interval:0,rotate:labels.length>4?18:0,fontSize:10}},yAxis:{type:'value',axisLabel:{formatter:value=>compactCurrency(value),fontSize:10}},series:[{type:'bar',stack:'total',itemStyle:{color:'transparent'},emphasis:{itemStyle:{color:'transparent'}},data:base},{type:'bar',stack:'total',barMaxWidth:38,data:height}]},{notMerge:false});}
-const legacyRenderReceivableAging=renderReceivableAging;
-renderReceivableAging=function renderReceivableAgingWithFutureBucket(){const panel=byId('receivableAging'),receivable=receivableOrdersForWindow(dashboardPeriodWindow()),buckets=[{label:'未到入住日',amount:0},{label:'0–30天',amount:0},{label:'31–60天',amount:0},{label:'61–90天',amount:0},{label:'90天以上',amount:0}];if(!receivable.length){panel.innerHTML='<div class="chart-empty">当前筛选没有待收款订单</div>';return;}receivable.forEach(order=>{const date=new Date(`${order.serviceDate||order.orderDate}T00:00:00`),days=Math.floor((new Date(`${today}T00:00:00`)-date)/86400000),index=days<0?0:days<=30?1:days<=60?2:days<=90?3:4;buckets[index].amount+=Math.max(0,Number(order.gmv||0)-Number(order.received||0));});const total=buckets.reduce((sum,bucket)=>sum+bucket.amount,0);panel.innerHTML=buckets.map((bucket,index)=>`<div class="aging-row ${index>=3?'is-late':''}"><span class="aging-label">${bucket.label}</span><span class="aging-track"><span class="aging-fill" style="width:${total?bucket.amount/total*100:0}%"></span></span><span class="aging-amount">${compactCurrency(bucket.amount)}</span></div>`).join('');};
+function renderReceivableAging(){const panel=byId('receivableAging'),receivable=receivableOrdersForWindow(dashboardPeriodWindow()),buckets=[{label:'未到入住日',amount:0},{label:'0–30天',amount:0},{label:'31–60天',amount:0},{label:'61–90天',amount:0},{label:'90天以上',amount:0}];if(!receivable.length){panel.innerHTML='<div class="chart-empty">当前筛选没有待收款订单</div>';return;}receivable.forEach(order=>{const date=new Date(`${order.serviceDate||order.orderDate}T00:00:00`),days=Math.floor((new Date(`${chinaToday()}T00:00:00`)-date)/86400000),index=days<0?0:days<=30?1:days<=60?2:days<=90?3:4;buckets[index].amount+=Math.max(0,Number(order.gmv||0)-Number(order.received||0));});const total=buckets.reduce((sum,bucket)=>sum+bucket.amount,0);panel.innerHTML=buckets.map((bucket,index)=>`<div class="aging-row ${index>=3?'is-late':''}"><span class="aging-label">${bucket.label}</span><span class="aging-track"><span class="aging-fill" style="width:${total?bucket.amount/total*100:0}%"></span></span><span class="aging-amount">${compactCurrency(bucket.amount)}</span></div>`).join('');}
 function hotelPerformanceRows(){const map=dashboardOrders().filter(order=>order.type==='hotel').reduce((result,order)=>{const name=String(order.supplier||'未填写').trim()||'未填写';const item=result[name]||{supplier:name,gmv:0,profit:0,roomNights:0,orders:0};item.gmv+=Number(order.gmv||0);item.profit+=profit(order);item.roomNights+=roomNights(order);item.orders+=1;result[name]=item;return result},{});return Object.values(map).sort((a,b)=>b.gmv-a.gmv).slice(0,15);}
 function openSupplierDrill(supplier){dashboardDrillFilter='';activeType='hotel';statusFilter='all';paymentFilter='all';supplierPaymentFilter='all';invoiceFilter='all';searchTerm='';locationFilter='';supplierFilter=supplier;dateField=dashboardDateField;const window=dashboardPeriodWindow();dateStart=window?.start||'';dateEnd=window?.end||'';byId('typeSelect').value='hotel';updateStatusOptions();byId('dateField').value=dateField;byId('dateStart').value=dateStart;byId('dateEnd').value=dateEnd;byId('supplierFilter').value=supplier;byId('paymentFilter').value='all';byId('supplierPaymentFilter').value='all';byId('invoiceFilter').value='all';byId('orderSearch').value='';showView('orders');renderOrders();const banner=byId('ordersDrillBanner');if(banner){banner.innerHTML=`已从酒店经营排名下钻：${escapeHtml(supplier)}（${filteredOrders().length} 笔） <button class="text-button" type="button" data-clear-dashboard-drill>清除下钻</button>`;banner.hidden=false;}}
 function renderRanking(){const panel=document.querySelector('.rank-panel:not(.booker-panel)');if(panel)panel.hidden=true;const el=byId('hotelBubbleChart');if(!el)return;const rows=hotelPerformanceRows();if(!rows.length){disposeDashboardChart('hotelBubbleChart');el.innerHTML='<div class="chart-empty">暂无酒店数据</div>';return;}if(rows.length<3){disposeDashboardChart('hotelBubbleChart');const max=rows[0]?.gmv||1;el.innerHTML=`<div class="ranking bubble-fallback">${rows.map((row,index)=>`<div class="rank-row"><b>${String(index+1).padStart(2,'0')}</b><div><span class="rank-name">${escapeHtml(row.supplier)}</span><div class="rank-line"><span style="width:${row.gmv/max*100}%"></span></div></div><strong>${compactCurrency(row.gmv)}</strong></div>`).join('')}</div>`;return;}const chart=dashboardChart('hotelBubbleChart');if(!chart){el.innerHTML='<div class="chart-empty">图表组件未加载</div>';return;}const data=rows.map(row=>({name:row.supplier,value:[row.gmv,row.gmv?(row.profit/row.gmv*100):0,Math.max(row.roomNights,1),row.orders]}));chart.setOption({animation:true,tooltip:{formatter:params=>{const row=rows.find(item=>item.supplier===params.data.name);return `${escapeHtml(row.supplier)}<br/>GMV ${compactCurrency(row.gmv)}<br/>利润率 ${row.gmv?(row.profit/row.gmv*100).toFixed(1):'0.0'}%<br/>房晚 ${row.roomNights}<br/>订单 ${row.orders}`;}},grid:{left:50,right:26,top:22,bottom:42},xAxis:{type:'value',name:'GMV',axisLabel:{formatter:value=>compactCurrency(value),fontSize:10}},yAxis:{type:'value',name:'利润率',axisLabel:{formatter:value=>`${value}%`,fontSize:10}},series:[{type:'scatter',data,symbolSize:value=>Math.max(18,Math.min(68,Math.sqrt(value[2])*14)),itemStyle:{color:'var(--gold)',opacity:.82},emphasis:{itemStyle:{color:'var(--ink-2)',opacity:1}}}]},{notMerge:false});chart.off('click');chart.on('click',params=>{if(params.data?.name)openSupplierDrill(params.data.name);});}
@@ -1164,106 +1324,84 @@ function renderHotelPortfolio(){
 renderRanking=renderHotelPortfolio;
 function renderRankingResponsive(){if(window.innerWidth<=720){const panel=byId('hotelBubblePanel');if(panel)panel.hidden=true;return;}renderRanking();}
 function renderProfitWaterfallResponsive(){if(window.innerWidth<=720){disposeDashboardChart('profitWaterfall');return;}renderProfitWaterfall();}
-function decorateCommissionPlatformLabels(pageList) {
-  const rows=[...byId('orderTable').querySelectorAll('tr[data-detail]')];
-  const cards=[...byId('mobileOrderList').querySelectorAll('article[data-detail]')];
-  pageList.forEach((order,index)=>{
-    if(!isCommissionOrder(order))return;
-    const label=document.createElement('small');
-    label.className='payment-platform';
-    label.textContent=`返佣平台：${platformName(order)}`;
-    rows[index]?.querySelector('.settlement-badge')?.before(label);
-    const mobileMeta=cards[index]?.querySelector('.mobile-order-money > div:last-child');
-    if(mobileMeta)mobileMeta.insertBefore(label.cloneNode(true),mobileMeta.firstChild);
+const compactOrderLayoutQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 720px)') : null;
+let compactOrderLayout = compactOrderLayoutQuery ? compactOrderLayoutQuery.matches : window.innerWidth <= 720;
+if (compactOrderLayoutQuery?.addEventListener) {
+  compactOrderLayoutQuery.addEventListener('change', event => {
+    compactOrderLayout = event.matches;
+    if (activeView === 'orders') renderOrders();
+    else viewRender.invalidate();
   });
 }
-function decorateGmvCostLabels(pageList) {
-  const rows=[...byId('orderTable').querySelectorAll('tr[data-detail]')];
-  const cards=[...byId('mobileOrderList').querySelectorAll('article[data-detail]')];
-  pageList.forEach((order,index)=>{
-    const cell=rows[index]?.cells[8];
-    if(cell){
-      cell.classList.add('gmv-cell');
-      const label=document.createElement('small');
-      label.className='gmv-cost';
-      label.textContent=orderCostText(order);
-      cell.append(label);
-    }
-    const mobileGmv=cards[index]?.querySelector('.mobile-order-money > div:first-child');
-    if(mobileGmv){
-      const label=document.createElement('small');
-      label.className='gmv-cost';
-      label.textContent=orderCostText(order);
-      mobileGmv.append(label);
-    }
-  });
+function desktopOrderRow(order) {
+  const esc = escapeHtml;
+  const isHotel = order.type === 'hotel';
+  const commission = isCommissionOrder(order);
+  const failed = isFailedOrder(order);
+  const issue = paymentIssue(order);
+  const paymentValue = payment(order);
+  const profitValue = profit(order);
+  const invoiceState = invoiceStatus(order);
+  const nonRefundable = order.cancelPolicy === 'non_refundable';
+  const orderId = esc(order.id);
+  const actionButtons = `<div class="order-actions"><button class="button quiet" data-open-order="${orderId}">查看</button><button class="button quiet danger" data-delete-order="${orderId}">删除</button></div>`;
+  const paymentContent = commission
+    ? `<span class="status ${esc(paymentValue)}">${esc(paymentText(order))}</span><small class="payment-platform">${esc(commissionStatusText(order))}</small><small class="payment-platform">返佣平台：${esc(platformName(order))}</small><small class="settlement-badge">${esc(settlementText(order))}</small>`
+    : `<span class="status ${esc(paymentValue)}">${esc(paymentText(order))}</span><small class="payment-platform">${esc(order.paymentPlatform||'未填付款方式')}</small><small class="settlement-badge">${esc(settlementText(order))}</small>`;
+  return `<tr class="clickable${issue?' unpaid-order':''}${failed?' cancelled-order':''}${nonRefundable?' non-refundable-order':''}" data-detail="${orderId}"><td><span class="order-code">${esc(orderCode(order))}</span><small class="order-status${failed?' cancelled':''}">${esc(statusText(order))}</small>${commission?'':`<small class="payment-platform">供应商：${esc(supplierPaymentText(order))}</small>`}${nonRefundable?'<small class="non-refundable-badge">不可取消</small>':''}</td><td>${dateFmt(order.orderDate||order.serviceDate)}</td><td>${dateFmt(order.serviceDate)}</td><td class="entity-cell"><strong>${esc(order.customer||'')}</strong><small>${esc(order.booker||'—')}</small></td><td>${esc(order.location||'—')}</td><td class="entity-cell"><strong>${esc(order.supplier||'')}</strong><small>${esc(typeName(order))}</small></td><td class="entity-cell product-cell"><strong>${esc(order.product||'—')}</strong><small class="confirmation-line">确认号：${esc(order.confirmation||'未填写')}</small></td><td>${isHotel?`${esc(order.rooms||1)} 间 × ${esc(order.nights||0)} 晚`:`${esc(order.tickets||0)} 张`}</td><td class="money gmv-cell">${compactCurrency(order.gmv)}<small class="gmv-cost">${esc(orderCostText(order))}</small></td><td class="money ${profitValue>=0?'profit-positive':'profit-negative'}">${compactCurrency(profitValue)}</td><td><span class="payment-stack">${paymentContent}</span></td><td><span class="status ${invoiceState==='issued'?'paid':invoiceState==='no_invoice'?'invoice-no-invoice':'pending'}">${esc(invoiceText(order))}</span>${invoiceState==='issued'&&order.invoiceCompany?`<small class="invoice-company">${esc(order.invoiceCompany)}</small>`:''}</td><td>${actionButtons}</td></tr>`;
 }
-function moveSupplierPaymentLabels(pageList) {
-  const rows=[...byId('orderTable').querySelectorAll('tr[data-detail]')];
-  pageList.forEach((order,index)=>{
-    if(isCommissionOrder(order))return;
-    const row=rows[index];
-    const paymentCell=row?.cells[10];
-    const orderCell=row?.cells[0];
-    const label=[...(paymentCell?.querySelectorAll('.payment-platform')||[])].find(item=>item.textContent.startsWith('供应商：'));
-    if(label&&orderCell)orderCell.append(label);
-  });
-}
-function wrapPaymentStacks() {
-  const rows=[...byId('orderTable').querySelectorAll('tr[data-detail]')];
-  rows.forEach(row=>{
-    const cell=row.cells[10];
-    if(!cell||cell.querySelector('.payment-stack'))return;
-    const stack=document.createElement('span');
-    stack.className='payment-stack';
-    while(cell.firstChild)stack.append(cell.firstChild);
-    cell.append(stack);
-  });
-}
-function decorateCancelledOrderRows(pageList){
-  const failedIds=new Set(pageList.filter(isFailedOrder).map(order=>String(order.id)));
-  document.querySelectorAll('#orderTable tr[data-detail]').forEach(row=>{
-    if(failedIds.has(row.dataset.detail)){row.classList.add('cancelled-order');row.querySelector('.order-status')?.classList.add('cancelled');}
-  });
-  document.querySelectorAll('#mobileOrderList [data-detail]').forEach(card=>{if(failedIds.has(card.dataset.detail)){card.classList.add('cancelled-order');if(!card.querySelector('.mobile-order-head .status.cancelled'))card.querySelector('.mobile-order-head')?.insertAdjacentHTML('beforeend','<span class="status cancelled">已取消</span>');}});
-}
-function decorateOrderPolicyRows(pageList){
-  const nonRefundableIds=new Set(pageList.filter(order=>order.cancelPolicy==='non_refundable').map(order=>String(order.id)));
-  document.querySelectorAll('#orderTable tr[data-detail]').forEach(row=>{
-    if(nonRefundableIds.has(row.dataset.detail)){
-      row.classList.add('non-refundable-order');
-      const cell=row.cells[0];
-      if(cell&&!cell.querySelector('.non-refundable-badge'))cell.insertAdjacentHTML('beforeend','<small class="non-refundable-badge">不可取消</small>');
-    }
-  });
-  document.querySelectorAll('#mobileOrderList [data-detail]').forEach(card=>{if(nonRefundableIds.has(card.dataset.detail)&&!card.querySelector('.non-refundable-badge'))card.querySelector('.mobile-order-code')?.insertAdjacentHTML('afterend','<small class="non-refundable-badge">不可取消</small>');});
+function mobileOrderCard(order) {
+  const esc = escapeHtml;
+  const isHotel = order.type === 'hotel';
+  const commission = isCommissionOrder(order);
+  const failed = isFailedOrder(order);
+  const issue = paymentIssue(order);
+  const paymentValue = payment(order);
+  const nonRefundable = order.cancelPolicy === 'non_refundable';
+  const orderId = esc(order.id);
+  const paymentMeta = commission
+    ? `<small>客人前台支付 · 平台返佣</small><small>返佣：${esc(commissionStatusText(order))}</small><small>${esc(invoiceText(order))}</small>`
+    : `<small>客户：${esc(paymentText(order))}</small><small>供应商：${esc(supplierPaymentText(order))}${order.paymentPlatform?` · ${esc(order.paymentPlatform)}`:''}</small><small>${esc(invoiceText(order))}</small>`;
+  return `<article class="mobile-order-card${issue?' unpaid-order':''}${failed?' cancelled-order':''}" data-detail="${orderId}"><div class="mobile-order-head"><div><div class="mobile-order-code">${esc(orderCode(order))}</div>${nonRefundable?'<small class="non-refundable-badge">不可取消</small>':''}<div class="mobile-order-title">${esc(order.supplier||'待确认')}</div><div class="mobile-order-subtitle"><span>${esc(order.product||typeName(order))}</span><span class="mobile-order-confirmation">确认号：${esc(order.confirmation||'未填写')}</span><span>客户：${esc(order.customer||'待补客户')}</span></div></div><span class="status ${esc(paymentValue)}">${esc(paymentText(order))}</span>${failed?'<span class="status cancelled">已取消</span>':''}</div><div class="mobile-order-meta"><span>下单日期<b>${dateFmt(order.orderDate||order.serviceDate)}</b></span><span>${isHotel?'入住日期':'出发日期'}<b>${dateFmt(order.serviceDate)}</b></span><span>${isHotel?'房晚':'票数'}<b>${isHotel?roomNights(order):`${esc(order.tickets||0)} 张`}</b></span></div><div class="mobile-order-money"><div><strong>${compactCurrency(order.gmv)}</strong><small>GMV · ${esc(order.location||'—')}</small><small class="gmv-cost">${esc(orderCostText(order))}</small></div><div>${paymentMeta}</div></div><div class="mobile-order-actions"><button class="button quiet" data-open-order="${orderId}">查看详情</button><button class="button quiet danger" data-delete-order="${orderId}">删除订单</button></div></article>`;
 }
 function renderOrdersBase() {
   const list=filteredOrders().sort((a,b)=>((b[dateField] || b.orderDate || b.serviceDate || '')).localeCompare(a[dateField] || a.orderDate || a.serviceDate || ''));
   const pageCount=Math.ceil(list.length/ORDER_PAGE_SIZE); orderPage=Math.min(orderPage,pageCount||1);
   const pageList=list.slice((orderPage-1)*ORDER_PAGE_SIZE,orderPage*ORDER_PAGE_SIZE);
-  byId('orderTable').innerHTML=pageList.map(order=>{const isHotel=order.type==='hotel'; const invoiceState=invoiceStatus(order); const orderId=escapeHtml(order.id); return `<tr class="clickable ${paymentIssue(order)?'unpaid-order':''}" data-detail="${orderId}"><td><span class="order-code">${escapeHtml(orderCode(order))}</span><small class="order-status">${escapeHtml(statusText(order))}</small></td><td>${dateFmt(order.orderDate || order.serviceDate)}</td><td>${dateFmt(order.serviceDate)}</td><td class="entity-cell"><strong>${escapeHtml(order.customer||'')}</strong><small>${escapeHtml(order.booker||'—')}</small></td><td>${escapeHtml(order.location||'—')}</td><td class="entity-cell"><strong>${escapeHtml(order.supplier||'')}</strong><small>${escapeHtml(typeName(order))}</small></td><td class="entity-cell product-cell"><strong>${escapeHtml(order.product||'—')}</strong>${order.confirmation?`<small class="confirmation-line">确认号：${escapeHtml(order.confirmation)}</small>`:''}</td><td>${isHotel?`${escapeHtml(order.rooms||1)} 间 × ${escapeHtml(order.nights||0)} 晚`:`${escapeHtml(order.tickets||0)} 张`}</td><td class="money">${compactCurrency(order.gmv)}</td><td class="money ${profit(order)>=0?'profit-positive':'profit-negative'}">${compactCurrency(profit(order))}</td><td><span class="status ${escapeHtml(payment(order))}">${escapeHtml(paymentText(order))}</span>${isCommissionOrder(order)?`<small class="payment-platform">${escapeHtml(commissionStatusText(order))}</small>`:`<small class="payment-platform">供应商：${escapeHtml(supplierPaymentText(order))}</small><small class="payment-platform">${escapeHtml(order.paymentPlatform||'未填付款方式')}</small>`}<small class="settlement-badge">${escapeHtml(settlementText(order))}</small></td><td><span class="status ${invoiceState==='issued'?'paid':invoiceState==='no_invoice'?'invoice-no-invoice':'pending'}">${escapeHtml(invoiceText(order))}</span>${invoiceState==='issued'&&order.invoiceCompany?`<small class="invoice-company">${escapeHtml(order.invoiceCompany)}</small>`:''}</td><td><button class="arrow" aria-label="查看订单">›</button></td></tr>`}).join('') || '<tr><td colspan="13"><div class="empty-state">未找到订单</div></td></tr>';
-  byId('mobileOrderList').innerHTML=pageList.map(order=>{const isHotel=order.type==='hotel'; const orderId=escapeHtml(order.id); return `<article class="mobile-order-card ${payment(order)==='unpaid'?'unpaid-order':''}" data-detail="${orderId}"><div class="mobile-order-head"><div><div class="mobile-order-code">${escapeHtml(orderCode(order))}</div><div class="mobile-order-title">${escapeHtml(order.supplier||'待确认')}</div><div class="mobile-order-subtitle"><span>${escapeHtml(order.product||typeName(order))}</span>${order.confirmation?`<span class="mobile-order-confirmation">确认号：${escapeHtml(order.confirmation)}</span>`:''}<span>客户：${escapeHtml(order.customer||'待补客户')}</span></div></div><span class="status ${escapeHtml(payment(order))}">${escapeHtml(paymentText(order))}</span></div><div class="mobile-order-meta"><span>下单日期<b>${dateFmt(order.orderDate||order.serviceDate)}</b></span><span>${isHotel?'入住日期':'出发日期'}<b>${dateFmt(order.serviceDate)}</b></span><span>${isHotel?'房晚':'票数'}<b>${isHotel?roomNights(order):`${escapeHtml(order.tickets||0)} 张`}</b></span></div><div class="mobile-order-money"><div><strong>${compactCurrency(order.gmv)}</strong><small>GMV · ${escapeHtml(order.location||'—')}</small></div><div><small>${isCommissionOrder(order)?`${escapeHtml(settlementText(order))} · 佣金 ${compactCurrency(commissionReceived(order))}`:escapeHtml(order.paymentPlatform||'未填付款平台')}</small><small>${escapeHtml(invoiceText(order))}</small></div></div></article>`}).join('') || '<div class="empty-state">未找到订单</div>';
-  decorateCommissionPlatformLabels(pageList);
-  decorateGmvCostLabels(pageList);
-  wrapPaymentStacks();
-  moveSupplierPaymentLabels(pageList);
-  decorateCancelledOrderRows(pageList);
-  decorateOrderPolicyRows(pageList);
+  const actionHead=document.querySelector('#ordersView thead th:last-child');
+  if(actionHead){actionHead.textContent='操作';actionHead.style.width='104px';}
+  if(compactOrderLayout){
+    const table=byId('orderTable');
+    if(table.innerHTML)table.innerHTML='';
+    byId('mobileOrderList').innerHTML=pageList.map(mobileOrderCard).join('')||'<div class="empty-state">未找到订单</div>';
+  }else{
+    const mobile=byId('mobileOrderList');
+    if(mobile.innerHTML)mobile.innerHTML='';
+    byId('orderTable').innerHTML=pageList.map(desktopOrderRow).join('')||'<tr><td colspan="13"><div class="empty-state">未找到订单</div></td></tr>';
+  }
   const first= list.length ? (orderPage-1)*ORDER_PAGE_SIZE+1 : 0; const last=Math.min(orderPage*ORDER_PAGE_SIZE,list.length);
   byId('orderCountLabel').textContent=list.length?`共 ${list.length} 笔订单 · 显示 ${first}-${last}`:'共 0 笔订单';
   byId('orderPagination').innerHTML=pageCount>1?`<button class="page-button" data-order-page="${orderPage-1}" ${orderPage===1?'disabled':''}>上一页</button><span>第 ${orderPage} / ${pageCount} 页</span><button class="page-button" data-order-page="${orderPage+1}" ${orderPage===pageCount?'disabled':''}>下一页</button>`:'';
 }
 function renderLedger() {
-  const rows=transactionRows(); const received=rows.filter(r=>r.amount>0).reduce((n,r)=>n+r.amount,0); const paid=Math.abs(rows.filter(r=>r.amount<0).reduce((n,r)=>n+r.amount,0));
+  const status=ledgerModeStatus();
+  const noticeEl=byId('ledgerDataNotice');
+  if(noticeEl){noticeEl.hidden=!status.notice;noticeEl.textContent=status.notice;noticeEl.className=`ledger-data-notice${status.mode==='error'?' error':''}`;}
   const pendingSupplier=dashboardOrders().reduce((sum,order)=>sum+(supplierPayable(order)?Math.max(0,Number(order.cost||0)-supplierPaid(order)):0),0);
-  byId('ledgerSummary').innerHTML=`<article><p>已收款</p><strong class="profit-positive">${compactCurrency(received)}</strong></article><article><p>已付成本</p><strong class="profit-negative">${compactCurrency(paid)}</strong></article><article><p>待付供应商</p><strong class="pending-amount">${compactCurrency(pendingSupplier)}</strong></article><article><p>现金净流入</p><strong>${compactCurrency(received-paid)}</strong></article>`;
+  if(status.mode==='error'){
+    byId('ledgerSummary').innerHTML=`<article><p>现金流入</p><strong>—</strong></article><article><p>现金流出</p><strong>—</strong></article><article><p>待付供应商</p><strong class="pending-amount">${compactCurrency(pendingSupplier)}</strong></article><article><p>待退款 / 待核对</p><strong class="pending-amount">—</strong></article><article><p>现金净流入</p><strong>—</strong></article>`;
+    byId('ledgerTable').innerHTML='<tr><td colspan="6"><div class="empty-state">资金流水加载失败，未使用订单快照替代；请刷新重试。</div></td></tr>';
+    return;
+  }
+  const rows=transactionRows(); const received=rows.filter(r=>r.amount>0).reduce((n,r)=>n+r.amount,0); const paid=Math.abs(rows.filter(r=>r.amount<0).reduce((n,r)=>n+r.amount,0));
+  const pendingRefund=ledgerCore.pendingRefundAmount({orders,ledgerTransactions,ledgerAvailable,dataMode:ledgerDataMode});
+  byId('ledgerSummary').innerHTML=`<article><p>现金流入</p><strong class="profit-positive">${compactCurrency(received)}</strong></article><article><p>现金流出</p><strong class="profit-negative">${compactCurrency(paid)}</strong></article><article><p>待付供应商</p><strong class="pending-amount">${compactCurrency(pendingSupplier)}</strong></article><article><p>待退款 / 待核对</p><strong class="pending-amount">${compactCurrency(pendingRefund)}</strong></article><article><p>现金净流入</p><strong>${compactCurrency(received-paid)}</strong></article>`;
   byId('ledgerTable').innerHTML=rows.map(r=>`<tr><td>${dateFmt(r.date)}</td><td><span class="status ${r.amount>=0?'paid':'unpaid'}">${escapeHtml(r.kind)}</span></td><td>${escapeHtml(r.order.id)}</td><td>${escapeHtml(r.party||'')}</td><td>${escapeHtml(r.note||'')}</td><td class="money amount ${r.amount>=0?'income':'expense'}">${r.amount>=0?'+':'−'}${compactCurrency(Math.abs(r.amount))}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty-state">暂无资金流水</div></td></tr>';
 }
-function syncOtherIncomeMonthPicker(){const period=byId('otherIncomePeriodSelect'),month=byId('otherIncomePeriodMonth');if(!period||!month)return;if(!month.value)month.value=today.slice(0,7);if(period.value==='current')month.value=today.slice(0,7);month.disabled=period.value==='all';}
+function syncOtherIncomeMonthPicker(){const period=byId('otherIncomePeriodSelect'),month=byId('otherIncomePeriodMonth');if(!period||!month)return;if(!month.value)month.value=chinaToday().slice(0,7);if(period.value==='current')month.value=chinaToday().slice(0,7);month.disabled=period.value==='all';}
 function otherIncomeFilterRange(){let start=otherIncomeDateStart,end=otherIncomeDateEnd;if(!start&&otherIncomePeriod!=='all'&&otherIncomeMonth){start=`${otherIncomeMonth}-01`;const [year,month]=otherIncomeMonth.split('-').map(Number);end=`${otherIncomeMonth}-${String(new Date(Date.UTC(year,month,0)).getUTCDate()).padStart(2,'0')}`;}return {start,end};}
 function filteredOtherIncomes(){const {start,end}=otherIncomeFilterRange();return otherIncomes.filter(item=>{const date=String(item.date||'');if(start||end){if(!date||start&&date<start||end&&date>end)return false;}const amount=Number(item.amount||0),expense=Number(item.expense||0);if(otherIncomeKind==='income'&&amount<=0)return false;if(otherIncomeKind==='expense'&&expense<=0)return false;const linked=incomeOrderIds(item);if(otherIncomeLink==='linked'&&!linked.length)return false;if(otherIncomeLink==='unlinked'&&linked.length)return false;if(otherIncomeSearch){const linkedText=linked.map(id=>{const order=orders.find(record=>record.id===id);return order?orderSearchText(order):id;}).join(' ');const haystack=`${item.name||''} ${item.payer||''} ${item.payee||''} ${linkedText}`.toLowerCase();if(!haystack.includes(otherIncomeSearch.toLowerCase()))return false;}return true;});}
- function renderOtherIncome(){const visible=filteredOtherIncomes(),total=visible.reduce((n,item)=>n+Number(item.amount||0),0),expense=visible.reduce((n,item)=>n+Number(item.expense||0),0);syncOtherIncomeMonthPicker();const [periodYear,periodNumber]=(otherIncomeMonth||'').split('-');const periodLabel=otherIncomePeriod==='all'?'全部月份':otherIncomePeriod==='current'?'本月':periodYear&&periodNumber?`${periodYear}年${Number(periodNumber)}月`:'指定月份';byId('otherIncomeFilterSummary').innerHTML=`当前显示 <strong>${visible.length}</strong> 条，共 ${otherIncomes.length} 条 · ${escapeHtml(periodLabel)}`;byId('otherIncomeSummary').innerHTML=`<article><p>其它收入</p><strong class="profit-positive">${compactCurrency(total)}</strong></article><article><p>其它支出</p><strong class="profit-negative">${compactCurrency(expense)}</strong></article><article><p>净额</p><strong>${compactCurrency(total-expense)}</strong></article>`;byId('otherIncomeTable').innerHTML=visible.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(item=>{const linked=incomeOrderIds(item).map(id=>orders.find(order=>order.id===id)).filter(Boolean);const net=Number(item.amount||0)-Number(item.expense||0);const itemId=escapeHtml(item.id);return `<tr><td>${dateFmt(item.date)}</td><td><strong>${escapeHtml(item.name||'')}</strong></td><td>${escapeHtml(item.payer||'—')}</td><td>${escapeHtml(item.payee||'—')}</td><td>${linked.length?`<div class="income-order-links">${linked.map(order=>`<span class="order-code">${escapeHtml(orderCode(order))}</span>`).join('')}</div><small>${linked.length} 笔订单</small>`:'未关联订单'}</td><td class="money">${compactCurrency(item.amount)}</td><td class="money profit-negative">${compactCurrency(item.expense)}</td><td class="money ${net>=0?'profit-positive':'profit-negative'}">${compactCurrency(net)}</td><td class="row-actions"><button class="button quiet" data-edit-income="${itemId}" aria-label="编辑">编辑</button><button class="button quiet danger" data-delete-income="${itemId}" aria-label="删除">删除</button></td></tr>`}).join('')||'<tr><td colspan="9"><div class="empty-state">没有符合条件的收入记录</div></td></tr>';}
+ function renderOtherIncome(){if(otherIncomePeriod==='current')otherIncomeMonth=chinaToday().slice(0,7);const visible=filteredOtherIncomes(),total=visible.reduce((n,item)=>n+Number(item.amount||0),0),expense=visible.reduce((n,item)=>n+Number(item.expense||0),0);syncOtherIncomeMonthPicker();const [periodYear,periodNumber]=(otherIncomeMonth||'').split('-');const periodLabel=otherIncomePeriod==='all'?'全部月份':otherIncomePeriod==='current'?'本月':periodYear&&periodNumber?`${periodYear}年${Number(periodNumber)}月`:'指定月份';byId('otherIncomeFilterSummary').innerHTML=`当前显示 <strong>${visible.length}</strong> 条，共 ${otherIncomes.length} 条 · ${escapeHtml(periodLabel)}`;byId('otherIncomeSummary').innerHTML=`<article><p>其它收入</p><strong class="profit-positive">${compactCurrency(total)}</strong></article><article><p>其它支出</p><strong class="profit-negative">${compactCurrency(expense)}</strong></article><article><p>净额</p><strong>${compactCurrency(total-expense)}</strong></article>`;byId('otherIncomeTable').innerHTML=visible.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(item=>{const linked=incomeOrderIds(item).map(id=>orders.find(order=>order.id===id)).filter(Boolean);const net=Number(item.amount||0)-Number(item.expense||0);const itemId=escapeHtml(item.id);return `<tr><td>${dateFmt(item.date)}</td><td><strong>${escapeHtml(item.name||'')}</strong></td><td>${escapeHtml(item.payer||'—')}</td><td>${escapeHtml(item.payee||'—')}</td><td>${linked.length?`<div class="income-order-links">${linked.map(order=>`<span class="order-code">${escapeHtml(orderCode(order))}</span>`).join('')}</div><small>${linked.length} 笔订单</small>`:'未关联订单'}</td><td class="money">${compactCurrency(item.amount)}</td><td class="money profit-negative">${compactCurrency(item.expense)}</td><td class="money ${net>=0?'profit-positive':'profit-negative'}">${compactCurrency(net)}</td><td class="row-actions"><button class="button quiet" data-edit-income="${itemId}" aria-label="编辑">编辑</button><button class="button quiet danger" data-delete-income="${itemId}" aria-label="删除">删除</button></td></tr>`}).join('')||'<tr><td colspan="9"><div class="empty-state">没有符合条件的收入记录</div></td></tr>';}
 const qualityKindLabels={missing:'资料缺失',payment:'待收款 / 待返佣',cost:'成本异常',paymentStatus:'付款状态异常',duplicate:'疑似重复',extension:'续住关联',incomeLink:'收入关联异常',review:'需要核对'};
 const qualityKindDescriptions={missing:'补齐客户、日期、供应商、房型、GMV、成本或开票公司等字段。',payment:'确认客户实收金额，或补登记平台返佣到账。',cost:'确认是否为赠送、未结算，或遗漏成本。',paymentStatus:'核对订单当前付款状态和收款记录。',duplicate:'核对确认号、客户、酒店和入住日期，避免重复记账。',extension:'同确认号但入住日期相差一天，建议保留为独立续住订单。',incomeLink:'其它收入关联了不存在的订单，需要重新选择或清空关联。',review:'确认订单信息差异是否符合实际业务。'};
 const qualityActionLabels={open:'待处理',processed:'已处理',ignored:'已忽略'};
@@ -1319,7 +1457,7 @@ function renderQuality() {
   const groupOrder=['payment','cost','missing','paymentStatus','duplicate','extension','incomeLink','review'];
   byId('issueGrid').innerHTML=groupOrder.filter(kind=>entries.some(entry=>entry.kind===kind)).map(kind=>{const list=entries.filter(entry=>entry.kind===kind);return `<article class="issue-card"><strong class="issue-count">${list.length}</strong><h3>${qualityKindLabels[kind]}</h3><p>${qualityKindDescriptions[kind]}</p><div class="quality-issue-list">${list.map(({order,detail,recordType})=>{const status=qualityActionStatus(order,kind),nextAction=status==='open'?'processed':'open';const openButton=recordType==='other_income'?`<button class="button quiet" data-edit-income="${escapeHtml(order.id)}">编辑其它收入</button>`:`<button class="button quiet" data-detail="${escapeHtml(order.id)}">打开订单</button>`;return `<div class="quality-issue-row"><div class="quality-issue-head"><div><b>${escapeHtml(orderCode(order))}</b><span>${escapeHtml(order.customer||'未填写客户')} · ${escapeHtml(order.supplier||'未填写供应商')}</span></div><span class="quality-smart-tag">智能建议</span></div><small class="quality-state ${status}">${qualityActionLabels[status]}</small><small class="quality-evidence">证据：${escapeHtml(qualityEvidence(order,kind,detail))}</small><small class="quality-suggestion">建议：${escapeHtml(qualitySuggestion(order,kind))}</small><div class="quality-row-actions">${openButton}<button class="button quiet" data-quality-action="${nextAction}" data-quality-order="${escapeHtml(order.id)}" data-quality-kind="${escapeHtml(kind)}">${status==='open'?'标记已处理':'恢复待处理'}</button>${status==='open'?'<button class="button quiet" data-quality-action="ignored" data-quality-order="'+escapeHtml(order.id)+'" data-quality-kind="'+escapeHtml(kind)+'">忽略本次</button>':''}</div></div>`}).join('')}</div></article>`}).join('')||'<div class="empty-state">当前筛选下暂无待办问题</div>';
 }
-function analysisMonthKey(offset=0){const date=new Date(`${today}T00:00:00`);date.setDate(1);date.setMonth(date.getMonth()+offset);return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`;}
+function analysisMonthKey(offset=0){const date=new Date(`${chinaToday()}T00:00:00`);date.setDate(1);date.setMonth(date.getMonth()+offset);return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`;}
 function analysisMonthRange(month){const [year,monthNumber]=month.split('-').map(Number);const last=new Date(Date.UTC(year,monthNumber,0)).getUTCDate();return {start:`${month}-01`,end:`${month}-${String(last).padStart(2,'0')}`};}
 function analysisScope(question){
   const q=question.toLowerCase();const dateField=/入住|房晚|住宿/.test(q)?'serviceDate':/下单|预订/.test(q)?'orderDate':dashboardDateField;let start='',end='',label='全部数据';
@@ -1327,8 +1465,8 @@ function analysisScope(question){
   if(explicit){const month=`${explicit[1]}-${String(Number(explicit[2])).padStart(2,'0')}`;({start,end}=analysisMonthRange(month));label=`${explicit[1]}年${Number(explicit[2])}月`;}
   else if(q.includes('本月')){const month=analysisMonthKey();({start,end}=analysisMonthRange(month));label='本月';}
   else if(q.includes('上月')){const month=analysisMonthKey(-1);({start,end}=analysisMonthRange(month));label='上月';}
-  else if(q.includes('今年')||q.includes('本年')){start=`${today.slice(0,4)}-01-01`;end=`${today.slice(0,4)}-12-31`;label='今年';}
-  else if(q.includes('去年')){const year=Number(today.slice(0,4))-1;start=`${year}-01-01`;end=`${year}-12-31`;label='去年';}
+  else if(q.includes('今年')||q.includes('本年')){start=`${chinaToday().slice(0,4)}-01-01`;end=`${chinaToday().slice(0,4)}-12-31`;label='今年';}
+  else if(q.includes('去年')){const year=Number(chinaToday().slice(0,4))-1;start=`${year}-01-01`;end=`${year}-12-31`;label='去年';}
   return {dateField,start,end,label,dateFieldLabel:dateField==='serviceDate'?'入住/出发日期':'下单日期'};
 }
 function analysisDimensionMatch(question){
@@ -1438,7 +1576,13 @@ async function confirmCleanup(){
     orders=before;saveLocalOrders();result.className='cleanup-preview error';result.innerHTML=`批量修改保存失败，已恢复修改前数据。${escapeHtml(error.message||'请稍后重试。')}`;renderAll();
   }
 }
-function renderAll(){renderDashboard();renderOrders();renderLedger();renderQuality();renderOtherIncome();}
+function renderViewIfStale(view=activeView){
+  return viewRender.renderIfStale(view);
+}
+function renderAll(){
+  viewRender.renderAll();
+  if(activeView==='dashboard')ensureDashboardCharts();
+}
 
 let selectedOtherIncomeOrderIds=[];
 function orderSearchText(order){return `${orderCode(order)} ${order.id} ${order.confirmation||''} ${order.platformOrderNo||''} ${order.customer||''} ${order.booker||''} ${order.supplier||''} ${order.product||''} ${order.location||''}`.toLowerCase();}
@@ -1453,7 +1597,7 @@ function renderOtherIncomeOrderPicker(){
 function populateOtherIncomeOrders(selectedIds=[]){selectedOtherIncomeOrderIds=[...new Set((Array.isArray(selectedIds)?selectedIds:[selectedIds]).filter(Boolean))];renderOtherIncomeOrderPicker();}
 function openOtherIncomeForm(item=null) {
   byId('otherIncomeForm').reset();
-  byId('otherIncomeDate').value=item?.date || today;
+  byId('otherIncomeDate').value=item?.date || chinaToday();
   byId('otherIncomeName').value=item?.name || '';
   byId('otherIncomePayer').value=item?.payer || '';
   byId('otherIncomePayee').value=item?.payee || '';
@@ -1486,8 +1630,19 @@ function showView(view){
   if(view==='ai')renderAssistantConversationHistory();
   if(view==='ai'||view==='settings')syncAiSettingsForm();
   if(view==='memory')renderMemoryList();
+  renderViewIfStale(view);
+  if(view==='dashboard')ensureDashboardCharts();
 }
-function openDetails(id){const o=orders.find(x=>x.id===id);if(!o)return;selectedOrderId=id;const isHotel=o.type==='hotel';const transactions=transactionRows().filter(r=>r.order.id===id);const commissionInfo=isCommissionOrder(o)?`<div><span>结算模式</span><b>${settlementText(o)}</b></div><div><span>客人支付给</span><b>${o.guestPaymentTo||'—'}</b></div><div><span>返佣平台</span><b>${o.commissionPlatform||'—'}</b></div><div><span>预计 / 已收佣金</span><b>${compactCurrency(commissionExpected(o))} / ${compactCurrency(commissionReceived(o))}</b></div><div><span>佣金状态</span><b>${commissionStatusText(o)}${o.commissionReceivedDate?` · ${o.commissionReceivedDate}`:''}</b></div>`:`<div><span>结算模式</span><b>${settlementText(o)}</b></div>`;const amountCards=isCommissionOrder(o)?`<div><span>订单金额 GMV</span><strong>${compactCurrency(o.gmv)}</strong></div><div><span>酒店成本</span><strong>无需我方支付</strong></div><div><span>订单利润</span><strong class="${profit(o)>=0?'profit-positive':'profit-negative'}">${compactCurrency(profit(o))}</strong></div><div><span>待返佣</span><strong>${compactCurrency(commissionOutstanding(o))}</strong></div>`:`<div><span>GMV</span><strong>${compactCurrency(o.gmv)}</strong></div><div><span>成本</span><strong>${compactCurrency(o.cost)}</strong></div><div><span>利润</span><strong class="${profit(o)>=0?'profit-positive':'profit-negative'}">${compactCurrency(profit(o))}</strong></div><div><span>待收款</span><strong>${compactCurrency(o.gmv-o.received)}</strong></div>`;byId('detailContent').innerHTML=`<div class="detail-header"><div><p class="eyebrow">${isHotel?'HOTEL ORDER':'FLIGHT ORDER'} · ${o.id}</p><h2>${o.supplier}</h2><span class="status ${payment(o)} detail-status">${paymentText(o)} · ${statusText(o)}</span></div><button class="icon-button" data-close="detailDialog" aria-label="关闭">×</button></div><div class="detail-info"><div><span>客户</span><b>${o.customer}</b></div><div><span>预订人</span><b>${o.booker||'—'}</b></div><div><span>下单日期</span><b>${o.orderDate||'—'}</b></div><div><span>${isHotel?'入住日期':'出发日期'}</span><b>${o.serviceDate||'—'}</b></div><div><span>${isHotel?'城市':'航线'}</span><b>${o.location||'—'}</b></div><div><span>${isHotel?'房型':'航班'}</span><b>${o.product||'—'}</b></div><div><span>确认号 / 票号</span><b>${o.confirmation||'—'}</b></div>${commissionInfo}<div><span>订单状态</span><b>${statusText(o)}</b></div><div><span>付款平台</span><b>${o.paymentPlatform||'—'}</b></div><div><span>开票状态</span><b>${invoiceText(o)}${invoiceStatus(o)==='issued'&&o.invoiceCompany?` · ${o.invoiceCompany}`:''}</b></div><div><span>${isHotel?'住宿':'票数'}</span><b>${isHotel?`${o.rooms||1} 间 × ${o.nights||0} 晚 = ${roomNights(o)} 房晚`:`${o.tickets||0} 张`}</b></div></div><div class="detail-amounts">${amountCards}</div><section class="detail-section"><h3>资金流水</h3><div class="detail-ledger">${transactions.map(r=>`<div><span>${dateFmt(r.date)}</span><span>${r.kind}</span><span>${r.note}</span><b class="amount ${r.amount>=0?'income':'expense'}">${r.amount>=0?'+':'−'}${compactCurrency(Math.abs(r.amount))}</b></div>`).join('')||'<div>暂无流水</div>'}</div></section><div class="detail-actions"><div><button class="button quiet" id="editOrder" data-id="${o.id}">编辑订单</button><button class="button quiet" id="addPayment" data-id="${o.id}">+ ${isCommissionOrder(o)?'登记返佣':'登记收款'}</button></div><div><button class="button quiet danger" id="deleteOrder" data-id="${o.id}">删除订单</button><button class="button primary" data-close="detailDialog">关闭</button></div></div>`;byId('detailDialog').showModal();}
+function orderTransactionsForDetail(order,id){
+  const relevantLedger=ledgerTransactions.filter(item=>String(item.orderId||'')===String(id));
+  const orderRows=ledgerCore.orderCashRows({orders:[order],ledgerTransactions:relevantLedger,ledgerAvailable,dataMode:ledgerDataMode});
+  const otherRows=otherIncomes.filter(item=>String(item.id)===String(id)).flatMap(item=>{
+    const linked=incomeOrderIds(item).map(orderId=>orders.find(record=>record.id===orderId)).filter(Boolean);
+    return [{date:item.date,kind:'其它收入',amount:Number(item.amount||0),party:item.payer||item.name,note:linked.length?`关联 ${linked.map(record=>orderCode(record)).join('、')}`:'未关联订单',order:{id:item.id}},item.expense?{date:item.date,kind:'其它支出',amount:-Number(item.expense||0),party:item.payee||item.name,note:'其它收入支出',order:{id:item.id}}:null].filter(Boolean);
+  });
+  return [...orderRows,...otherRows].sort((left,right)=>(right.date||'').localeCompare(left.date||''));
+}
+function openDetails(id){const o=orders.find(x=>x.id===id);if(!o)return;selectedOrderId=id;const isHotel=o.type==='hotel';const transactions=transactionRows().filter(r=>r.order.id===id);const commissionInfo=isCommissionOrder(o)?`<div><span>结算模式</span><b>${settlementText(o)}</b></div><div><span>客人支付给</span><b>${o.guestPaymentTo||'—'}</b></div><div><span>返佣平台</span><b>${o.commissionPlatform||'—'}</b></div><div><span>预计 / 已收佣金</span><b>${compactCurrency(commissionExpected(o))} / ${compactCurrency(commissionReceived(o))}</b></div><div><span>佣金状态</span><b>${commissionStatusText(o)}${o.commissionReceivedDate?` · ${o.commissionReceivedDate}`:''}</b></div>`:`<div><span>结算模式</span><b>${settlementText(o)}</b></div>`;const amountCards=isCommissionOrder(o)?`<div><span>订单金额 GMV</span><strong>${compactCurrency(o.gmv)}</strong></div><div><span>酒店成本</span><strong>无需我方支付</strong></div><div><span>订单利润</span><strong class="${profit(o)>=0?'profit-positive':'profit-negative'}">${compactCurrency(profit(o))}</strong></div><div><span>待返佣</span><strong>${compactCurrency(commissionOutstanding(o))}</strong></div>`:`<div><span>GMV</span><strong>${compactCurrency(o.gmv)}</strong></div><div><span>成本</span><strong>${compactCurrency(o.cost)}</strong></div><div><span>利润</span><strong class="${profit(o)>=0?'profit-positive':'profit-negative'}">${compactCurrency(profit(o))}</strong></div><div><span>待收款</span><strong>${compactCurrency(o.gmv-o.received)}</strong></div>`;byId('detailContent').innerHTML=`<div class="detail-header"><div><p class="eyebrow">${isHotel?'HOTEL ORDER':'FLIGHT ORDER'} · ${o.id}</p><h2>${o.supplier}</h2><span class="status ${payment(o)} detail-status">${paymentText(o)} · ${statusText(o)}</span></div><button class="icon-button" data-close="detailDialog" aria-label="关闭">×</button></div><div class="detail-info"><div><span>客户</span><b>${o.customer}</b></div><div><span>预订人</span><b>${o.booker||'—'}</b></div><div><span>下单日期</span><b>${o.orderDate||'—'}</b></div><div><span>${isHotel?'入住日期':'出发日期'}</span><b>${o.serviceDate||'—'}</b></div><div><span>${isHotel?'城市':'航线'}</span><b>${o.location||'—'}</b></div><div><span>${isHotel?'房型':'航班'}</span><b>${o.product||'—'}</b></div><div><span>确认号 / 票号</span><b>${o.confirmation||'—'}</b></div>${commissionInfo}<div><span>订单状态</span><b>${statusText(o)}</b></div><div><span>付款平台</span><b>${o.paymentPlatform||'—'}</b></div><div><span>开票状态</span><b>${invoiceText(o)}${invoiceStatus(o)==='issued'&&o.invoiceCompany?` · ${o.invoiceCompany}`:''}</b></div><div><span>${isHotel?'住宿':'票数'}</span><b>${isHotel?`${o.rooms||1} 间 × ${o.nights||0} 晚 = ${roomNights(o)} 房晚`:`${o.tickets||0} 张`}</b></div></div><div class="detail-amounts">${amountCards}</div><section class="detail-section"><h3>资金流水</h3><div class="detail-ledger">${transactions.map(r=>`<div><span>${dateFmt(r.date)}</span><span>${r.kind}</span><span>${r.note}</span><b class="amount ${r.amount>=0?'income':'expense'}">${r.amount>=0?'+':'−'}${compactCurrency(Math.abs(r.amount))}</b></div>`).join('')||(ledgerDataMode==='error'?'<div>资金流水加载失败，未展示流水，避免遗漏退款。</div>':'<div>暂无流水</div>')}</div></section><div class="detail-actions"><div><button class="button quiet" id="editOrder" data-id="${o.id}">编辑订单</button><button class="button quiet" id="addPayment" data-id="${o.id}">+ ${isCommissionOrder(o)?'登记返佣':'登记收款'}</button>${isCommissionOrder(o)?'':'<button class="button quiet" id="addRefund" data-id="'+o.id+'">登记退款（待数据库校验）</button>'}</div><div><button class="button quiet danger" id="deleteOrder" data-id="${o.id}">删除订单（暂未开放）</button><button class="button primary" data-close="detailDialog">关闭</button></div></div>`;byId('detailDialog').showModal();}
 // The wrapper supplies escaped order fields to the legacy renderer. Transaction
 // notes are independent user input and must be escaped at their own sink too.
 const openDetailsBase = openDetails;
@@ -1515,17 +1670,21 @@ openDetails = function renderOrderDetails(id){
 
 async function deleteOrder(id){
   const order=orders.find(item=>item.id===id); if(!order)return;
-  if(!window.confirm(`确定删除订单 ${orderCode(order)} 吗？\n\n删除后订单、统计和订单资金流水都会移除，且无法恢复。`))return;
-  const button=byId('deleteOrder'); if(button){button.disabled=true;button.textContent='删除中…';}
-  try{
-    if(cloudReady&&currentUser){
-      if(ledgerAvailable){const ledgerDelete=await supabaseClient.from('ledger_transactions').delete().eq('order_id',id);if(ledgerDelete.error)throw ledgerDelete.error;}
-      const {error}=await supabaseClient.from('orders').delete().eq('id',id);if(error)throw error;
-    }
-    ledgerTransactions=ledgerTransactions.filter(item=>item.orderId!==id);
-    orders=orders.filter(item=>item.id!==id);saveLocalOrders();
-    byId('detailDialog').close();renderAll();
-  }catch(error){if(button){button.disabled=false;button.textContent='删除订单';}window.alert(`删除订单失败：${error.message}`);}
+  // Never rely on the local ledger cache alone. Until a server-side transaction
+  // verifies "no cash facts and no ledger rows" and deletes atomically, every
+  // deletion path stays blocked; ledger load failure is blocked even earlier.
+  const guard=ledgerCore.orderDeletionGuard({order,ledgerTransactions,ledgerAvailable,dataMode:ledgerDataMode,serverConsistencyAvailable:false});
+  if(!guard.allowed){
+    const messages={
+      ledger_unavailable:'资金流水未加载或加载失败，无法确认该订单是否存在流水，已禁止删除订单。',
+      cash_facts_present:'该订单已有收付款，不能删除。请保留历史记录，通过取消或人工冲正处理。',
+      ledger_rows_present:'该订单已有资金流水，不能删除。请保留历史记录，通过取消或人工冲正处理。',
+      server_consistency_required:'删除订单暂未开放：最终删除必须由服务端在同一事务中校验无流水并完成，当前不会删除订单或资金流水。',
+    };
+    window.alert(messages[guard.reason]||'当前无法确认订单可以安全删除，已阻止删除。');
+    return;
+  }
+  window.alert('删除订单暂未开放：需等待服务端一致性校验。');
 }
 function refreshFormPreview(){const type=byId('formType').value;const gmv=Number(byId('gmv').value||0);const cost=Number(byId('cost').value||0);if(type==='hotel'){const rooms=Number(byId('rooms').value||1),nights=Number(byId('nights').value||0);byId('quantityPreview').textContent=`住宿：${rooms} 间 × ${nights} 晚 = ${rooms*nights} 房晚`;}else byId('quantityPreview').textContent=`机票：${Number(byId('tickets').value||0)} 张`;
    byId('profitPreview').textContent=compactCurrency(byId('settlementMode')?.value==='guest_pay_commission'?Number(byId('commissionReceived')?.value||0)-Number(byId('directCost')?.value||0):gmv-cost);
@@ -1535,16 +1694,11 @@ function syncGuestNameFields(){const different=Boolean(byId('guestNamesDifferent
 function openCalculator(target){calculatorTarget=target;const input=byId(target);byId('calculatorTitle').textContent=`计算 ${target==='gmv'?'GMV / 售价':target==='cost'?'成本金额':'已收金额'}`;byId('calcExpression').value=input.value||'';byId('calcHint').textContent='支持 + − × ÷ 和括号';byId('calcHint').classList.remove('error');byId('calculatorDialog').showModal();byId('calcExpression').focus();}
 function calculateAndPreview(){try{const result=evaluateCalculation(byId('calcExpression').value);byId('calcExpression').value=String(result);byId('calcHint').textContent=`结果：${compactCurrency(result)}`;byId('calcHint').classList.remove('error');return result;}catch(error){byId('calcHint').textContent=error.message;byId('calcHint').classList.add('error');return null;}}
 function setOrderType(type){byId('formType').value=type;document.querySelectorAll('[data-order-type]').forEach(b=>b.classList.toggle('selected',b.dataset.orderType===type));document.querySelectorAll('.hotel-only').forEach(e=>e.classList.toggle('hidden',type!=='hotel'));document.querySelectorAll('.flight-only').forEach(e=>e.classList.toggle('hidden',type!=='flight'));byId('locationLabel').firstChild.textContent=type==='hotel'?'城市':'航线';byId('supplierLabel').firstChild.textContent=type==='hotel'?'酒店':'航司';byId('productLabel').firstChild.textContent=type==='hotel'?'房型':'航班';byId('serviceDateLabel').firstChild.textContent=type==='hotel'?'入住日期':'出发日期';byId('supplier').placeholder=type==='hotel'?'如：广州瑰丽':'如：全日空 ANA';byId('product').placeholder=type==='hotel'?'如：豪华大床':'如：NH934 · 经济舱';const current=byId('orderStatus').value;const statuses=orderStatusOptions(type);byId('orderStatus').innerHTML=statuses.map(([value,label])=>`<option value="${value}">${label}</option>`).join('');if(statuses.some(([value])=>value===current))byId('orderStatus').value=current;refreshFormPreview();}
-function excelDate(value){if(!value)return '';if(value instanceof Date)return hotelDomain.localDateKey(value);if(typeof value==='number'&&window.XLSX){const parts=XLSX.SSF.parse_date_code(value);if(parts)return `${parts.y}-${String(parts.m).padStart(2,'0')}-${String(parts.d).padStart(2,'0')}`;}const parsed=new Date(value);return Number.isNaN(parsed.getTime())?'':hotelDomain.localDateKey(parsed);}
-function excelNumber(value){const number=Number(value);return Number.isFinite(number)?number:0;}
-function isFlightRow(row){const source=`${row['酒店/机票']||''} ${row['房型']||''} ${row['城市']||''}`.toLowerCase();return /航空|airways?|airlines?|flight|航班|机票|航司/.test(source);}
-function mapExcelRow(row,index){const source=row.map(value=>String(value??'')).join(' ');const type=/[\u673a\u822a]\u7968|\u822a\u73ed|airways?|airlines?|flight/i.test(source)?'flight':'hotel';const rawGmv=row[14],rawCost=row[8],rawProfit=row[15],rawPaymentStatus=String(row[11]||'').trim(),rawInvoice=String(row[10]||'').trim(),rawPaymentPlatform=String(row[12]||'').trim();const paymentStatus=/\u672a\u4ed8|\u5f85\u6536/.test(rawPaymentStatus)?'unpaid':/\u90e8\u5206/.test(rawPaymentStatus)?'partial':/\u9000\u6b3e/.test(rawPaymentStatus)?'refunded':'paid';const gmv=excelNumber(rawGmv),cost=excelNumber(rawCost),count=excelNumber(row[5]);const issues=[];if(!row[0])issues.push('缺少下单日期');if(!row[1])issues.push('缺少业务日期');if(!row[3])issues.push('缺少供应商');if(rawCost===null||rawCost===undefined||rawCost==='')issues.push('缺少成本金额');if(rawGmv===null||rawGmv===undefined||rawGmv==='')issues.push('缺少收款金额');if(String(row[3]||'').trim()==='发票')issues.push('需要核对业务类型');return {id:`IM-${String(index+2).padStart(4,'0')}`,orderCode:`IMP-${String(index+1).padStart(5,'0')}`,type,customer:String(row[7]||'').replace(/\s+/g,' ').trim()||'待补客户',booker:String(row[9]||'').trim(),orderDate:excelDate(row[0]),serviceDate:excelDate(row[1]),location:String(row[2]||'').trim(),supplier:String(row[3]||'').trim()||'待确认',product:String(row[4]||'').trim(),confirmation:String(row[6]||'').trim(),rooms:type==='hotel'?1:0,nights:type==='hotel'?count:0,tickets:type==='flight'?count:0,gmv,cost,received:paymentStatus==='paid'?gmv:0,paymentStatus,paymentPlatform:rawPaymentPlatform,invoiceStatus:rawInvoice?'issued':'unissued',invoiceCompany:rawInvoice,profitOverride:rawProfit===null||rawProfit===undefined||rawProfit===''?null:excelNumber(rawProfit),status:type==='hotel'?'confirmed':'ticketed',issues};}
-async function importExcel(file){if(!window.XLSX){window.alert('Excel 解析组件尚未加载，请检查网络后刷新页面重试。');return;}const button=byId('importExcel');button.textContent='正在导入…';button.disabled=true;try{const buffer=await file.arrayBuffer();const workbook=XLSX.read(buffer,{type:'array',cellDates:true});const sheetName=workbook.SheetNames.includes('酒店销售')?'酒店销售':workbook.SheetNames[0];const rows=XLSX.utils.sheet_to_json(workbook.Sheets[sheetName],{defval:null,raw:true});const imported=rows.filter(row=>Object.values(row).some(value=>value!==null&&value!=='')) .map(mapExcelOrder);if(!imported.length)throw new Error('未在工作表中找到可导入的订单记录。');orders=imported;await saveOrdersBatch();renderAll();showView('orders');window.alert(`已导入 ${imported.length} 笔真实订单（来源：${sheetName}）。\n\n说明：旧表未提供房间数，因此酒店订单暂按 1 间房换算房晚；付款状态为空的记录暂按“已收款”保留收款金额，待收款和异常数据会进入“数据待办”。`);}catch(error){window.alert(`导入失败：${error.message}`);}finally{button.textContent='导入 Excel';button.disabled=false;byId('excelFile').value='';}}
-async function importExcelFixed(file){if(!window.XLSX){window.alert('Excel 解析组件未加载，请检查网络后刷新重试。');return;}const button=byId('importExcel');button.textContent='正在导入…';button.disabled=true;try{const workbook=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true});const sheet=workbook.Sheets[workbook.SheetNames[0]];const matrix=XLSX.utils.sheet_to_json(sheet,{header:1,defval:null,raw:true});const imported=matrix.slice(1).filter(row=>Array.isArray(row)&&row.some(value=>value!==null&&value!=='')) .map(mapExcelRow).filter(order=>order.orderDate||order.serviceDate||order.supplier!=='待确认'||order.gmv!==0);if(imported.length<10||!imported.some(order=>order.supplier!=='待确认'&&order.gmv>0))throw new Error('没有识别到“酒店销售”订单数据，请确认选择的是导出的订单汇总文件。');orders=imported;await saveOrdersBatch();renderAll();showView('orders');byId('importStatus').textContent=`已导入 ${imported.length} 笔订单 · 来源：${file.name} · 真实数据已替换本地示例`;byId('importStatus').classList.add('success');window.alert(`已成功导入 ${imported.length} 笔真实订单。`);}catch(error){byId('importStatus').textContent=`导入失败：${error.message}`;byId('importStatus').classList.remove('success');window.alert(`导入失败：${error.message}`);}finally{button.textContent='导入 Excel';button.disabled=false;byId('excelFile').value='';}}
- function openEditOrder(id){const o=orders.find(order=>order.id===id);if(!o)return;byId('detailDialog').close();delete byId('orderForm').dataset.aiDraftId;delete byId('orderForm').dataset.aiDraftSnapshot;byId('orderForm').dataset.editId=id;byId('orderForm').dataset.saving='false';byId('formKicker').textContent=`EDIT ORDER · ${id}`;byId('formHeading').textContent='编辑订单';byId('formSubmit').disabled=false;byId('formSubmit').textContent='保存修改';setOrderType(o.type);byId('orderStatus').value=o.status|| (o.type==='hotel'?'booked':'pending');byId('customer').value=o.customer||'';byId('booker').value=o.booker||'';byId('orderDate').value=o.orderDate||o.serviceDate||today;byId('serviceDate').value=o.serviceDate||today;byId('confirmation').value=o.confirmation||'';byId('channel').value=o.channel||'';byId('platformOrderNo').value=o.platformOrderNo||'';byId('guestNames').value=o.guestNames||'';byId('guestNamesDifferent').checked=Boolean(o.guestNames&&o.guestNames!==o.customer);syncGuestNameFields();byId('guestCount').value=o.guestCount||'';byId('mealPlan').value=o.mealPlan||'';byId('checkOutDate').value=o.checkOutDate||'';byId('paymentDeadline').value=localDateTimeValue(o.paymentDeadline);byId('cancelPolicy').value=o.cancelPolicy||'unknown';byId('freeCancelUntil').value=localDateTimeValue(o.freeCancelUntil);byId('location').value=o.location||'';byId('supplier').value=o.supplier||'';byId('product').value=o.product||'';byId('rooms').value=o.rooms||1;byId('nights').value=o.nights||1;byId('nights').dataset.autoCalculated='false';byId('tickets').value=o.tickets||1;byId('gmv').value=o.gmv||0;byId('cost').value=o.cost||0;byId('settlementMode').value=settlementMode(o);byId('guestPaymentTo').value=o.guestPaymentTo||'';byId('commissionPlatform').value=o.commissionPlatform||'';byId('commissionExpected').value=commissionExpected(o)||'';byId('commissionReceived').value=commissionReceived(o)||'';byId('commissionStatus').value=commissionStatus(o);byId('commissionReceivedDate').value=o.commissionReceivedDate||'';byId('directCost').value=directCost(o)||'';byId('paymentStatus').value=payment(o);byId('paymentPlatform').value=o.paymentPlatform||'';byId('received').value=o.received||0;byId('invoiceStatus').value=invoiceStatus(o);byId('invoiceCompany').value=o.invoiceCompany||'';syncSettlementFields();refreshFormPreview();byId('orderDialog').showModal();}
+// Excel 映射与付款状态规则由 shared/import-core.js 提供，浏览器与测试共用。
+ function openEditOrder(id){const o=orders.find(order=>order.id===id);if(!o)return;byId('detailDialog').close();delete byId('orderForm').dataset.aiDraftId;delete byId('orderForm').dataset.aiDraftSnapshot;byId('orderForm').dataset.editId=id;byId('orderForm').dataset.editVersion=String(Number(o.version||0));byId('orderForm').dataset.saving='false';byId('formKicker').textContent=`EDIT ORDER · ${id}`;byId('formHeading').textContent='编辑订单';byId('formSubmit').disabled=false;byId('formSubmit').textContent='保存修改';setOrderType(o.type);byId('orderStatus').value=o.status|| (o.type==='hotel'?'booked':'pending');byId('customer').value=o.customer||'';byId('booker').value=o.booker||'';byId('orderDate').value=o.orderDate||o.serviceDate||chinaToday();byId('serviceDate').value=o.serviceDate||chinaToday();byId('confirmation').value=o.confirmation||'';byId('channel').value=o.channel||'';byId('platformOrderNo').value=o.platformOrderNo||'';byId('guestNames').value=o.guestNames||'';byId('guestNamesDifferent').checked=Boolean(o.guestNames&&o.guestNames!==o.customer);syncGuestNameFields();byId('guestCount').value=o.guestCount||'';byId('mealPlan').value=o.mealPlan||'';byId('checkOutDate').value=o.checkOutDate||'';byId('paymentDeadline').value=localDateTimeValue(o.paymentDeadline);byId('cancelPolicy').value=o.cancelPolicy||'unknown';byId('freeCancelUntil').value=localDateTimeValue(o.freeCancelUntil);byId('location').value=o.location||'';byId('supplier').value=o.supplier||'';byId('product').value=o.product||'';byId('rooms').value=o.rooms||1;byId('nights').value=o.nights||1;byId('nights').dataset.autoCalculated='false';byId('tickets').value=o.tickets||1;byId('gmv').value=o.gmv||0;byId('cost').value=o.cost||0;byId('settlementMode').value=settlementMode(o);byId('guestPaymentTo').value=o.guestPaymentTo||'';byId('commissionPlatform').value=o.commissionPlatform||'';byId('commissionExpected').value=commissionExpected(o)||'';byId('commissionReceived').value=commissionReceived(o)||'';byId('commissionStatus').value=commissionStatus(o);byId('commissionReceivedDate').value=o.commissionReceivedDate||'';byId('directCost').value=directCost(o)||'';byId('paymentStatus').value=payment(o);byId('paymentPlatform').value=o.paymentPlatform||'';byId('received').value=o.received||0;byId('invoiceStatus').value=invoiceStatus(o);byId('invoiceCompany').value=o.invoiceCompany||'';syncSettlementFields();refreshFormPreview();byId('orderDialog').showModal();}
 
 byId('calcExpression').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();calculateAndPreview();}});
-byId('excelFile').addEventListener('change',event=>{const [file]=event.target.files;if(file)importExcelFixed(file);});
+byId('excelFile').addEventListener('change',event=>{const [file]=event.target.files;if(file)importExcelPreview(file);});
 byId('orderSearch').addEventListener('input',e=>{searchTerm=e.target.value;orderPage=1;renderOrders();});
 byId('dateField').addEventListener('change',e=>{dateField=e.target.value;orderPage=1;renderOrders();});
 byId('dateStart').addEventListener('change',e=>{dateStart=e.target.value;orderPage=1;renderOrders();});
@@ -1577,131 +1731,258 @@ byId('orderForm').addEventListener('submit',async event=>{
   submitButton.textContent='保存中…';
   const form=byId('orderForm');
   const type=byId('formType').value;syncNightsFromDates();const aiDraftDiff=form.dataset.aiDraftId?aiDraftFormChanges():null;const editId=form.dataset.editId, draftId=editId||form.dataset.draftId||newOrderId(type), existing=orders.find(order=>order.id===editId), previous=existing ? { ...existing } : null;
+  const financialFieldLabels={gmv:'GMV / 售价',cost:'成本金额',received:'客户已收金额',supplierPaid:'供应商 / 平台已付金额',commissionExpected:'预计佣金',commissionReceived:'已收佣金',directCost:'直接费用'};
+  const financialValues={};
+  for(const [fieldId,label] of Object.entries(financialFieldLabels)){
+    const raw=String(byId(fieldId)?.value??'').trim();
+    if(!raw){financialValues[fieldId]=0;continue;}
+    const parsed=hotelDomain.parseFinancialAmount(raw,{allowZero:true,field:label});
+    if(!parsed.ok){submitButton.disabled=false;submitButton.textContent=originalSubmitText;window.alert(parsed.message);return;}
+    financialValues[fieldId]=parsed.value;
+  }
   if(!editId)form.dataset.draftId=draftId;
   const mutationKey=form.dataset.saveMutationId||(globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`);
   form.dataset.saveMutationId=mutationKey;
   const paymentStatus=byId('paymentStatus').value, paymentPlatform=byId('paymentPlatform').value.trim(), invoiceStatusValue=byId('invoiceStatus').value, invoiceCompany=byId('invoiceCompany').value.trim();
-  const gmv=Number(byId('gmv').value||0); let received=Number(byId('received').value||0);
-  if(paymentStatus==='paid')received=gmv; if(paymentStatus==='unpaid'||paymentStatus==='refunded')received=0;
-  const commission=byId('settlementMode').value==='guest_pay_commission'; const customerName=byId('customer').value.trim(); const order={id:draftId,orderCode:existing?.orderCode||nextOrderCode(),type,customer:customerName,booker:byId('booker').value.trim(),orderDate:byId('orderDate').value,serviceDate:byId('serviceDate').value,location:byId('location').value.trim(),supplier:byId('supplier').value.trim(),product:byId('product').value.trim(),confirmation:byId('confirmation').value.trim(),channel:byId('channel').value||'',platformOrderNo:byId('platformOrderNo').value.trim(),guestNames:byId('guestNamesDifferent').checked?byId('guestNames').value.trim():customerName,guestCount:Number(byId('guestCount').value||0),mealPlan:byId('mealPlan').value.trim(),checkOutDate:byId('checkOutDate').value,upstreamName:existing?.upstreamName||'',paymentDeadline:byId('paymentDeadline').value, cancelPolicy:byId('cancelPolicy').value||'unknown',freeCancelUntil:byId('freeCancelUntil').value,rooms:type==='hotel'?Number(byId('rooms').value||1):0,nights:type==='hotel'?Number(byId('nights').value||0):0,tickets:type==='flight'?Number(byId('tickets').value||1):0,gmv,cost:commission?0:Number(byId('cost').value||0),received:commission?0:received,paymentStatus:commission?'unpaid':paymentStatus,paymentPlatform,settlementMode:byId('settlementMode').value,guestPaymentTo:byId('guestPaymentTo').value.trim(),commissionPlatform:byId('commissionPlatform').value.trim(),commissionExpected:commission?Number(byId('commissionExpected').value||0):0,commissionReceived:commission?Number(byId('commissionReceived').value||0):0,commissionStatus:commission?byId('commissionStatus').value:'none',directCost:commission?Number(byId('directCost').value||0):0,commissionReceivedDate:commission?byId('commissionReceivedDate').value:'',invoiceStatus:invoiceStatusValue,invoiceCompany:invoiceStatusValue==='issued'?invoiceCompany:'',profitOverride:existing?.profitOverride ?? null,status:byId('orderStatus').value,issues:existing?.issues};
+  const gmv=financialValues.gmv; let received=financialValues.received;
+  // 未收款/已退款状态不会自动清零历史实收；实际退款通过登记退款生成独立记录。
+  if(paymentStatus==='paid')received=gmv;
+  const commission=byId('settlementMode').value==='guest_pay_commission'; const customerName=byId('customer').value.trim(); const order={id:draftId,orderCode:existing?.orderCode||nextOrderCode(),type,customer:customerName,booker:byId('booker').value.trim(),orderDate:byId('orderDate').value,serviceDate:byId('serviceDate').value,location:byId('location').value.trim(),supplier:byId('supplier').value.trim(),product:byId('product').value.trim(),confirmation:byId('confirmation').value.trim(),channel:byId('channel').value||'',platformOrderNo:byId('platformOrderNo').value.trim(),guestNames:byId('guestNamesDifferent').checked?byId('guestNames').value.trim():customerName,guestCount:Number(byId('guestCount').value||0),mealPlan:byId('mealPlan').value.trim(),checkOutDate:byId('checkOutDate').value,upstreamName:existing?.upstreamName||'',paymentDeadline:byId('paymentDeadline').value, cancelPolicy:byId('cancelPolicy').value||'unknown',freeCancelUntil:byId('freeCancelUntil').value,rooms:type==='hotel'?Number(byId('rooms').value||1):0,nights:type==='hotel'?Number(byId('nights').value||0):0,tickets:type==='flight'?Number(byId('tickets').value||1):0,gmv,cost:commission?0:financialValues.cost,received:commission?0:received,paymentStatus:commission?'unpaid':paymentStatus,paymentPlatform,settlementMode:byId('settlementMode').value,guestPaymentTo:byId('guestPaymentTo').value.trim(),commissionPlatform:byId('commissionPlatform').value.trim(),commissionExpected:commission?financialValues.commissionExpected:0,commissionReceived:commission?financialValues.commissionReceived:0,commissionStatus:commission?byId('commissionStatus').value:'none',directCost:commission?financialValues.directCost:0,commissionReceivedDate:commission?byId('commissionReceivedDate').value:'',invoiceStatus:invoiceStatusValue,invoiceCompany:invoiceStatusValue==='issued'?invoiceCompany:'',profitOverride:existing?.profitOverride ?? null,status:byId('orderStatus').value,issues:existing?.issues};
   const savedMode=byId('settlementMode').value;
   const savedCommission=savedMode==='guest_pay_commission';
   const savedNoFunds=savedMode==='no_funds';
-  const savedCost=savedCommission||savedNoFunds?0:Number(byId('cost').value||0);
+  const savedCost=savedCommission||savedNoFunds?0:financialValues.cost;
   const requestedSupplierStatus=byId('supplierPaymentStatus').value;
-  let savedSupplierPaid=savedCommission||savedNoFunds?0:Number(byId('supplierPaid').value||0);
+  let savedSupplierPaid=savedCommission||savedNoFunds?0:financialValues.supplierPaid;
   if(requestedSupplierStatus==='paid')savedSupplierPaid=savedCost;
   if(requestedSupplierStatus==='unpaid')savedSupplierPaid=0;
   savedSupplierPaid=Math.max(0,Math.min(savedCost,savedSupplierPaid));
-  Object.assign(order,{cost:savedCost,received:savedCommission||savedNoFunds?0:received,paymentStatus:savedCommission||savedNoFunds?'not_applicable':paymentStatus,customerPaymentStatus:savedCommission||savedNoFunds?'not_applicable':paymentStatus,supplierPaid:savedSupplierPaid,supplierPaymentStatus:savedCommission||savedNoFunds?'not_required':requestedSupplierStatus});
-  const ledgerChanges=[];const old=previous||{};const oldLedgerState=isFailedOrder(old)?{...old,received:0,supplierPaid:0,commissionReceived:0,directCost:0}:old;const addLedgerDelta=(kind,delta,note)=>{if(Math.abs(Number(delta||0))>0.001)ledgerChanges.push({orderId:order.id,kind,amount:Number(delta),date:order.orderDate||order.serviceDate||today,note,mutationKey:`${mutationKey}:${kind}`});};
-  if(!isFailedOrder(order)){
-    addLedgerDelta('customer_receipt',Number(order.received||0)-Number(oldLedgerState.received||0),`订单收款 · ${order.confirmation||orderCode(order)}`);
-    addLedgerDelta('supplier_payment',-(Number(order.supplierPaid||0)-Number(oldLedgerState.supplierPaid||0)),`供应商结算 · ${order.confirmation||orderCode(order)}`);
-    addLedgerDelta('commission_receipt',Number(order.commissionReceived||0)-Number(oldLedgerState.commissionReceived||0),`佣金到账 · ${order.confirmation||orderCode(order)}`);
-    addLedgerDelta('direct_cost',-(Number(order.directCost||0)-Number(oldLedgerState.directCost||0)),`返佣订单直接费用 · ${order.confirmation||orderCode(order)}`);
+  const selectedCustomerStatus=savedCommission||savedNoFunds?'not_applicable':paymentStatus;
+  // 历史异常订单的新旧付款状态可能不一致。非财务编辑时保留旧字段，避免前端
+  // 擅自把历史差异“修正”为一次财务写入；只有用户实际改变付款状态时才统一两者。
+  const preserveLegacyStatus=Boolean(existing&&selectedCustomerStatus===customerPaymentStatus(existing)&&String(existing.paymentStatus||'')!==String(existing.customerPaymentStatus||''));
+  const savedLegacyStatus=preserveLegacyStatus?existing.paymentStatus:selectedCustomerStatus;
+  Object.assign(order,{cost:savedCost,received:savedCommission||savedNoFunds?0:received,paymentStatus:savedLegacyStatus,customerPaymentStatus:selectedCustomerStatus,supplierPaid:savedSupplierPaid,supplierPaymentStatus:savedCommission||savedNoFunds?'not_required':requestedSupplierStatus});
+  if(!previous||hotelDomain.orderFinancialFieldsChanged(previous,order)){
+    const financialIssue=hotelDomain.orderFinancialConsistencyError(order);
+    if(financialIssue){submitButton.disabled=false;submitButton.textContent=originalSubmitText;window.alert(`订单财务数据未保存：${financialIssue}`);return;}
   }
+  try{ledgerCore.assertNoCashFactReduction({before:previous,after:order});}catch(error){submitButton.disabled=false;submitButton.textContent=originalSubmitText;window.alert(error.message);return;}
+  const ledgerChanges=ledgerCore.buildOrderLedgerChanges({before:previous,after:order,mutationKey,date:order.orderDate||order.serviceDate||chinaToday()});
+  if(ledgerDataMode==='error'&&ledgerChanges.length){submitButton.disabled=false;submitButton.textContent=originalSubmitText;window.alert('资金流水加载失败，无法确认并写入收付款变动；已取消保存，请刷新重试。');return;}
+  const draftIdForSave=form.dataset.aiDraftId||'';
+  let financialDates=null;
+  if(form.dataset.saveFinancialDates){
+    try{const parsed=JSON.parse(form.dataset.saveFinancialDates);if(parsed&&typeof parsed==='object')financialDates=parsed;}catch{}
+  }
+  if(!financialDates){
+    financialDates={};
+    for(const change of ledgerChanges){
+      if(change.kind==='commission_receipt'){
+        const explicit=order.commissionReceivedDate||'';
+        const previousDate=previous?.commissionReceivedDate||'';
+        financialDates[change.kind]=explicit&&(!previous||explicit!==previousDate)?explicit:chinaToday();
+      }else{
+        financialDates[change.kind]=chinaToday();
+      }
+    }
+    form.dataset.saveFinancialDates=JSON.stringify(financialDates);
+  }
+  if(ledgerChanges.some(change=>change.kind==='commission_receipt')&&financialDates.commission_receipt)order.commissionReceivedDate=financialDates.commission_receipt;
+  const editVersionRaw=form.dataset.editVersion;
+  const editVersion=editId?Number(editVersionRaw):null;
+  if(editId&&(editVersionRaw===undefined||editVersionRaw===''||!Number.isInteger(editVersion)||editVersion<0)){
+    submitButton.disabled=false;submitButton.textContent=originalSubmitText;
+    window.alert('编辑会话缺少打开表单时的版本号，请关闭并重新打开订单编辑后再保存。');
+    return;
+  }
+  const saveUserId=sessionUserId(),saveEpoch=sessionEpoch;
+  let savedResult;
+  try { savedResult=await saveOrderAtomically({order,expectedVersion:editId?editVersion:null,requestId:mutationKey,draftId:draftIdForSave||null,draftDiff:aiDraftDiff,financialDates}); }
+  catch(error) {
+    if(!isSessionCurrent(saveUserId,saveEpoch))return;
+    const definite=Boolean(error&&(error.code||error.status));
+    submitButton.disabled=false;submitButton.textContent=originalSubmitText;
+    window.alert(definite?`保存订单失败：${error.message}`:'提交结果未知：可能已保存，也可能未保存。请勿新建订单；请保持当前表单并用同一保存操作重试，或刷新核对。');
+    return;
+  }
+  if(!isSessionCurrent(saveUserId,saveEpoch))return;
+  Object.assign(order,{version:Number(savedResult?.version??previous?.version??0)});
   if(existing)Object.assign(existing,order);else orders.unshift(order);
-  try { await saveOrder(order); const savedAiDraftId=form.dataset.aiDraftId||''; if(savedAiDraftId){delete form.dataset.aiDraftId;delete form.dataset.aiDraftSnapshot;await markOrderDraftApplied(savedAiDraftId,aiDraftDiff);} if(isFailedOrder(order))await removeLedgerTransactionsForOrder(order.id); else for(const change of ledgerChanges)await saveLedgerTransaction(change); if(cloudReady&&currentUser)await loadCloudData({allowMigration:false,silent:true}); saveLocalOrders(); delete form.dataset.editId; delete form.dataset.draftId; delete form.dataset.saveMutationId; byId('orderDialog').close(); renderAll(); showView('orders'); openDetails(order.id); }
-  catch(error) { if(existing && previous) Object.assign(existing, previous); else orders=orders.filter(item=>item.id!==order.id); saveLocalOrders(); submitButton.disabled=false; submitButton.textContent=originalSubmitText; window.alert(`保存订单失败：${error.message}`); }
+  saveLocalOrders();
+  let dataRefreshed=false;
+  try { if(cloudReady&&currentUser){await loadCloudData({allowMigration:false,silent:true});dataRefreshed=true;} }
+  catch(error) { if(!isSessionCurrent(saveUserId,saveEpoch))return; setSyncStatus('订单已保存到云端，但刷新数据失败，请稍后重新加载。','sync-error'); window.alert('订单已保存到云端，但刷新数据失败；请勿重复新建订单，稍后重新加载页面核对。'); }
+  if(!isSessionCurrent(saveUserId,saveEpoch))return;
+  if(draftIdForSave){delete form.dataset.aiDraftId;delete form.dataset.aiDraftSnapshot;}
+  delete form.dataset.editId; delete form.dataset.editVersion; delete form.dataset.draftId; delete form.dataset.saveMutationId; delete form.dataset.saveFinancialDates;
+  byId('orderDialog').close();
+  if(!dataRefreshed)renderAll();
+  showView('orders'); openDetails(order.id);
 });
 byId('openOtherIncomeDialog').addEventListener('click',()=>openOtherIncomeForm());
 byId('otherIncomeOrderSearch').addEventListener('input',renderOtherIncomeOrderPicker);
 document.addEventListener('change',event=>{const checkbox=event.target.closest('[data-income-order]');if(!checkbox)return;const id=checkbox.dataset.incomeOrder;if(checkbox.checked){if(!selectedOtherIncomeOrderIds.includes(id))selectedOtherIncomeOrderIds.push(id);}else selectedOtherIncomeOrderIds=selectedOtherIncomeOrderIds.filter(orderId=>orderId!==id);renderOtherIncomeOrderPicker();});
 ['otherIncomeAmount','otherIncomeExpense'].forEach(id=>byId(id).addEventListener('input',()=>byId('otherIncomeNet').textContent=compactCurrency(Number(byId('otherIncomeAmount').value||0)-Number(byId('otherIncomeExpense').value||0))));
-byId('otherIncomeForm').addEventListener('submit',async event=>{event.preventDefault();const submitButton=byId('otherIncomeForm').querySelector('button[type="submit"],button.primary');if(submitButton.disabled)return;submitButton.disabled=true;const originalSubmitText=submitButton.textContent;submitButton.textContent='保存中…';const editId=byId('otherIncomeForm').dataset.editId;const item={id:editId||`OI-${Date.now()}`,date:byId('otherIncomeDate').value,name:byId('otherIncomeName').value.trim(),payer:byId('otherIncomePayer').value.trim(),payee:byId('otherIncomePayee').value.trim(),orderId:selectedOtherIncomeOrderIds[0]||'',orderIds:[...selectedOtherIncomeOrderIds],amount:Number(byId('otherIncomeAmount').value||0),expense:Number(byId('otherIncomeExpense').value||0)};const index=otherIncomes.findIndex(record=>record.id===editId);if(index>=0)otherIncomes[index]=item;else otherIncomes.unshift(item);try{await saveOtherIncome(item);delete byId('otherIncomeForm').dataset.editId;byId('otherIncomeDialog').close();renderAll();showView('otherIncome');}catch(error){submitButton.disabled=false;submitButton.textContent=originalSubmitText;window.alert(`保存其它收入失败：${error.message}`);}});
+byId('otherIncomeForm').addEventListener('submit',async event=>{event.preventDefault();const submitButton=byId('otherIncomeForm').querySelector('button[type="submit"],button.primary');if(submitButton.disabled)return;submitButton.disabled=true;const originalSubmitText=submitButton.textContent;submitButton.textContent='保存中…';const amountParsed=hotelDomain.parseFinancialAmount(byId('otherIncomeAmount').value,{allowZero:true,field:'其它收入金额'});const expenseParsed=hotelDomain.parseFinancialAmount(byId('otherIncomeExpense').value,{allowZero:true,field:'其它支出金额'});if(!amountParsed.ok||!expenseParsed.ok){submitButton.disabled=false;submitButton.textContent=originalSubmitText;window.alert(!amountParsed.ok?amountParsed.message:expenseParsed.message);return;}const otherIncomeUserId=sessionUserId(),otherIncomeEpoch=sessionEpoch;const previousIncomes=otherIncomes.map(record=>({...record}));const editId=byId('otherIncomeForm').dataset.editId;const item={id:editId||`OI-${Date.now()}`,date:byId('otherIncomeDate').value,name:byId('otherIncomeName').value.trim(),payer:byId('otherIncomePayer').value.trim(),payee:byId('otherIncomePayee').value.trim(),orderId:selectedOtherIncomeOrderIds[0]||'',orderIds:[...selectedOtherIncomeOrderIds],amount:amountParsed.value,expense:expenseParsed.value};const index=otherIncomes.findIndex(record=>record.id===editId);if(index>=0)otherIncomes[index]=item;else otherIncomes.unshift(item);try{await saveOtherIncome(item);if(!isSessionCurrent(otherIncomeUserId,otherIncomeEpoch))return;delete byId('otherIncomeForm').dataset.editId;byId('otherIncomeDialog').close();renderAll();showView('otherIncome');}catch(error){if(!isSessionCurrent(otherIncomeUserId,otherIncomeEpoch))return;otherIncomes=previousIncomes;saveLocalOtherIncomes();renderAll();submitButton.disabled=false;submitButton.textContent=originalSubmitText;window.alert(`保存其它收入失败：${error.message}`);}});
 async function commitPendingImport(){
-  if(!pendingImport)return;
-  const {file,found,imported,duplicate}=pendingImport;
   const status=byId('importStatus');
-  if(duplicate){status.textContent='该文件已经导入过，请先撤回原批次后再导入。';status.classList.remove('success');return;}
-  const confirmButton=status?.querySelector('[data-confirm-import]');if(confirmButton){confirmButton.disabled=true;confirmButton.textContent='正在写入…';}
+  if(!pendingImport){if(status)status.textContent='没有待确认的导入预览。';return;}
+  if(!cloudReady||!currentUser){window.alert('确认导入需要登录云端账号。');return;}
+  if(pendingImport.ownerUserId!==currentUser.id){pendingImport=null;if(status){status.textContent='当前登录账号与导入预览所属账号不一致，已清除旧预览。';status.className='import-status';}return;}
+  const commitUserId=sessionUserId(),commitEpoch=sessionEpoch;
+  const {batch,plan,duplicate,blockingRows}=pendingImport;
+  if(duplicate||blockingRows.length||plan.conflicts.length){window.alert('导入预览仍有重复批次、付款问题或冲突，请先处理后再确认。');return;}
+  const button=status?.querySelector('[data-confirm-import]');
+  if(button){button.disabled=true;button.textContent='正在导入…';}
+  const payload=plan.newOrders.map(order=>{const row=orderToRow(order);delete row.user_id;return row;});
+  if(!batch.financial_date)batch.financial_date=chinaToday();
+  const batchPayload={...batch,user_id:currentUser.id};
+  let result;
   try{
-    const batch=await createImportBatch(file,found.sheetName,imported.length);
-    if(batch?.duplicate){pendingImport={...pendingImport,duplicate:batch.duplicate};renderImportPreview();return;}
-    const prepared=imported.map((order,index)=>({...order,orderCode:batch?.id?`IMP-${batch.id.slice(0,8)}-${String(found.headerRow+2+index).padStart(5,'0')}`:order.orderCode,importBatchId:batch?.id||'',sourceRow:found.headerRow+2+index}));
-    const preparedIds=new Set(prepared.map(order=>String(order.id)));
-    orders=[...prepared,...orders.filter(order=>!preparedIds.has(String(order.id)))];
-    await saveOrdersBatch();
-    await loadCloudData({allowMigration:false,silent:true});
-    if(batch?.id&&ledgerAvailable){for(const order of prepared){if(order.received)await saveLedgerTransaction({orderId:order.id,kind:'customer_receipt',amount:order.received,date:order.orderDate||order.serviceDate,note:'导入订单收款汇总',source:'import'});if(order.supplierPaid)await saveLedgerTransaction({orderId:order.id,kind:'supplier_payment',amount:-order.supplierPaid,date:order.orderDate||order.serviceDate,note:'导入供应商付款汇总',source:'import'});if(order.commissionReceived)await saveLedgerTransaction({orderId:order.id,kind:'commission_receipt',amount:order.commissionReceived,date:order.commissionReceivedDate||order.orderDate||order.serviceDate,note:'导入平台返佣汇总',source:'import'});}}
-    pendingImport=null;activeType='all';dateField='orderDate';dateStart='';dateEnd='';statusFilter='all';paymentFilter='all';supplierPaymentFilter='all';locationFilter='';supplierFilter='';searchTerm='';byId('typeSelect').value='all';byId('dateField').value='orderDate';byId('dateStart').value='';byId('dateEnd').value='';byId('paymentFilter').value='all';byId('supplierPaymentFilter').value='all';byId('locationFilter').value='';byId('supplierFilter').value='';byId('orderSearch').value='';updateStatusOptions();byId('periodSelect').value='all';byId('periodMonth').value=today.slice(0,7);renderAll();status.innerHTML=`已导入 ${prepared.length} 笔订单 · 工作表：${escapeHtml(found.sheetName)} · 文件：${escapeHtml(file.name)}${batch?.id?` · 批次 ${escapeHtml(batch.id)}`:''}`;if(batch?.id)status.innerHTML+=`<button class="button quiet" type="button" data-revert-import="${escapeHtml(batch.id)}">撤回本批次</button>`;status.classList.add('success');showView('orders');window.alert(`已成功导入 ${prepared.length} 笔真实订单。`);
-  }catch(error){status.textContent=`导入失败：${error.message}`;status.classList.remove('success');window.alert(`导入失败：${error.message}`);}
+    const response=await supabaseClient.rpc('commit_import_batch',{p_batch:batchPayload,p_orders:payload,p_request_id:batchPayload.id});
+    if(response.error)throw response.error;
+    result=response.data||{};
+  }catch(error){
+    if(!isSessionCurrent(commitUserId,commitEpoch))return;
+    const definite=Boolean(error&&(error.code||error.status));
+    pendingImport.errorMessage=definite?`导入失败：${error.message}`:'导入提交结果未知：可能已提交，也可能未提交。请保留当前预览并重试同一批次，不要重新选择文件生成新批次。';
+    renderImportPreview();
+    return;
+  }
+  if(!isSessionCurrent(commitUserId,commitEpoch))return;
+  const batchId=result.batch_id||batchPayload.id;
+  pendingImport=null;
+  let refreshError=null;
+  try{await loadCloudData({allowMigration:false,silent:true});}catch(error){refreshError=error;}
+  if(!isSessionCurrent(commitUserId,commitEpoch))return;
+  if(status){
+    if(refreshError){
+      status.className='import-status';
+      status.innerHTML=`导入事务已提交（批次 ${escapeHtml(batchId)}），但刷新数据失败，请重新加载页面核对，不要重复导入。`;
+    }else{
+      status.className='import-status success';
+      status.innerHTML=`已导入 ${Number(result.order_count||payload.length)} 笔订单，批次流水 ${Number(result.ledger_count||0)} 笔 · 批次 ${escapeHtml(batchId)} <button class="button quiet" type="button" data-revert-import="${escapeHtml(batchId)}">撤回本批次</button>`;
+    }
+  }
+  renderAll();showView('orders');
 }
 function renderImportPreview(){
   const status=byId('importStatus');if(!status||!pendingImport)return;
-  const {file,found,imported,duplicate}=pendingImport;const issues=imported.filter(order=>Array.isArray(order.issues)&&order.issues.length).length;
-  status.className='import-status';status.innerHTML=`<strong>导入预览：</strong>${imported.length} 笔订单 · 工作表：${escapeHtml(found.sheetName)} · 异常行 ${issues} · 文件：${escapeHtml(file.name)}${duplicate?'<br><span>该文件已存在导入批次，不能重复写入；请先撤回原批次。</span>': '<br><span>确认后会写入当前账号，并记录导入批次；请确认文件和账号无误。</span>'}<div class="import-preview-actions"><button class="button quiet" type="button" data-cancel-import>取消</button><button class="button primary" type="button" data-confirm-import ${duplicate?'disabled':''}>确认导入</button></div>`;
+  const {file,found,imported,duplicate,plan,blockingRows,errorMessage}=pendingImport;
+  const issueOrders=imported.filter(order=>Array.isArray(order.issues)&&order.issues.length);
+  const issueHtml=issueOrders.length
+    ?`<div class="import-preview-issues">${issueOrders.slice(0,30).map(order=>`<div><b>第 ${order.sourceRow || '?'} 行</b><span>${escapeHtml(order.issues.join('；'))}</span></div>`).join('')}${issueOrders.length>30?`<small>另有 ${issueOrders.length-30} 行问题未展开</small>`:''}</div>`
+    :'';
+  const blockingHtml=blockingRows.length
+    ?`<div class="import-preview-issues">${blockingRows.slice(0,30).map(item=>`<div><b>第 ${item.sourceRow || '?'} 行</b><span>${escapeHtml(item.reason)}</span></div>`).join('')}${blockingRows.length>30?`<small>另有 ${blockingRows.length-30} 行问题未展开</small>`:''}</div>`
+    :'';
+  const conflictLabels={invalid_source_row:'来源行无效',duplicate_source_row:'批次内来源行重复',primary_key_conflict:'订单 ID 冲突'};
+  const conflictHtml=plan.conflicts.length
+    ?`<div class="import-preview-issues">${plan.conflicts.slice(0,30).map(item=>`<div><b>第 ${item.sourceRow || '?'} 行</b><span>${escapeHtml(conflictLabels[item.reason]||item.reason)}</span></div>`).join('')}</div>`
+    :'';
+  const errorHtml=errorMessage?`<div class="import-preview-issues"><div><b>上次提交提示</b><span>${escapeHtml(errorMessage)}</span></div></div>`:'';
+  const canCommit=!duplicate&&!blockingRows.length&&!plan.conflicts.length;
+  status.className='import-status';
+  status.innerHTML=`<strong>导入预览：</strong>${imported.length} 笔订单 · 工作表：${escapeHtml(found.sheetName)} · 异常行 ${issueOrders.length} · 文件：${escapeHtml(file.name)}${duplicate?'<br><span>该文件已有进行中的导入批次，不能重复写入；请先处理原批次。</span>':''}${errorHtml}${issueHtml}${blockingHtml}${conflictHtml}<br><span>${canCommit?'确认后将在同一个数据库事务中写入当前批次的订单和流水，不会覆盖其他批次。':'请先修正上述付款问题或处理重复批次/冲突后再导入。'}</span><div class="import-preview-actions"><button class="button quiet" type="button" data-cancel-import>取消</button><button class="button primary" type="button" data-confirm-import ${canCommit?'':'disabled'}>${canCommit?'确认导入':'确认导入（需先处理问题）'}</button></div>`;
+}
+function importBlockReasonText(assessment){
+  const blockers=Array.isArray(assessment?.blockers)?assessment.blockers:[];
+  const reasonLabels={order_changed_after_import:'导入后订单被修改',ledger_changed_after_import:'导入后流水或收付款发生变化',missing_import_snapshot:'缺少导入快照'};
+  return blockers.map(item=>{
+    if(item.order_code||item.order_id){
+      const reasons=(Array.isArray(item.reasons)?item.reasons:[]).map(reason=>reasonLabels[reason]||reason).join('、');
+      return `${item.order_code||item.order_id}：${reasons}`;
+    }
+    if(item.reason==='order_count_mismatch')return `订单数量与快照不一致（快照 ${item.expected} 笔，现有 ${item.actual} 笔）`;
+    return String(item.reason||'需人工核对');
+  }).join('\n');
 }
 async function revertImportBatch(batchId){
   if(!batchId||!cloudReady||!currentUser)return;
-  if(!window.confirm('确认撤回这个导入批次吗？该批次订单会从当前账号删除，操作不可恢复。'))return;
-  const batchOrders=orders.filter(order=>order.importBatchId===batchId),ids=batchOrders.map(order=>order.id);
+  let assessment;
   try{
-    if(ids.length){const ledgerDelete=ledgerAvailable?await supabaseClient.from('ledger_transactions').delete().in('order_id',ids):{error:null};if(ledgerDelete.error)throw ledgerDelete.error;const orderDelete=await supabaseClient.from('orders').delete().in('id',ids);if(orderDelete.error)throw orderDelete.error;}
-    const result=await supabaseClient.from('import_batches').update({status:'reverted',reverted_at:new Date().toISOString()}).eq('id',batchId).eq('user_id',currentUser.id);if(result.error)throw result.error;
-    await loadCloudData({allowMigration:false});byId('importStatus').textContent=`已撤回导入批次，删除 ${ids.length} 笔订单。`;byId('importStatus').classList.add('success');
+    const response=await supabaseClient.rpc('preview_import_batch_revert',{p_batch_id:batchId});
+    if(response.error)throw response.error;
+    assessment=response.data||{};
+  }catch(error){window.alert(`撤回前核对失败：${error.message}`);return;}
+  if(assessment.status==='already_reverted'){window.alert('该批次已经撤回。');return;}
+  if(assessment.status==='not_found'){window.alert('导入批次不存在或不属于当前账号。');return;}
+  if(assessment.status!=='ok'){
+    const details=importBlockReasonText(assessment);
+    window.alert(`该批次暂不能自动撤回，存在后续手工修改或缺少快照，需人工核对：\n\n${details||'服务端未返回明细'}`);
+    return;
+  }
+  if(!window.confirm(`确认撤回该导入批次吗？\n\n将删除本批次原始导入订单 ${Number(assessment.order_count||0)} 笔、导入流水 ${Number(assessment.ledger_count||0)} 笔，涉及客户收款合计 ${compactCurrency(Number(assessment.total_received||0))}。\n\n批次记录与导入快照会保留用于审计；撤回后重新导入必须使用新的批次。`))return;
+  try{
+    const response=await supabaseClient.rpc('revert_import_batch',{p_batch_id:batchId});
+    if(response.error)throw response.error;
+    const result=response.data||{};
+    if(result.status==='blocked'){
+      window.alert(`该批次暂不能自动撤回，需人工核对：\n\n${importBlockReasonText(result)||'服务端未返回明细'}`);
+      return;
+    }
+    if(!['reverted','already_reverted'].includes(result.status))throw new Error('服务端未返回可识别的撤回结果');
+    await loadCloudData({allowMigration:false,silent:true});
+    renderAll();showView('orders');
+    const status=byId('importStatus');
+    if(status){
+      status.className='import-status success';
+      status.textContent=result.status==='already_reverted'?'该批次已经撤回。':`已撤回导入批次，删除 ${Number(result.orders_deleted||0)} 笔订单和 ${Number(result.ledger_deleted||0)} 笔导入流水。`;
+    }
   }catch(error){window.alert(`撤回失败：${error.message}`);}
 }
 async function importExcelPreview(file){
-  if(!window.XLSX){window.alert('Excel 解析组件未加载，请检查网络后刷新重试。');return;}
+  const uploadUserId=sessionUserId(),uploadEpoch=sessionEpoch;
   const button=byId('importExcel');
-  button.textContent='正在导入…';
+  button.textContent='正在加载组件…';
   button.disabled=true;
   try{
+    await ensureVendor('xlsx');
+    if(!isSessionCurrent(uploadUserId,uploadEpoch))return;
+    if(!window.XLSX)throw new Error('Excel 解析组件未加载，请检查网络后重试。');
+    button.textContent='正在解析…';
     const workbook=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true});
-    const aliases={
-      order:["\u4e0b\u5355\u65e5\u671f"],
-      service:["\u5165\u4f4f\u65e5\u671f/\u98de\u884c\u65e5\u671f","\u5165\u4f4f\u65e5\u671f","\u51fa\u53d1\u65e5\u671f"],
-      location:["\u57ce\u5e02","\u51fa\u53d1\u5730/\u76ee\u7684\u5730","\u822a\u7ebf"],
-      supplier:["\u9152\u5e97/\u673a\u7968","\u9152\u5e97","\u822a\u53f8"],
-      product:["\u623f\u578b","\u822a\u73ed"],
-      count:["\u665a\u6570/\u5f20\u6570","\u665a\u6570","\u5f20\u6570"],
-      confirmation:["\u786e\u8ba4\u53f7/\u7968\u53f7","\u786e\u8ba4\u53f7","\u7968\u53f7"],
-      traveler:["\u5165\u4f4f\u4eba/\u4e58\u673a\u4eba","\u5165\u4f4f\u4eba","\u4e58\u673a\u4eba"],
-      cost:["\u6210\u672c\u91d1\u989d","\u6210\u672c"],
-      booker:["\u9884\u5b9a\u4eba","\u9884\u8ba2\u4eba"],
-      invoice:["\u53d1\u7968","\u5f00\u7968\u516c\u53f8","\u5f00\u7968\u4fe1\u606f"],
-      payment:["\u4ed8\u6b3e\u72b6\u6001","\u6536\u6b3e\u72b6\u6001"],
-      paymentPlatform:["\u4ed8\u6b3e\u5e73\u53f0","\u652f\u4ed8\u5e73\u53f0","\u4ed8\u6b3e\u6e20\u9053","\u652f\u4ed8\u6e20\u9053"],
-      gmv:["\u6536\u6b3e\u91d1\u989d","GMV","\u552e\u4ef7"],
-      profit:["\u5229\u6da6"]
-    };
-    const normalize=value=>String(value??'').replace(/[\\s\u3000]/g,'').toLowerCase();
-    const findColumn=(headers,names)=>{const wanted=names.map(normalize);return headers.findIndex(header=>wanted.includes(normalize(header)));};
+    if(!isSessionCurrent(uploadUserId,uploadEpoch))return;
     let found=null;
     for(const sheetName of workbook.SheetNames){
       const matrix=XLSX.utils.sheet_to_json(workbook.Sheets[sheetName],{header:1,defval:null,raw:true});
-      for(let headerRow=0;headerRow<Math.min(matrix.length,30);headerRow++){
-        const headers=Array.isArray(matrix[headerRow])?matrix[headerRow]:[];
-        const columns={};
-        Object.entries(aliases).forEach(([key,names])=>{columns[key]=findColumn(headers,names);});
-        const recognized=Object.values(columns).filter(index=>index>=0).length;
-        if(columns.order>=0 && columns.supplier>=0 && columns.gmv>=0 && recognized>=6){found={sheetName,matrix,headerRow,headers,columns};break;}
-      }
-      if(found)break;
+      const header=importCore.findImportHeader(matrix);
+      if(header){found={sheetName,matrix,...header};break;}
     }
-    if(!found){const sheetSummary=workbook.SheetNames.join('、');const firstSheet=XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]],{header:1,defval:null,raw:true})[0]||[];const firstHeader=firstSheet.map(value=>String(value??'')).join('、');if(/收件人姓名|收件人电话|物品名称|月结卡号/.test(firstHeader))throw new Error(`当前文件“${file.name}”是快递/寄件模板，不是酒店订单汇总。请选择“2026年订单汇总.xlsx”。`);throw new Error(`未找到订单表。当前文件“${file.name}”的工作表为：${sheetSummary}。需要包含“下单日期、酒店/机票、收款金额”等列。`);}
-    const c=found.columns;
-    const cell=(row,key)=>c[key]>=0?row[c[key]]:null;
-    const imported=found.matrix.slice(found.headerRow+1).filter(row=>Array.isArray(row)&&row.some(value=>value!==null&&value!=='')).map((row,index)=>mapExcelRow([
-      cell(row,'order'),cell(row,'service'),cell(row,'location'),cell(row,'supplier'),cell(row,'product'),cell(row,'count'),cell(row,'confirmation'),cell(row,'traveler'),cell(row,'cost'),cell(row,'booker'),cell(row,'invoice'),cell(row,'payment'),cell(row,'paymentPlatform'),null,cell(row,'gmv'),cell(row,'profit')
-    ],index)).filter(order=>order.orderDate||order.serviceDate||order.supplier!=='待确认'||order.gmv!==0);
+    if(!found){
+      const sheetSummary=workbook.SheetNames.join('、');
+      const firstSheet=XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]],{header:1,defval:null,raw:true})[0]||[];
+      const firstHeader=firstSheet.map(value=>String(value??'')).join('、');
+      if(/收件人姓名|收件人电话|物品名称|月结卡号/.test(firstHeader))throw new Error(`当前文件“${file.name}”是快递/寄件模板，不是酒店订单汇总。请选择“2026年订单汇总.xlsx”。`);
+      throw new Error(`未找到订单表。当前文件“${file.name}”的工作表为：${sheetSummary}。需要包含“下单日期、酒店/机票、收款金额”等列。`);
+    }
+    const imported=importCore.extractImportOrders(found.matrix,found);
     if(imported.length<1||!imported.some(order=>order.supplier!=='待确认'&&order.gmv>0))throw new Error(`已找到工作表“${found.sheetName}”，但没有识别到有效订单行。`);
-    pendingImport={file,found,imported};
-    const batchCheck=await createImportBatch(file,found.sheetName,imported.length,{create:false});pendingImport.duplicate=batchCheck?.duplicate||null;renderImportPreview();
+    const fingerprint=await importFingerprint(file);
+    if(!isSessionCurrent(uploadUserId,uploadEpoch))return;
+    const batchId=globalThis.crypto?.randomUUID?.();
+    if(!batchId)throw new Error('当前浏览器无法生成导入批次 UUID');
+    const batch={id:batchId,user_id:currentUser?.id||'',sheet_name:found.sheetName,file_name:file.name,file_fingerprint:fingerprint,row_count:imported.length};
+    const plan=importCore.planImportBatch({candidates:imported,batch,existingOrders:orders});
+    const blockingRows=imported.map(order=>({sourceRow:order.sourceRow,reason:importCore.importRowBlockReason(order)})).filter(item=>item.reason);
+    const existingBatch=await findExistingImportBatch(file,fingerprint);
+    if(!isSessionCurrent(uploadUserId,uploadEpoch))return;
+    pendingImport={file,found,imported,batch,plan,blockingRows,ownerUserId:uploadUserId};
+    pendingImport.duplicate=existingBatch?.status==='active'?existingBatch:null;
+    renderImportPreview();
     return;
-  }catch(error){byId('importStatus').textContent=`导入失败：${error.message}`;byId('importStatus').classList.remove('success');window.alert(`导入失败：${error.message}`);}
-  finally{button.textContent='导入 Excel';button.disabled=false;byId('excelFile').value='';}
+  }catch(error){if(!isSessionCurrent(uploadUserId,uploadEpoch))return;byId('importStatus').textContent=`导入失败：${error.message}`;byId('importStatus').classList.remove('success');window.alert(`导入失败：${error.message}`);}
+  finally{if(isSessionCurrent(uploadUserId,uploadEpoch)){button.textContent='导入 Excel';button.disabled=false;byId('excelFile').value='';}}
 }
-importExcelFixed=importExcelPreview;
 
-byId('periodSelect').addEventListener('change',()=>{if(byId('periodSelect').value==='current')byId('periodMonth').value=today.slice(0,7);renderAll();});
+
+byId('periodSelect').addEventListener('change',()=>{if(byId('periodSelect').value==='current')byId('periodMonth').value=chinaToday().slice(0,7);renderAll();});
 byId('periodMonth').addEventListener('change',()=>{if(byId('periodMonth').value)byId('periodSelect').value='custom';renderAll();});
-byId('otherIncomePeriodSelect').addEventListener('change',()=>{if(byId('otherIncomePeriodSelect').value==='current')byId('otherIncomePeriodMonth').value=today.slice(0,7);syncOtherIncomeMonthPicker();});
+byId('otherIncomePeriodSelect').addEventListener('change',()=>{if(byId('otherIncomePeriodSelect').value==='current')byId('otherIncomePeriodMonth').value=chinaToday().slice(0,7);syncOtherIncomeMonthPicker();});
 byId('otherIncomePeriodMonth').addEventListener('change',()=>{if(byId('otherIncomePeriodMonth').value)byId('otherIncomePeriodSelect').value='custom';syncOtherIncomeMonthPicker();});
-byId('applyOtherIncomeFilters').addEventListener('click',()=>{otherIncomePeriod=byId('otherIncomePeriodSelect').value;otherIncomeMonth=byId('otherIncomePeriodMonth').value||today.slice(0,7);otherIncomeDateStart=byId('otherIncomeDateStart').value;otherIncomeDateEnd=byId('otherIncomeDateEnd').value;otherIncomeKind=byId('otherIncomeKindFilter').value;otherIncomeLink=byId('otherIncomeLinkFilter').value;otherIncomeSearch=byId('otherIncomeSearch').value.trim();renderOtherIncome();byId('applyOtherIncomeFilters').classList.add('filter-applied');setTimeout(()=>byId('applyOtherIncomeFilters').classList.remove('filter-applied'),450);});
-byId('clearOtherIncomeFilters').addEventListener('click',()=>{otherIncomePeriod='all';otherIncomeMonth=today.slice(0,7);otherIncomeDateStart='';otherIncomeDateEnd='';otherIncomeKind='all';otherIncomeLink='all';otherIncomeSearch='';byId('otherIncomePeriodSelect').value='all';byId('otherIncomePeriodMonth').value=otherIncomeMonth;byId('otherIncomeDateStart').value='';byId('otherIncomeDateEnd').value='';byId('otherIncomeKindFilter').value='all';byId('otherIncomeLinkFilter').value='all';byId('otherIncomeSearch').value='';syncOtherIncomeMonthPicker();renderOtherIncome();});
+byId('applyOtherIncomeFilters').addEventListener('click',()=>{otherIncomePeriod=byId('otherIncomePeriodSelect').value;otherIncomeMonth=byId('otherIncomePeriodMonth').value||chinaToday().slice(0,7);otherIncomeDateStart=byId('otherIncomeDateStart').value;otherIncomeDateEnd=byId('otherIncomeDateEnd').value;otherIncomeKind=byId('otherIncomeKindFilter').value;otherIncomeLink=byId('otherIncomeLinkFilter').value;otherIncomeSearch=byId('otherIncomeSearch').value.trim();renderOtherIncome();byId('applyOtherIncomeFilters').classList.add('filter-applied');setTimeout(()=>byId('applyOtherIncomeFilters').classList.remove('filter-applied'),450);});
+byId('clearOtherIncomeFilters').addEventListener('click',()=>{otherIncomePeriod='all';otherIncomeMonth=chinaToday().slice(0,7);otherIncomeDateStart='';otherIncomeDateEnd='';otherIncomeKind='all';otherIncomeLink='all';otherIncomeSearch='';byId('otherIncomePeriodSelect').value='all';byId('otherIncomePeriodMonth').value=otherIncomeMonth;byId('otherIncomeDateStart').value='';byId('otherIncomeDateEnd').value='';byId('otherIncomeKindFilter').value='all';byId('otherIncomeLinkFilter').value='all';byId('otherIncomeSearch').value='';syncOtherIncomeMonthPicker();renderOtherIncome();});
 byId('dashboardDateField').addEventListener('change',e=>{dashboardDateField=e.target.value;renderAll();});
 byId('authForm').addEventListener('submit',event=>{event.preventDefault();signIn();});
 byId('authSignUp').addEventListener('click',()=>showRegisterUI(true));
@@ -1733,38 +2014,7 @@ byId('knowledgeForm').addEventListener('submit',saveKnowledgeDraft);
 byId('scanDataQuality').addEventListener('click',()=>{byId('aiCleaningResults').innerHTML='<span class="ai-status">正在扫描订单字段和重复记录…</span>';setTimeout(renderDataCleaning,0);});
 byId('previewCleanup').addEventListener('click',renderCleanupPreview);
 document.querySelectorAll('[data-ai-example]').forEach(button=>button.addEventListener('click',()=>{byId('aiAccountingText').value=button.dataset.aiExample;byId('aiAccountingText').focus();}));
-function renderOrders(){
-  renderOrdersBase();
-  document.querySelectorAll('#mobileOrderList article[data-detail]').forEach(card=>{
-    const order=orders.find(item=>item.id===card.dataset.detail);
-    if(!order)return;
-    card.classList.toggle('unpaid-order',paymentIssue(order));
-    const money=card.querySelector('.mobile-order-money > div:last-child');
-    if(money){
-      money.innerHTML=isCommissionOrder(order)
-        ? `<small>\u5ba2\u4eba\u524d\u53f0\u652f\u4ed8 \u00b7 \u5e73\u53f0\u8fd4\u4f63</small><small>\u8fd4\u4f63\uff1a${commissionStatusText(order)}</small><small>${invoiceText(order)}</small>`
-         : `<small>\u5ba2\u6237\uff1a${escapeHtml(paymentText(order))}</small><small>\u4f9b\u5e94\u5546\uff1a${escapeHtml(supplierPaymentText(order))}${order.paymentPlatform?` \u00b7 ${escapeHtml(order.paymentPlatform)}`:''}</small><small>${escapeHtml(invoiceText(order))}</small>`;
-    }
-  });
-  const actionHead=document.querySelector('#ordersView thead th:last-child');
-  if(actionHead){actionHead.textContent='操作';actionHead.style.width='104px';}
-  document.querySelectorAll('#orderTable tr[data-detail]').forEach(row=>{
-    const productCell=row.children[6];
-    if(productCell&&!productCell.querySelector('.confirmation-line')){
-      productCell.insertAdjacentHTML('beforeend','<small class="confirmation-line">确认号：未填写</small>');
-    }
-    const actionCell=row.lastElementChild;
-    if(actionCell){const orderId=escapeHtml(row.dataset.detail);actionCell.innerHTML=`<div class="order-actions"><button class="button quiet" data-open-order="${orderId}">查看</button><button class="button quiet danger" data-delete-order="${orderId}">删除</button></div>`;}
-  });
-  document.querySelectorAll('#mobileOrderList article[data-detail]').forEach(card=>{
-    const subtitle=card.querySelector('.mobile-order-subtitle');
-    if(subtitle&&!subtitle.querySelector('.mobile-order-confirmation')){
-      const first=subtitle.querySelector('span');
-      if(first)first.insertAdjacentHTML('afterend','<span class="mobile-order-confirmation">确认号：未填写</span>');
-    }
-    if(!card.querySelector('[data-delete-order]')){const orderId=escapeHtml(card.dataset.detail);card.insertAdjacentHTML('beforeend',`<div class="mobile-order-actions"><button class="button quiet" data-open-order="${orderId}">查看详情</button><button class="button quiet danger" data-delete-order="${orderId}">删除订单</button></div>`);}
-  });
-};
+function renderOrders(){ renderOrdersBase(); }
 
 function assistantMessageMetadata(message){
   if(!message?.metadata)return {};
@@ -1794,7 +2044,9 @@ function renderMemoryList(){
 async function loadAssistantMemories(){
   assistantMemories=[];renderMemoryList();
   if(!cloudReady||!currentUser||!supabaseClient)return;
+  const userId=currentUser.id,epoch=sessionEpoch;
   const {data,error}=await supabaseClient.from('assistant_memories').select('id,kind,title,content,source,status,created_at,updated_at').order('updated_at',{ascending:false}).limit(100);
+  if(!isSessionCurrent(userId,epoch))return;
   if(error){if(!['42P01','PGRST205'].includes(error.code)&&error.status!==404)console.warn('AI记忆暂不可用',error.message);return;}
   assistantMemories=data||[];renderMemoryList();
 }
@@ -2310,19 +2562,41 @@ function renderAssistantConversationHistory(){
   }).join('');
 }
 async function loadAssistantConversations(){
-  const baseFields='id,title,summary,created_at,updated_at';let result=await supabaseClient.from('assistant_conversations').select(`${baseFields},status,archived_at`).eq('user_id',currentUser.id).order('updated_at',{ascending:false}).limit(50);
-  if(result.error){assistantConversationStatusSupported=false;result=await supabaseClient.from('assistant_conversations').select(baseFields).eq('user_id',currentUser.id).order('updated_at',{ascending:false}).limit(50);}else assistantConversationStatusSupported=true;
+  const userId=currentUser?.id||'',epoch=sessionEpoch;
+  const baseFields='id,title,summary,created_at,updated_at';let result=await supabaseClient.from('assistant_conversations').select(`${baseFields},status,archived_at`).eq('user_id',userId).order('updated_at',{ascending:false}).limit(50);
+  if(!isSessionCurrent(userId,epoch))return;
+  if(result.error){assistantConversationStatusSupported=false;result=await supabaseClient.from('assistant_conversations').select(baseFields).eq('user_id',userId).order('updated_at',{ascending:false}).limit(50);}else assistantConversationStatusSupported=true;
+  if(!isSessionCurrent(userId,epoch))return;
   if(result.error)throw result.error;
   assistantConversations=(result.data||[]).map(item=>({...item,status:item.status||'active'}));
-  if(assistantConversationStatusSupported){const cutoff=new Date(Date.now()-30*24*60*60*1000).toISOString();const stale=assistantConversations.filter(item=>item.status==='active'&&item.updated_at&&item.updated_at<cutoff);if(stale.length){const ids=stale.map(item=>item.id);const archivedAt=new Date().toISOString();const {error}=await supabaseClient.from('assistant_conversations').update({status:'archived',archived_at:archivedAt}).in('id',ids).eq('user_id',currentUser.id);if(!error)assistantConversations=assistantConversations.map(item=>ids.includes(item.id)?{...item,status:'archived',archived_at:archivedAt}:item);}}
+  if(assistantConversationStatusSupported){const cutoff=new Date(Date.now()-30*24*60*60*1000).toISOString();const stale=assistantConversations.filter(item=>item.status==='active'&&item.updated_at&&item.updated_at<cutoff);if(stale.length){const ids=stale.map(item=>item.id);const archivedAt=new Date().toISOString();const {error}=await supabaseClient.from('assistant_conversations').update({status:'archived',archived_at:archivedAt}).in('id',ids).eq('user_id',userId);if(!isSessionCurrent(userId,epoch))return;if(!error)assistantConversations=assistantConversations.map(item=>ids.includes(item.id)?{...item,status:'archived',archived_at:archivedAt}:item);}}
   renderAssistantConversationHistory();updateAssistantConversationHeader();
 }
 async function ensureAssistantConversation(){
-  if(!cloudReady||!currentUser||!supabaseClient)return false;const savedId=localStorage.getItem(assistantConversationStorageKey());let conversation=assistantConversations.find(item=>item.id===savedId&&item.status!=='archived')||assistantConversations.find(item=>item.status!=='archived');
-  if(!conversation){const payload={user_id:currentUser.id,title:'AI 工作台',summary:''};if(assistantConversationStatusSupported)payload.status='active';let result=await supabaseClient.from('assistant_conversations').insert(payload).select('id,title,summary,created_at,updated_at').single();if(result.error&&assistantConversationStatusSupported){assistantConversationStatusSupported=false;result=await supabaseClient.from('assistant_conversations').insert({user_id:currentUser.id,title:'AI 工作台',summary:''}).select('id,title,summary,created_at,updated_at').single();}if(result.error)throw result.error;conversation={...result.data,status:'active'};assistantConversations=[conversation,...assistantConversations];}
+  if(!cloudReady||!currentUser||!supabaseClient)return false;const userId=currentUser.id,epoch=sessionEpoch;const savedId=localStorage.getItem(assistantConversationStorageKey());let conversation=assistantConversations.find(item=>item.id===savedId&&item.status!=='archived')||assistantConversations.find(item=>item.status!=='archived');
+  if(!conversation){const payload={user_id:userId,title:'AI 工作台',summary:''};if(assistantConversationStatusSupported)payload.status='active';let result=await supabaseClient.from('assistant_conversations').insert(payload).select('id,title,summary,created_at,updated_at').single();if(!isSessionCurrent(userId,epoch))return false;if(result.error&&assistantConversationStatusSupported){assistantConversationStatusSupported=false;result=await supabaseClient.from('assistant_conversations').insert({user_id:userId,title:'AI 工作台',summary:''}).select('id,title,summary,created_at,updated_at').single();}if(!isSessionCurrent(userId,epoch))return false;if(result.error)throw result.error;conversation={...result.data,status:'active'};assistantConversations=[conversation,...assistantConversations];}
   assistantConversationId=conversation.id;localStorage.setItem(assistantConversationStorageKey(),assistantConversationId);updateAssistantConversationHeader();renderAssistantConversationHistory();return true;
 }
-async function loadAssistantWorkspace(){assistantWorkspaceAvailable=false;assistantMessages=[];assistantContext={};assistantKnowledge=[];assistantMemories=[];assistantMemoryDraft=null;assistantConversations=[];resetAiDraftUi();renderAssistantConversation();renderKnowledgeList();renderMemoryList();if(!cloudReady||!currentUser||!supabaseClient)return;try{await loadAssistantConversations();await ensureAssistantConversation();const {data:knowledge,error}=await supabaseClient.from('assistant_knowledge').select('id,title,category,scope,content,source,status,version,updated_at').order('updated_at',{ascending:false}).limit(50);if(error)throw error;await loadAssistantConversationData(assistantConversationId);assistantKnowledge=knowledge||[];await loadAssistantMemories();assistantWorkspaceAvailable=true;renderAssistantConversation();renderKnowledgeList();renderMemoryList();}catch(error){if(!['42P01','PGRST205'].includes(error?.code)&&error?.status!==404)console.warn('AI workspace data unavailable',error.message);renderAssistantConversation();renderKnowledgeList();renderMemoryList();}}
+async function loadAssistantWorkspace(){
+  const userId=currentUser?.id||'',epoch=sessionEpoch;
+  assistantWorkspaceAvailable=false;assistantMessages=[];assistantContext={};assistantKnowledge=[];assistantMemories=[];assistantMemoryDraft=null;assistantConversations=[];resetAiDraftUi();renderAssistantConversation();renderKnowledgeList();renderMemoryList();
+  if(!cloudReady||!currentUser||!supabaseClient)return;
+  try{
+    await loadAssistantConversations();if(!isSessionCurrent(userId,epoch))return;
+    await ensureAssistantConversation();if(!isSessionCurrent(userId,epoch))return;
+    const {data:knowledge,error}=await supabaseClient.from('assistant_knowledge').select('id,title,category,scope,content,source,status,version,updated_at').order('updated_at',{ascending:false}).limit(50);
+    if(error)throw error;
+    if(!isSessionCurrent(userId,epoch))return;
+    await loadAssistantConversationData(assistantConversationId);if(!isSessionCurrent(userId,epoch))return;
+    assistantKnowledge=knowledge||[];
+    await loadAssistantMemories();if(!isSessionCurrent(userId,epoch))return;
+    assistantWorkspaceAvailable=true;renderAssistantConversation();renderKnowledgeList();renderMemoryList();
+  }catch(error){
+    if(!isSessionCurrent(userId,epoch))return;
+    if(!['42P01','PGRST205'].includes(error?.code)&&error?.status!==404)console.warn('AI workspace data unavailable',error.message);
+    renderAssistantConversation();renderKnowledgeList();renderMemoryList();
+  }
+}
 async function autoTitleAssistantConversation(question,data){
   const conversation=assistantConversations.find(item=>item.id===assistantConversationId);
   if(!conversation||(conversation.title&&conversation.title!=='AI 工作台'))return;
@@ -2382,21 +2656,6 @@ function aiDraftFormChanges(){
   const fields=Object.keys(after).filter(key=>String(before[key]??'')!==String(after[key]??'')).sort();
   return {count:fields.length,fields};
 }
-async function markOrderDraftApplied(draftId,appliedDiff=null){
-  if(!draftId||!currentUser||!supabaseClient)return;
-  const appliedAt=new Date().toISOString();
-  const payload={status:'applied',applied_at:appliedAt};
-  if(appliedDiff&&Number(appliedDiff.count)>0){
-    payload.applied_field_changes=Number(appliedDiff.count)||0;
-    payload.applied_changed_fields=Array.isArray(appliedDiff.fields)?appliedDiff.fields.slice(0,100):[];
-  }
-  let {error}=await supabaseClient.from('order_intake_drafts').update(payload).eq('id',draftId).eq('user_id',currentUser.id).eq('status','pending');
-  if(error&&['42703','PGRST204'].includes(error.code)){
-    const fallback=await supabaseClient.from('order_intake_drafts').update({status:'applied',applied_at:appliedAt}).eq('id',draftId).eq('user_id',currentUser.id).eq('status','pending');
-    error=fallback.error;
-  }
-  if(error&&!['42P01','PGRST205'].includes(error.code)&&error.status!==404)console.warn('AI draft applied status update failed',error.message);
-}
 async function discardPendingOrderDraftsForConversation(conversationId){
   if(!conversationId||!currentUser||!supabaseClient)return;
   const {error}=await supabaseClient.from('order_intake_drafts').update({status:'discarded',discarded_at:new Date().toISOString()}).eq('conversation_id',conversationId).eq('user_id',currentUser.id).eq('status','pending');
@@ -2408,11 +2667,13 @@ function toggleAssistantMaterialTray(){const body=byId('aiEntryBody');if(!body)r
 async function discardActiveOrderDraft(){if(!aiDraft)return;if(!window.confirm('确认放弃当前草稿吗？放弃后不会删除任何订单。'))return;try{await discardPendingOrderDraftsForConversation(assistantConversationId);}catch(error){console.warn('AI draft discard failed',error?.message||error);}resetAiDraftUi();renderAssistantConversation();const status=byId('aiAccountingStatus');if(status){status.textContent='已放弃当前草稿，不会删除任何订单。';status.className='ai-status success';}}
 function resetAiDraftUi(){aiDraft=null;const draftPanel=byId('aiDraftPanel');if(draftPanel)draftPanel.hidden=true;const matchPanel=byId('aiDraftMatch');if(matchPanel)matchPanel.hidden=true;closeAiInspector();}
 async function loadAssistantConversationData(conversationId){
+  const userId=currentUser?.id||'',epoch=sessionEpoch;
   const [messagesResult,contextResult,pendingResult]=await Promise.all([
     supabaseClient.from('assistant_messages').select('id,role,content,metadata,created_at').eq('conversation_id',conversationId).order('created_at',{ascending:false}).limit(100),
     supabaseClient.from('assistant_context').select('*').eq('conversation_id',conversationId).maybeSingle(),
     supabaseClient.from('assistant_pending_actions').select('id,action_type,affected_record_ids,preview,status,expires_at').eq('conversation_id',conversationId).eq('status','pending').order('created_at',{ascending:false}).limit(1).maybeSingle(),
   ]);
+  if(!isSessionCurrent(userId,epoch))return;
   if(messagesResult.error)throw messagesResult.error;
   if(contextResult.error)throw contextResult.error;
   if(pendingResult.error&&!['42P01','PGRST205'].includes(pendingResult.error.code)&&pendingResult.error.status!==404)throw pendingResult.error;
@@ -2423,6 +2684,7 @@ async function loadAssistantConversationData(conversationId){
   if(pending?.preview){assistantPendingAction={...pending.preview,pending_action_id:pending.id,status:'pending_confirmation'};renderPendingActionPreview(assistantPendingAction);}else{clearPendingAction();}
   let activeDraft=null;
   try{activeDraft=await loadActiveOrderDraftForConversation(conversationId);}catch(error){if(!['42P01','PGRST205'].includes(error?.code)&&error?.status!==404)console.warn('AI draft load failed',error?.message);}
+  if(!isSessionCurrent(userId,epoch))return;
   if(activeDraft?.normalized_payload){const activeDraftPayload=activeDraft.normalized_payload||{};if(Array.isArray(activeDraft.source_material_names)&&activeDraft.source_material_names.length&&!activeDraftPayload.material_order)activeDraftPayload.material_order=true;aiDraft={id:activeDraft.id,data:activeDraftPayload};renderAiDraft();}
   else{aiDraft=null;const draftPanel=byId('aiDraftPanel');if(draftPanel)draftPanel.hidden=true;const matchPanel=byId('aiDraftMatch');if(matchPanel)matchPanel.hidden=true;closeAiInspector();}
   renderAssistantConversation();
@@ -2430,6 +2692,7 @@ async function loadAssistantConversationData(conversationId){
   updateAssistantConversationHeader();
   const firstUser=assistantMessages.find(item=>item.role==='user'&&String(item.content||'').trim());
   const titleDraft=activeDraft?.normalized_payload?{draft:activeDraft.normalized_payload}:null;
+  if(!isSessionCurrent(userId,epoch))return;
   if(firstUser||titleDraft)await autoTitleAssistantConversation(firstUser?.content||'',titleDraft||{});
 }
 
@@ -2505,6 +2768,7 @@ const openEditOrderSplit = openEditOrder;
 openEditOrder = function openEditOrderWithSplitFields(id){
   openEditOrderSplit(id);
   byId('orderForm').dataset.saveMutationId='';
+  delete byId('orderForm').dataset.saveFinancialDates;
   byId('orderForm').dataset.draftId='';
   const order=orders.find(item=>item.id===id);
   if(!order)return;
@@ -2522,12 +2786,28 @@ async function migrateLocalData(){
   const importOrders=scopedOrders.length?scopedOrders:legacyOrders, importIncomes=scopedIncomes.length?scopedIncomes:legacyIncomes;
   if(!importOrders.length&&!importIncomes.length){window.alert('当前浏览器没有可上传的本地数据');return;}
   if(!window.confirm(`确认把本地数据上传到当前账号 ${currentUser.email} 吗？\n\n订单：${importOrders.length} 笔\n其它收入：${importIncomes.length} 笔\n\n请确认当前登录账号正确。`))return;
+  const migrateUserId=sessionUserId(),migrateEpoch=sessionEpoch;
   cloudBusy=true;setSyncStatus('正在上传当前账号的本地数据…','syncing');
   try{
-    if(importOrders.length){orders=importOrders.map(order=>({...order}));const {error}=await supabaseClient.from('orders').upsert(orders.map(orderToRow),{onConflict:'user_id,id'});if(error)throw error;}
+    let uploadedOrders=0;
+    const cloudById=new Map(orders.map(order=>[String(order.id),order]));
+    for(const localOrder of importOrders){
+      if(!isSessionCurrent(migrateUserId,migrateEpoch))return;
+      const existing=cloudById.get(String(localOrder.id));
+      const financialDate=chinaToday();
+      try{
+        await saveOrderAtomically({order:localOrder,expectedVersion:existing?Number(existing.version||0):null,requestId:globalThis.crypto?.randomUUID?.()||`migrate-${Date.now()}-${Math.random().toString(36).slice(2)}`,financialDates:{customer_receipt:financialDate,supplier_payment:financialDate,commission_receipt:financialDate,direct_cost:financialDate}});
+        if(!isSessionCurrent(migrateUserId,migrateEpoch))return;
+        uploadedOrders+=1;
+      }catch(error){
+        throw new Error(`上传订单 ${orderCode(localOrder)} 失败（已完成 ${uploadedOrders} 笔）：${error.message}`);
+      }
+    }
+    if(!isSessionCurrent(migrateUserId,migrateEpoch))return;
     if(importIncomes.length){otherIncomes=importIncomes.map(item=>({...item}));const {error}=await supabaseClient.from('other_income').upsert(otherIncomes.map(otherIncomeToRow),{onConflict:'user_id,id'});if(error)throw error;}
-    await loadCloudData({allowMigration:false});window.alert('本地数据已上传到当前账号。');
-  }catch(error){setSyncStatus(`上传失败：${error.message}`,'sync-error');window.alert(`上传失败：${error.message}`);}
+    if(!isSessionCurrent(migrateUserId,migrateEpoch))return;
+    await loadCloudData({allowMigration:false});if(!isSessionCurrent(migrateUserId,migrateEpoch))return;window.alert(`本地数据已上传到当前账号。订单 ${uploadedOrders} 笔。`);
+  }catch(error){if(!isSessionCurrent(migrateUserId,migrateEpoch))return;setSyncStatus(`上传失败：${error.message}`,'sync-error');window.alert(`上传失败：${error.message}`);}
   finally{cloudBusy=false;}
 };
 
@@ -2689,11 +2969,13 @@ async function importKnowledgeFile(){
     const extension=file.name.split('.').pop()?.toLowerCase();let content='';
     if(['md','markdown','txt'].includes(extension))content=await file.text();
     else if(extension==='docx'){
-      if(!window.mammoth)throw new Error('Word 解析组件未加载，请检查网络后刷新。');
+      status.textContent='正在加载 Word 解析组件…';
+      await ensureVendor('mammoth');
+      if(!window.mammoth)throw new Error('Word 解析组件未加载，请检查网络后重试。');
       const result=await window.mammoth.extractRawText({arrayBuffer:await file.arrayBuffer()});content=result.value||'';
     }else if(extension==='pdf'){
-      const pdfjs=await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
-      pdfjs.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+      const pdfjs=await import('./vendor/pdfjs/pdf.min.mjs');
+      pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdfjs/pdf.worker.min.mjs',document.baseURI).href;
       const pdf=await pdfjs.getDocument({data:await file.arrayBuffer()}).promise;const pages=[];
       for(let pageNumber=1;pageNumber<=pdf.numPages;pageNumber++){const page=await pdf.getPage(pageNumber);const text=await page.getTextContent();pages.push(text.items.map(item=>item.str||'').join(' '));}
       content=pages.join('\n\n');
@@ -2725,6 +3007,53 @@ function openDashboardDrill(drill){
   const banner=byId('ordersDrillBanner');if(banner){const labels={net:'综合净收益',receivable:'待收款订单',payable:'待付款订单',commission:'待返佣订单',hotel:'酒店订单',flight:'机票订单'};banner.innerHTML=`已从经营总览下钻：${labels[drill]||'订单'}（${filteredOrders().length} 笔） <button class="text-button" type="button" data-clear-dashboard-drill>清除下钻</button>`;banner.hidden=false;}
 }
 function clearDashboardDrill(){dashboardDrillFilter='';const banner=byId('ordersDrillBanner');if(banner){banner.hidden=true;banner.textContent='';}}
+async function registerOrderRefund(orderId){
+  const order=orders.find(item=>item.id===orderId);if(!order)return;
+  // 数据库原子校验上线前暂停正式退款写入。前端缓存只能看到本机加载时的
+  // 余额，两个设备用不同操作标识各退 80 元时可同时通过 100 元余额校验。
+  // 计算规则（customerCashForOrder/assertRefundWithinNet/buildRefundLedgerRecord）
+  // 和隔离测试保留，待服务端在事务内按最新流水重算并写入后再开放本入口。
+  window.alert('登记退款暂未开放：多设备并发退款需要数据库在同一事务中原子校验可退金额。当前版本仅保留计算与测试，不会写入退款流水或修改订单。');
+}
+async function registerOrderPayment(orderId,kind){
+  const order=orders.find(item=>item.id===orderId);if(!order)return;
+  if(ledgerDataMode==='error'){window.alert('资金流水加载失败，无法安全登记收款或返佣；请先刷新重试。');return;}
+  const baseOrder={...order},baseVersion=Number(baseOrder.version||0);
+  const isCommission=kind==='commission_receipt';
+  const outstanding=isCommission?commissionOutstanding(baseOrder):ledgerCore.amountFromCents(ledgerCore.cents(baseOrder.gmv)-ledgerCore.cents(baseOrder.received));
+  if(!Number.isFinite(Number(outstanding))||ledgerCore.cents(outstanding)<=0){window.alert(isCommission?'当前没有可登记的返佣金额。':'当前没有可登记的收款金额。');return;}
+  const value=window.prompt(isCommission?`请输入本次返佣金额（最多 ${compactCurrency(outstanding)}）`:`请输入本次收款金额（最多 ${compactCurrency(outstanding)}）`,outstanding);
+  if(value===null)return;
+  const plan=ledgerCore.planRegisterEntry({order:baseOrder,kind,value});
+  if(!plan.ok){window.alert(plan.message);return;}
+  const operationKey=`${orderId}:${kind}`;
+  const signature=`${baseVersion}:${plan.amountCents}`;
+  const previous=pendingPaymentOperations.get(operationKey);
+  const requestId=previous?.signature===signature?previous.requestId:(globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const financialDate=previous?.signature===signature?previous.financialDate:chinaToday();
+  pendingPaymentOperations.set(operationKey,{signature,requestId,financialDate});
+  const nextOrder=isCommission
+    ?{...baseOrder,commissionReceived:plan.nextAmount,commissionStatus:plan.nextStatus,commissionReceivedDate:financialDate}
+    :{...baseOrder,customerPaymentStatus:null,received:plan.nextAmount,paymentStatus:plan.nextStatus};
+  const saveUserId=sessionUserId(),saveEpoch=sessionEpoch;
+  let saved;
+  try { saved=await saveOrderAtomically({order:nextOrder,expectedVersion:baseVersion,requestId,financialDates:{[kind]:financialDate}}); }
+  catch(error) {
+    if(!isSessionCurrent(saveUserId,saveEpoch))return;
+    const definite=Boolean(error&&(error.code||error.status));
+    window.alert(definite?`保存${isCommission?'返佣':'收款'}失败：${error.message}`:'提交结果未知：可能已登记。请先刷新核对，不要重复登记。');
+    return;
+  }
+  if(!isSessionCurrent(saveUserId,saveEpoch))return;
+  pendingPaymentOperations.delete(operationKey);
+  if(isCommission)Object.assign(order,{commissionReceived:plan.nextAmount,commissionStatus:plan.nextStatus,commissionReceivedDate:financialDate,version:Number(saved?.version??order.version??0)});
+  else Object.assign(order,{customerPaymentStatus:null,received:plan.nextAmount,paymentStatus:plan.nextStatus,version:Number(saved?.version??order.version??0)});
+  saveLocalOrders();
+  try { if(cloudReady&&currentUser)await loadCloudData({allowMigration:false,silent:true}); }
+  catch(error) { if(!isSessionCurrent(saveUserId,saveEpoch))return; setSyncStatus('收款或返佣已登记，但刷新数据失败，请稍后重新加载。','sync-error'); }
+  if(!isSessionCurrent(saveUserId,saveEpoch))return;
+  renderAll();openDetails(order.id);
+}
 function handleDocumentClick(event){
   const target=event.target instanceof Element?event.target:event.target?.parentElement;
   if(!target)return;
@@ -2836,23 +3165,15 @@ function handleDocumentClick(event){
     delete byId('orderForm').dataset.aiDraftSnapshot;
     delete byId('orderForm').dataset.draftId;
     delete byId('orderForm').dataset.saveMutationId;
-    byId('orderForm').reset();delete byId('orderForm').dataset.editId;byId('orderForm').dataset.saving='false';delete byId('nights').dataset.autoCalculated;byId('formKicker').textContent='NEW TRANSACTION';byId('formHeading').textContent='新增订单';byId('formSubmit').disabled=false;byId('formSubmit').textContent='保存订单';byId('orderDate').value=today;byId('serviceDate').value=today;byId('guestNamesDifferent').checked=false;syncGuestNameFields();byId('paymentStatus').value='paid';byId('supplierPaymentStatus').value='unknown';byId('supplierPaid').value=0;byId('settlementMode').value='agency_pay';syncSettlementFields();setOrderType('hotel');byId('orderStatus').value='booked';byId('orderDialog').showModal();return;
+    delete byId('orderForm').dataset.saveFinancialDates;
+    byId('orderForm').reset();delete byId('orderForm').dataset.editId;delete byId('orderForm').dataset.editVersion;byId('orderForm').dataset.saving='false';delete byId('nights').dataset.autoCalculated;byId('formKicker').textContent='NEW TRANSACTION';byId('formHeading').textContent='新增订单';byId('formSubmit').disabled=false;byId('formSubmit').textContent='保存订单';byId('orderDate').value=chinaToday();byId('serviceDate').value=chinaToday();byId('guestNamesDifferent').checked=false;syncGuestNameFields();byId('paymentStatus').value='paid';byId('supplierPaymentStatus').value='unknown';byId('supplierPaid').value=0;byId('settlementMode').value='agency_pay';syncSettlementFields();setOrderType('hotel');byId('orderStatus').value='booked';byId('orderDialog').showModal();return;
   }
   if(target.id==='editOrder'){openEditOrder(target.dataset.id);return;}
   if(target.id==='deleteOrder'){deleteOrder(target.dataset.id);return;}
   if(target.id==='migrateLocalData'){migrateLocalData();return;}
   if(target.id==='signOut'){signOut();return;}
-  if(target.id==='addPayment'){
-    const order=orders.find(item=>item.id===target.dataset.id);if(!order)return;
-    if(!isCommissionOrder(order))order.customerPaymentStatus=null;
-    if(isCommissionOrder(order)){
-      const outstanding=commissionOutstanding(order),value=window.prompt(`请输入本次返佣金额（最多 ${compactCurrency(outstanding)}）`,outstanding);
-      if(value!==null&&!Number.isNaN(Number(value))){const delta=Math.min(commissionExpected(order),commissionReceived(order)+Number(value))-commissionReceived(order);order.commissionReceived=commissionReceived(order)+delta;order.commissionStatus=commissionReceived(order)>=commissionExpected(order)?'received':'partial';order.commissionReceivedDate=today;saveOrder(order).then(()=>saveLedgerTransaction({orderId:order.id,kind:'commission_receipt',amount:delta,date:today,note:`佣金到账 · ${order.confirmation||orderCode(order)}`})).then(()=>{renderAll();openDetails(order.id);}).catch(error=>window.alert(`保存返佣失败：${error.message}`));}
-    }else{
-      const outstanding=order.gmv-order.received,value=window.prompt(`请输入本次收款金额（最多 ${compactCurrency(outstanding)}）`,outstanding);
-      if(value!==null&&!Number.isNaN(Number(value))){const delta=Math.min(order.gmv,order.received+Number(value))-order.received;order.received+=delta;order.paymentStatus=order.received>=order.gmv?'paid':'partial';saveOrder(order).then(()=>saveLedgerTransaction({orderId:order.id,kind:'customer_receipt',amount:delta,date:today,note:`订单收款 · ${order.confirmation||orderCode(order)}`})).then(()=>{renderAll();openDetails(order.id);}).catch(error=>window.alert(`保存收款失败：${error.message}`));}
-    }
-  }
+  if(target.id==='addRefund'){registerOrderRefund(target.dataset.id);return;}
+  if(target.id==='addPayment'){registerOrderPayment(target.dataset.id,isCommissionOrder(orders.find(item=>item.id===target.dataset.id))?'commission_receipt':'customer_receipt');return;}
 }
 
 document.addEventListener('click',handleDocumentClick);

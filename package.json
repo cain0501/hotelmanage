@@ -4,6 +4,15 @@
   "type": "module",
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.mjs",
+    "test:sql": "node scripts/check-reconcile-sql.mjs",
+    "test:round2": "node scripts/check-round2-sql.mjs",
+    "test:round3": "node scripts/check-round3-audit-sql.mjs",
+    "test:browser": "node scripts/check-round2-browser.mjs",
+    "bench:dashboard": "node scripts/benchmark-round3-dashboard.mjs",
     "eval:material": "node scripts/ai-material-eval.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "playwright-core": "^1.66.1"
   }
 }

@@ -780,6 +780,9 @@ input[type="file"]::file-selector-button {
 #appShell#appShell .filter-result-summary strong { color: var(--color-ink); font-size: var(--text-sm); }
 #appShell#appShell .import-status { padding: 10px 14px; background: color-mix(in oklab, var(--color-error) 14%, transparent); color: var(--color-error); border-bottom: 1px solid color-mix(in oklab, var(--color-error) 24%, transparent); font-size: var(--text-xs); }
 #appShell#appShell .import-status.success { background: color-mix(in oklab, var(--color-success) 14%, transparent); color: var(--color-success); border-color: color-mix(in oklab, var(--color-success) 24%, transparent); }
+#appShell#appShell .import-preview-issues { display: grid; gap: 4px; max-height: 180px; overflow: auto; margin-top: 8px; padding: 8px 10px; border-radius: var(--radius-inner); background: var(--color-fill-soft); color: var(--color-ink-2); font-size: var(--text-xs); line-height: 1.5; }
+#appShell#appShell .import-preview-issues > div { display: flex; gap: 8px; align-items: flex-start; }
+#appShell#appShell .import-preview-issues b { flex: 0 0 auto; }
 #appShell#appShell .ledger-summary article { border: 0; border-radius: var(--radius-card); background: var(--glass); box-shadow: var(--glass-hi), var(--shadow-card); }
 #appShell#appShell .ledger-summary p { color: var(--color-muted); font-size: var(--text-sm); }
 #appShell#appShell .ledger-summary strong { color: var(--color-ink); font: 500 var(--text-2xl)/1 var(--font-display); font-variant-numeric: tabular-nums; }

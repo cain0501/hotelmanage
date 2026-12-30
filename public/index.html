@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Noto+Serif+SC:wght@500;600;700;900&family=Source+Han+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css?v=20261229-110" />
+    <link rel="stylesheet" href="styles.css?v=20261230-117" />
     <style>
       #orderTable tr.unpaid-order td { background: #fff0ed; border-top-color: #f3cbc2; }
       #orderTable tr.unpaid-order:hover td { background: #ffe3dd; }
@@ -354,9 +354,9 @@
     <style>
       .admin-permission-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:14px}.admin-permission-item{display:flex;align-items:flex-start;gap:9px;padding:12px;border:1px solid #e4ded2;border-radius:8px;background:#fffdf8}.admin-permission-item input{margin-top:3px}.admin-permission-item strong{display:block;color:#244f47;font-size:12px}.admin-permission-item small{display:block;color:#8c867d;font-size:10px;line-height:1.45;margin-top:3px}.admin-user-status{display:inline-flex;padding:3px 8px;border-radius:999px;background:#f3eee5;color:#6d5b42;font-size:10px}.admin-user-status.approved{background:#e6f2e9;color:#267255}.admin-user-status.rejected,.admin-user-status.suspended{background:#f8e7e3;color:#a84d3e}.admin-user-status.pending{background:#fff1d9;color:#9b6b22}.admin-toolbar{margin-bottom:15px}
     </style>
-    <link rel="stylesheet" href="ai-workbench.css?v=20261229-110" />
-    <link rel="stylesheet" href="data-pages.css?v=20261229-110" />
-    <link rel="stylesheet" href="dusk.css?v=20261229-110" />
+    <link rel="stylesheet" href="ai-workbench.css?v=20261230-117" />
+    <link rel="stylesheet" href="data-pages.css?v=20261230-117" />
+    <link rel="stylesheet" href="dusk.css?v=20261230-117" />
 </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -501,7 +501,7 @@
           <p>工作台状态</p>
           <small id="cloudStatus">云端同步准备中</small>
           <small id="currentUserEmail"></small>
-          <small class="app-version">版本 20261229-110</small>
+          <small class="app-version">版本 20261230-117</small>
           <button class="text-button sidebar-action" id="migrateLocalData" type="button">上传本地数据</button>
           <button class="text-button sidebar-action" id="signOut" type="button">退出登录</button>
         </div>
@@ -631,6 +631,7 @@
         </section>
 
         <section class="view" id="ledgerView">
+          <div class="ledger-data-notice" id="ledgerDataNotice" role="status" hidden></div>
           <div class="ledger-summary" id="ledgerSummary"></div>
           <div class="table-panel panel">
             <div class="table-scroll"><table><thead><tr><th>日期</th><th>类型</th><th>关联订单</th><th>客户 / 供应商</th><th>方式 / 备注</th><th class="money">金额</th></tr></thead><tbody id="ledgerTable"></tbody></table></div>
@@ -968,13 +969,18 @@
     </style>
 
     <template id="emptyState"><div class="empty-state">暂无记录</div></template>
-<script src="vendor/supabase/supabase-js.min.js?v=20261229-110"></script>
-<script src="vendor/xlsx/xlsx.full.min.js?v=20261229-110"></script>
-<script src="vendor/mammoth/mammoth.browser.min.js?v=20261229-110"></script>
-<script src="vendor/echarts/echarts.min.js?v=20261229-110"></script>
-    <script src="shared/domain.js?v=20261229-110"></script>
-    <script src="shared/calculator.js?v=20261229-110"></script>
-    <script src="app.js?v=20261229-110"></script>
-    <script src="dusk-motion.js?v=20261229-110"></script>
+<script src="vendor/supabase/supabase-js.min.js?v=20261230-117"></script>
+<script src="shared/domain.js?v=20261230-119"></script>
+<script src="shared/calculator.js?v=20261230-119"></script>
+<script src="shared/ledger-core.js?v=20261230-119"></script>
+<script src="shared/dashboard-core.js?v=20261230-119"></script>
+<script src="shared/import-core.js?v=20261230-119"></script>
+<script src="shared/cloud-paging.js?v=20261230-119"></script>
+<script src="shared/vendor-loader.js?v=20261230-119"></script>
+<script src="shared/view-render.js?v=20261230-119"></script>
+<script src="shared/realtime-batch.js?v=20261230-119"></script>
+<script src="shared/realtime-sync.js?v=20261230-119"></script>
+<script src="app.js?v=20261230-119"></script>
+    <script src="dusk-motion.js?v=20261230-117"></script>
   </body>
 </html>
