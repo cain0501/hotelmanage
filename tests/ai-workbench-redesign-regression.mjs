@@ -28,7 +28,7 @@ assert.doesNotMatch(html, /class="assistant-toolbar"/, 'the old AI toolbar must 
 assert.doesNotMatch(html, /class="ai-hero"/, 'the old AI gradient hero must be removed');
 assert.doesNotMatch(html, /class="ai-layout"/, 'the old AI layout wrapper must be removed');
 assert.ok(html.indexOf('id="qualityView"') < html.indexOf('id="scanDataQuality"'), 'data cleanup must live under data quality');
-assert.ok(html.indexOf('id="assistantConversationHistory"') < html.indexOf('id="aiView"'), 'conversation history must live in the shell sidebar');
+assert.match(html, /id="aiView"[\s\S]*?<section class="assistant-sidebar"[\s\S]*?id="assistantConversationHistory"[\s\S]*?id="aiWorkbench"/, 'history must be in the AI sidebar before the chat workspace');
 assert.match(html, /id="viewEyebrow"/, 'the topbar eyebrow must be addressable for AI session titles');
 
 assert.match(app, /function renderAiDraftInspectorSummary\(/, 'draft fields must be grouped for the inspector');

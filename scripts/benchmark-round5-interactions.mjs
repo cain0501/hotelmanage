@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +7,19 @@ import { chromium } from 'playwright-core';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const publicDir = resolve(root, 'public');
+const requestedAppVariant = (process.argv.slice(2).find(arg => arg.startsWith('--app=')) || '--app=current').slice('--app='.length);
+if (!['current', 'before'].includes(requestedAppVariant)) throw new Error(`Unknown --app variant: ${requestedAppVariant}`);
+const beforeAppArg = process.argv.slice(2).find(arg => arg.startsWith('--before-app='));
+const beforeAppPath = beforeAppArg
+  ? resolve(beforeAppArg.slice('--before-app='.length))
+  : resolve('E:/hotelmanage-round5-backup-20261230-133944/files/public/app.js');
+const beforeAppBytes = requestedAppVariant === 'before' ? await readFile(beforeAppPath) : null;
+if (beforeAppBytes) {
+  const beforeHash = createHash('sha256').update(beforeAppBytes).digest('hex');
+  if (beforeHash !== '795a7c1a7b776498822478f31bd60e1862e4552fbcb4ce6b444e73d82c066289') {
+    throw new Error(`Round-5 baseline app.js checksum mismatch: ${beforeHash}`);
+  }
+}
 const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const SUPABASE_URL = 'https://onomizgpzhqrmiuqeikf.supabase.co';
 const USER_ID = 'f0000000-0000-4000-8000-0000000000f5';
@@ -326,7 +340,7 @@ const server = createServer(async (request, response) => {
     const relative = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.replace(/^\/+/, ''));
     const filePath = resolve(publicDir, relative);
     if (!filePath.startsWith(publicDir)) throw new Error('invalid path');
-    const content = await readFile(filePath);
+    const content = requestedAppVariant === 'before' && relative === 'app.js' ? beforeAppBytes : await readFile(filePath);
     response.writeHead(200, { 'content-type': mime[extname(filePath)] || 'application/octet-stream', 'cache-control': 'no-store' });
     response.end(content);
   } catch {
@@ -881,6 +895,7 @@ async function runConfig(browser, config) {
     await page.click('#authSubmit');
     await waitUntilNode(async () => ((await page.locator('#currentUserEmail').textContent()) || '').includes(USER_EMAIL), 20000, 'benchmark login');
     await waitUntilNode(async () => ((await page.locator('#cloudStatus').textContent()) || '').includes('云端数据'), 30000, 'benchmark cloud data');
+    await page.click('[data-view="dashboard"]');
     await waitUntilNode(async () => await page.evaluate(() => Boolean(globalThis.echarts) && byId('heroGmv').textContent.trim() !== '¥0'), 30000, 'initial dashboard');
     await page.evaluate(installRuntime);
     await page.evaluate(() => {
@@ -1098,6 +1113,7 @@ try {
 const output = {
   meta: {
     script: 'scripts/benchmark-round5-interactions.mjs',
+    appVariant: requestedAppVariant,
     startedAt,
     finishedAt: new Date().toISOString(),
     method: 'Fixed Edge, fixed fake Date, headless Chromium, mocked Supabase, no external network. Each action starts before a real control event and finishes after target validation plus two requestAnimationFrame calls (approximate paint completion). Warm samples follow one cold sample and two unrecorded warmups. P95 is nearest-rank.',

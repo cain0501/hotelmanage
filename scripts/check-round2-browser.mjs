@@ -1,3 +1,4 @@
+import { checkJournal } from './check-journal.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -39,6 +40,8 @@ const T2 = Date.parse('2027-01-01T15:59:00.000Z'); // 2027-01-01 23:59
 const T3 = Date.parse('2027-01-01T16:01:00.000Z'); // 2027-01-02 00:01
 const T4 = Date.parse('2027-01-02T15:59:00.000Z'); // 2027-01-02 23:59
 const T5 = Date.parse('2027-01-02T16:01:00.000Z'); // 2027-01-03 00:01
+const T6 = Date.parse('2027-01-31T15:59:00.000Z'); // 2027-01-31 23:59
+const T7 = Date.parse('2027-01-31T16:01:00.000Z'); // 2027-02-01 00:01
 let fakeNowMs = T0;
 
 const CORS = {
@@ -151,6 +154,7 @@ const state = {
   releaseBatchLookups: [],
   rowCap: Number.POSITIVE_INFINITY,
   failOrdersForCursor: false,
+  failNextOrdersLoad: false,
   holdLedgerResponses: false,
   heldLedgerRequests: [],
   holdSingleSelect: false,
@@ -439,6 +443,10 @@ async function mockSupabase(route) {
     if (singleObjectRequest && state.holdSingleSelect) {
       await new Promise(resolveHold => state.heldSingleSelectRequests.push(resolveHold));
     }
+    if (table === 'orders' && state.failNextOrdersLoad) {
+      state.failNextOrdersLoad = false;
+      return postgrestError(route, '模拟整表刷新失败', 'XX000', 500);
+    }
     if (table === 'orders' && state.failOrdersForCursor && String(url.searchParams.get('id') || '').startsWith('gt.')) {
       return postgrestError(route, '模拟订单分页读取失败', 'XX000', 500);
     }
@@ -539,10 +547,65 @@ const login = async (user, label) => {
   await page.click('#authSubmit');
   await waitUntil(async () => ((await page.locator('#currentUserEmail').textContent()) || '').includes(user.email), 20000, `${label} login`);
   await waitUntil(async () => ((await page.locator('#cloudStatus').textContent()) || '').includes('云端数据'), 20000, `${label} cloud data`);
+  if(label==='account A') await checkJournal(page);
+  await page.click('[data-view="dashboard"]');
 };
 const signOut = async label => {
+  await page.click('#journalAccount');
   await page.click('#signOut');
   await waitUntil(async () => await page.locator('#authEmail').isVisible(), 15000, `login form after ${label} sign out`);
+};
+const openIsolatedPage = async (clockMs = T0) => {
+  const isolatedContext = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+  await isolatedContext.route('**/*', async route => {
+    const url = route.request().url();
+    if (url.startsWith(baseUrl)) return route.continue();
+    if (url.startsWith(SUPABASE_URL)) return mockSupabase(route);
+    return route.abort();
+  });
+  if (typeof isolatedContext.routeWebSocket === 'function') {
+    await isolatedContext.routeWebSocket(/\/realtime\/v1\/websocket/, webSocket => {
+      webSocket.onMessage(() => {});
+    });
+  }
+  const isolatedPage = await isolatedContext.newPage();
+  await isolatedPage.clock.install({ time: new Date(clockMs) });
+  await isolatedPage.clock.setFixedTime(new Date(clockMs));
+  const isolatedDialogs = [];
+  isolatedPage.on('dialog', async dialog => {
+    isolatedDialogs.push({ type: dialog.type(), message: dialog.message() });
+    await dialog.accept();
+  });
+  return { isolatedContext, isolatedPage, isolatedDialogs };
+};
+const loginIsolated = async (targetPage, user, label) => {
+  await targetPage.waitForSelector('#authEmail', { state: 'visible' });
+  await targetPage.fill('#authEmail', user.email);
+  await targetPage.fill('#authPassword', 'synthetic-password');
+  await targetPage.click('#authSubmit');
+  await waitUntil(async () => ((await targetPage.locator('#currentUserEmail').textContent()) || '').includes(user.email), 20000, `${label} login`);
+  await waitUntil(async () => ((await targetPage.locator('#cloudStatus').textContent()) || '').includes('云端数据'), 20000, `${label} cloud data`);
+  await targetPage.click('[data-view="dashboard"]');
+};
+const waitDashboardSettled = async (targetPage, expected, label = 'dashboard') => {
+  // The browser regression uses Playwright's fake clock for deterministic Beijing dates.
+  // Advance that virtual clock past the existing 760 ms KPI count-up; this is not a
+  // wall-clock sleep and still waits on the actual displayed target values below.
+  await targetPage.clock.runFor(900);
+  const expectedNetText = expected.expectedNetText ?? expected.netText;
+  const expectedMetaText = expected.expectedMetaText ?? expected.metaText;
+  let lastActual = null;
+  try {
+    await waitUntil(async () => {
+      lastActual = await targetPage.evaluate(() => ({
+        netText: byId('heroGmv').textContent.trim(),
+        metaText: byId('heroMeta').textContent.trim(),
+      }));
+      return lastActual.netText === expectedNetText && lastActual.metaText === expectedMetaText;
+    }, 8000, label);
+  } catch (error) {
+    throw new Error(`${label} KPI display did not settle: actual=${JSON.stringify(lastActual)} expected=${JSON.stringify({ netText: expectedNetText, metaText: expectedMetaText })}`, { cause: error });
+  }
 };
 
 await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
@@ -558,6 +621,165 @@ assert.equal(await page.locator('[data-open-order="HT-B-ONLY"]:visible').count()
 assert.equal(await page.inputValue('#periodMonth'), '2026-12', 'the dashboard month must start from the initial Beijing month');
 await page.click('[data-view="dashboard"]');
 await page.click('[data-view="orders"]');
+
+// R5-01. With no business writes or realtime events, re-entering the dashboard after the
+// Beijing date changes must invalidate date-dependent dashboard content exactly once.
+{
+  const { isolatedContext: dateContext, isolatedPage: datePage, isolatedDialogs: dateDialogs } = await openIsolatedPage(T0);
+  const readDateProbe = () => datePage.evaluate(() => {
+    const snapshot = dashboardSnapshot(dashboardPeriodWindow());
+    const period = byId('periodSelect').value;
+    const month = byId('periodMonth').value;
+    const periodLabel = period === 'all' ? '全部数据' : period === 'current' ? '本月' : month ? `${month.slice(0, 4)}年${Number(month.slice(5, 7))}月` : '指定月份';
+    return {
+      today: chinaToday(),
+      period,
+      month,
+      title: byId('heroPeriodLabel').textContent,
+      netText: byId('heroGmv').textContent,
+      metaText: byId('heroMeta').textContent,
+      expectedTitle: `${periodLabel}综合净收益`,
+      expectedNetText: compactCurrency(snapshot.net),
+      expectedMetaText: `订单业务利润 ${compactCurrency(snapshot.orderProfit)} · 其它收入净额 ${compactCurrency(snapshot.otherNet)} · ${snapshot.orders.length} 笔订单 / ${snapshot.incomes.length} 笔其它收入`,
+      expectedOrderIds: snapshot.orders.map(order => order.id),
+      expectedOrderCount: snapshot.orders.length,
+      expectedNet: snapshot.net,
+      expectedOrderProfit: snapshot.orderProfit,
+      expectedIncomeCount: snapshot.incomes.length,
+      dashboardRenders: viewRender.state().renderCounts.dashboard || 0,
+      activeView,
+    };
+  });
+  const assertDateDashboard = (probe, label) => {
+    assert.equal(probe.activeView, 'dashboard', `${label}: active view must be dashboard`);
+    assert.equal(probe.title, probe.expectedTitle, `${label}: dashboard period label must match the selected window`);
+    assert.equal(probe.metaText, probe.expectedMetaText, `${label}: dashboard order/income counts and profit must match current data`);
+    assert.equal(probe.netText, probe.expectedNetText, `${label}: dashboard net amount must match current data`);
+  };
+  const settleDateDashboard = async label => {
+    const probe = await readDateProbe();
+    await waitDashboardSettled(datePage, probe, label);
+    return readDateProbe();
+  };
+  const waitDateProbe = async (predicate, label) => {
+    let lastProbe = null;
+    try {
+      await waitUntil(async () => {
+        lastProbe = await readDateProbe();
+        return predicate(lastProbe);
+      }, 15000, label);
+    } catch (error) {
+      throw new Error(`${label}: last dashboard probe=${JSON.stringify(lastProbe)}`, { cause: error });
+    }
+  };
+  const setDatePageClock = async (timeMs, label) => {
+    await datePage.clock.setFixedTime(new Date(timeMs));
+    console.log(`Clock -> ${label}`);
+  };
+  try {
+    await datePage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await loginIsolated(datePage, USER_A, 'R5-01 isolated account A');
+    await waitUntil(async () => await datePage.evaluate(() => Boolean(window.echarts)), 15000, 'R5-01 ECharts runtime');
+    await waitUntil(async () => {
+      const probe = await readDateProbe();
+      return probe.today === '2026-12-31' && probe.month === '2026-12' && probe.metaText === probe.expectedMetaText;
+    }, 15000, 'R5-01 initial Beijing month');
+    const initial = await settleDateDashboard('R5-01 initial');
+    assert.equal(initial.period, 'current', 'R5-01 must start on current month');
+    assert.deepEqual(initial.expectedOrderIds, ['HT-E2E-EDIT'], 'R5-01 initial current-month detail must contain only the December order');
+    assert.equal(initial.expectedOrderCount, 1);
+    assert.equal(initial.expectedOrderProfit, 20);
+    assert.equal(initial.expectedNet, 20);
+    assert.equal(initial.expectedIncomeCount, 0);
+    assert.equal(initial.metaText, '订单业务利润 ¥20 · 其它收入净额 ¥0 · 1 笔订单 / 0 笔其它收入');
+    assert.equal(initial.netText, '¥20');
+    assertDateDashboard(initial, 'R5-01 initial');
+
+    const savesAtStart = state.saveCalls.length;
+    const rpcAtStart = state.rpcNames.length;
+    const responsesAtStart = { ...state.responseCounts };
+    await datePage.click('[data-view="orders"]');
+    await datePage.waitForSelector('[data-open-order="HT-E2E-EDIT"]:visible');
+    const rendersBeforeMonthRollover = (await readDateProbe()).dashboardRenders;
+    await setDatePageClock(T1, '2027-01-01 00:01 Beijing (R5-01 cross-month)');
+    await waitUntil(async () => (await readDateProbe()).today === '2027-01-01', 5000, 'R5-01 page clock crossed into January');
+    await datePage.click('[data-view="dashboard"]');
+    await waitDateProbe(probe => probe.month === '2027-01' && probe.metaText === probe.expectedMetaText && probe.dashboardRenders === rendersBeforeMonthRollover + 1, 'R5-01 cross-month dashboard refresh');
+    const afterMonthRollover = await settleDateDashboard('R5-01 cross-month');
+    assert.equal(afterMonthRollover.period, 'current', 'R5-01 automatic rollover must retain current-month selection');
+    assert.deepEqual(afterMonthRollover.expectedOrderIds, [], 'R5-01 January current-month detail must be empty');
+    assert.equal(afterMonthRollover.expectedNet, 0);
+    assert.equal(afterMonthRollover.netText, '¥0');
+    assert.equal(afterMonthRollover.metaText, '订单业务利润 ¥0 · 其它收入净额 ¥0 · 0 笔订单 / 0 笔其它收入');
+    assertDateDashboard(afterMonthRollover, 'R5-01 cross-month');
+    assert.equal(afterMonthRollover.dashboardRenders, rendersBeforeMonthRollover + 1, 'R5-01 cross-month re-entry must run one full dashboard render, not a duplicate');
+
+    await datePage.click('[data-view="orders"]');
+    const rendersBeforeSameDay = (await readDateProbe()).dashboardRenders;
+    await datePage.click('[data-view="dashboard"]');
+    await waitUntil(async () => {
+      const probe = await readDateProbe();
+      return probe.activeView === 'dashboard' && await datePage.evaluate(() => Boolean(globalThis.echarts?.getInstanceByDom(byId('trendChart'))));
+    }, 15000, 'R5-01 same-day dashboard re-entry');
+    const afterSameDay = await settleDateDashboard('R5-01 same-day');
+    assertDateDashboard(afterSameDay, 'R5-01 same-day');
+    assert.equal(afterSameDay.dashboardRenders, rendersBeforeSameDay, 'R5-01 same-day same-data re-entry must keep the full-render cache and only replay charts');
+    assert.equal(afterSameDay.month, '2027-01');
+
+    await datePage.click('[data-view="orders"]');
+    const rendersBeforeSameMonthDayChange = (await readDateProbe()).dashboardRenders;
+    await setDatePageClock(T3, '2027-01-02 00:01 Beijing (R5-01 same-month day change)');
+    await waitUntil(async () => (await readDateProbe()).today === '2027-01-02', 5000, 'R5-01 page clock crossed to next day');
+    await datePage.click('[data-view="dashboard"]');
+    await waitUntil(async () => {
+      const probe = await readDateProbe();
+      return probe.month === '2027-01' && probe.dashboardRenders === rendersBeforeSameMonthDayChange + 1;
+    }, 15000, 'R5-01 same-month day-change refresh');
+    const afterSameMonthDayChange = await settleDateDashboard('R5-01 same-month day change');
+    assert.equal(afterSameMonthDayChange.today, '2027-01-02');
+    assert.equal(afterSameMonthDayChange.period, 'current');
+    assert.equal(afterSameMonthDayChange.month, '2027-01', 'R5-01 same-month day change must not change the selected month');
+    assertDateDashboard(afterSameMonthDayChange, 'R5-01 same-month day change');
+
+    await datePage.selectOption('#periodSelect', 'custom');
+    await datePage.locator('#periodMonth').fill('2026-12');
+    await datePage.locator('#periodMonth').dispatchEvent('change');
+    await waitUntil(async () => {
+      const probe = await readDateProbe();
+      return probe.period === 'custom' && probe.month === '2026-12' && probe.metaText === probe.expectedMetaText;
+    }, 15000, 'R5-01 explicit custom month');
+    const custom = await settleDateDashboard('R5-01 custom month');
+    assert.deepEqual(custom.expectedOrderIds, ['HT-E2E-EDIT'], 'R5-01 explicit custom month must preserve its own detail');
+    assert.equal(custom.title, '2026年12月综合净收益');
+    assert.equal(custom.netText, '¥20');
+    assertDateDashboard(custom, 'R5-01 custom month');
+
+    const rendersBeforeCustomMonthBoundary = (await readDateProbe()).dashboardRenders;
+    await datePage.click('[data-view="orders"]');
+    await setDatePageClock(T7, '2027-02-01 00:01 Beijing (R5-01 custom month across month boundary)');
+    await waitUntil(async () => (await readDateProbe()).today === '2027-02-01', 5000, 'R5-01 page clock crossed into February');
+    await datePage.click('[data-view="dashboard"]');
+    await waitUntil(async () => {
+      const probe = await readDateProbe();
+      return probe.today === '2027-02-01' && probe.activeView === 'dashboard' && probe.dashboardRenders === rendersBeforeCustomMonthBoundary + 1;
+    }, 15000, 'R5-01 custom month dashboard refresh after date change');
+    const customAfterBoundary = await settleDateDashboard('R5-01 custom month after boundary');
+    assert.equal(customAfterBoundary.period, 'custom', 'R5-01 explicit month must not be reset to current');
+    assert.equal(customAfterBoundary.month, '2026-12', 'R5-01 explicit month must not move to the new Beijing month');
+    assert.equal(customAfterBoundary.title, '2026年12月综合净收益');
+    assert.deepEqual(customAfterBoundary.expectedOrderIds, ['HT-E2E-EDIT']);
+    assert.equal(customAfterBoundary.netText, '¥20');
+    assertDateDashboard(customAfterBoundary, 'R5-01 custom month after boundary');
+
+    assert.equal(state.saveCalls.length, savesAtStart, 'R5-01 must not write any order');
+    assert.equal(state.rpcNames.length, rpcAtStart, 'R5-01 date rollover must not invoke any RPC');
+    assert.deepEqual(state.responseCounts, responsesAtStart, 'R5-01 date rollover must not issue any table request');
+    assert.equal(dateDialogs.length, 0, 'R5-01 date rollover must not raise dialogs');
+    console.log('R5-01 date invalidation: cross-month, same-day revisit, same-month day change, and explicit custom month passed with no business writes');
+  } finally {
+    await dateContext.close();
+  }
+}
 
 // A0. A burst of realtime notifications must coalesce into one visible render and one local cache write.
 const renderBeforeBurst = await page.evaluate(() => viewRender.state());
@@ -709,6 +931,7 @@ assert.match(await page.locator('#importStatus').innerText(), /该文件已有�
 assert.equal(await page.locator('[data-confirm-import]').isDisabled(), true, 'a duplicate active batch must not be committable');
 
 // Other-income current-month filter must also roll over on the same page.
+await page.click('#journalToggle');
 await page.click('[data-view="otherIncome"]');
 await page.click('[data-toggle-filter-panel="otherIncomeFilters"]');
 await page.selectOption('#otherIncomePeriodSelect', 'custom');
@@ -954,6 +1177,7 @@ assert.equal(afterDelayedLoad.localHasInsertedOrder, true, 'local order cache mu
 assert.equal(afterDelayedLoad.localIncomeName, 'during-income-v2', 'local other-income cache must match the merged memory state');
 assert.ok(afterDelayedLoad.orderTable.includes('during-version-7'), 'page must show the merged order version 7 value');
 assert.ok(afterDelayedLoad.orderTable.includes('inserted-during-load'), 'page must show the order inserted during loading');
+await page.click('#journalToggle');
 await page.click('[data-view="otherIncome"]');
 await waitUntil(async () => ((await page.locator('#otherIncomeTable').innerText()) || '').includes('during-income-v2'), 10000, 'income page merged value');
 await page.click('[data-view="ledger"]');
@@ -1209,6 +1433,7 @@ const legalInsertState = await page.evaluate(() => ({
   ledgerNote: ledgerTransactions.find(row => row.id === 'SYNC-LEDGER-NEW-LEGAL')?.note,
 }));
 assert.deepEqual(legalInsertState, { localIncome: true, incomeName: 'legal-new-income', ledgerNote: 'legal-new-ledger' }, 'legal new other-income and ledger rows must display and cache correctly');
+await page.click('#journalToggle');
 await page.click('[data-view="otherIncome"]');
 await waitUntil(async () => ((await page.locator('#otherIncomeTable').innerText()) || '').includes('legal-new-income'), 10000, 'legal new other income on page');
 await page.click('[data-view="ledger"]');
@@ -1289,6 +1514,7 @@ await waitUntil(async () => await page.evaluate(() => {
 }), 10000, 'income and ledger deletes confirmed absent');
 await new Promise(resolveDelay => setTimeout(resolveDelay, 220));
 assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem(`qizhang-other-income-${currentUser.id}`) || '[]').some(item => item.id === 'OI-SYNC-NEW')), false, 'deleted other income must be removed from local cache');
+await page.click('#journalToggle');
 await page.click('[data-view="otherIncome"]');
 await waitUntil(async () => !((await page.locator('#otherIncomeTable').innerText()) || '').includes('legal-new-income'), 10000, 'deleted other income removed from page');
 await page.click('[data-view="ledger"]');
@@ -1399,6 +1625,363 @@ await new Promise(resolveDelay => setTimeout(resolveDelay, 300));
 const afterSameAccountRelease = await readSameAccountStaleState();
 assert.deepEqual(afterSameAccountRelease, beforeSameAccountRelease, 'after the delayed old response completes, same-account memory, local cache, page and confirmed-absent tombstone must all stay empty');
 console.log('Same-account stale confirmation response after complete refresh preserved absence');
+
+// R5-02. A save-success refresh can be superseded by a newer same-account load.
+// The caller must only skip local invalidation when data truly committed.
+await context.close();
+
+const resetR5SaveFixture = (includeB = false) => {
+  state.holdLedgerResponses = false;
+  state.heldLedgerRequests = [];
+  state.failNextOrdersLoad = false;
+  state.failOrdersForCursor = false;
+  state.rowCap = Number.POSITIVE_INFINITY;
+  state.holdImportBatchLookup = false;
+  state.batchLookupStarted = 0;
+  state.releaseBatchLookups = [];
+  state.holdSingleSelect = false;
+  state.heldSingleSelectRequests = [];
+  state.holdSingleSelectResponse = false;
+  state.heldSingleSelectResponses = [];
+  state.failSingleSelectOnce = [];
+  state.singleSelectCompleted = 0;
+  state.failNextSave = false;
+  state.saveCalls = [];
+  state.commitCalls = [];
+  state.responseCounts = { orders: 0, other_income: 0, ledger_transactions: 0 };
+  state.otherIncome = [];
+  state.ledger = [];
+  state.importBatches = [];
+  state.orders = [
+    baseOrder('HT-E2E-EDIT', 'ORD-E2E-EDIT', {
+      order_date: '2026-12-31',
+      service_date: '2027-01-01',
+      customer: 'R5 并发保存客户',
+      booker: 'BeforeSave',
+      gmv: 100,
+      cost: 80,
+      received: 100,
+      version: 7,
+    }),
+  ];
+  if (includeB) {
+    state.orders.push(baseOrder('HT-R5-B-ONLY', 'ORD-R5-B-ONLY', {
+      user_id: USER_B.id,
+      customer: 'R5 B 账号隔离客户',
+      booker: 'B-isolated-booker',
+      order_date: '2026-12-31',
+      service_date: '2027-01-01',
+      version: 2,
+    }));
+  }
+};
+
+const openR5SavePage = async () => {
+  const opened = await openIsolatedPage(T0);
+  try {
+    const savePage = opened.isolatedPage;
+    await savePage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await loginIsolated(savePage, USER_A, 'R5-02 account A');
+    await savePage.click('[data-view="orders"]');
+    await savePage.waitForSelector('[data-open-order="HT-E2E-EDIT"]:visible');
+    await savePage.click('[data-open-order="HT-E2E-EDIT"]:visible');
+    await savePage.waitForSelector('#detailDialog[open]');
+    await savePage.click('#editOrder');
+    await savePage.waitForSelector('#orderDialog[open]');
+    await savePage.fill('#booker', 'CodexChanged');
+    return opened;
+  } catch (error) {
+    await opened.isolatedContext.close();
+    throw error;
+  }
+};
+
+const beginR5SaveWithDelayedRefresh = async savePage => {
+  const saveCallsBefore = state.saveCalls.length;
+  const responsesBefore = { ...state.responseCounts };
+  const renderBefore = await savePage.evaluate(() => ({
+    orders: viewRender.state().renderCounts.orders || 0,
+    dashboard: viewRender.state().renderCounts.dashboard || 0,
+  }));
+  state.holdLedgerResponses = true;
+  await savePage.click('#formSubmit');
+  await waitUntil(() => state.saveCalls.length === saveCallsBefore + 1, 10000, 'R5-02 save RPC');
+  try {
+    await waitUntil(() => state.heldLedgerRequests.length > 0
+      && state.responseCounts.orders >= responsesBefore.orders + 5
+      && state.responseCounts.other_income >= responsesBefore.other_income + 3, 15000, 'R5-02 save refresh completed order/income reads and is waiting for delayed ledger');
+  } catch (error) {
+    throw new Error(`R5-02 save refresh did not reach the expected delayed-ledger state: held=${state.heldLedgerRequests.length} ordersDelta=${state.responseCounts.orders - responsesBefore.orders} incomeDelta=${state.responseCounts.other_income - responsesBefore.other_income} ledgerDelta=${state.responseCounts.ledger_transactions - responsesBefore.ledger_transactions} saveCalls=${state.saveCalls.length} saveCallTotal=${saveCallsBefore}`, { cause: error });
+  }
+  return { saveCallsBefore, responsesBefore, renderBefore, heldA: state.heldLedgerRequests[0] };
+};
+
+const readR5SaveUi = savePage => savePage.evaluate(() => {
+  const saved = orders.find(order => order.id === 'HT-E2E-EDIT');
+  const cached = JSON.parse(localStorage.getItem(`qizhang-orders-${currentUser.id}`) || '[]').find(order => order.id === 'HT-E2E-EDIT');
+  return {
+    userId: currentUser?.id,
+    memoryBooker: saved?.booker || '',
+    detailText: (byId('detailContent')?.textContent) || '',
+    listText: (byId('orderTable')?.textContent) || '',
+    cacheBooker: cached?.booker || '',
+    orderDialogOpen: byId('orderDialog').open,
+    detailOpen: byId('detailDialog').open,
+    activeView,
+    ordersRenders: viewRender.state().renderCounts.orders || 0,
+    dashboardRenders: viewRender.state().renderCounts.dashboard || 0,
+  };
+});
+
+const waitR5SavedDetail = (savePage, expectedBooker, label) => waitUntil(async () => await savePage.evaluate(booker => (
+  byId('detailDialog').open && ((byId('detailContent')?.textContent) || '').includes(booker)
+), expectedBooker), 10000, label);
+
+const assertR5SavedVisible = (ui, expectedBooker, label) => {
+  assert.equal(ui.memoryBooker, expectedBooker, `${label}: memory must expose the saved/newer value`);
+  assert.ok(ui.detailText.includes(expectedBooker), `${label}: open detail must expose the saved/newer value`);
+  assert.ok(ui.listText.includes(expectedBooker), `${label}: visible order list must expose the saved/newer value`);
+  assert.equal(ui.cacheBooker, expectedBooker, `${label}: account cache must expose the saved/newer value`);
+  assert.equal(ui.orderDialogOpen, false, `${label}: edit dialog must close after save`);
+  assert.equal(ui.detailOpen, true, `${label}: saved order detail must open`);
+  assert.equal(ui.activeView, 'orders', `${label}: successful save must return to orders`);
+};
+
+const readR5DashboardExpectation = savePage => savePage.evaluate(() => {
+  const snapshot = dashboardSnapshot(dashboardPeriodWindow());
+  return {
+    netText: compactCurrency(snapshot.net),
+    metaText: `订单业务利润 ${compactCurrency(snapshot.orderProfit)} · 其它收入净额 ${compactCurrency(snapshot.otherNet)} · ${snapshot.orders.length} 笔订单 / ${snapshot.incomes.length} 笔其它收入`,
+    orderIds: snapshot.orders.map(order => order.id),
+  };
+});
+
+const assertR5DashboardRefreshed = async (savePage, dashboardRendersBefore, label) => {
+  const expected = await readR5DashboardExpectation(savePage);
+  await savePage.click('[data-view="dashboard"]');
+  await waitUntil(async () => await savePage.evaluate(({ renders, orderIds }) => {
+    const snapshot = dashboardSnapshot(dashboardPeriodWindow());
+    return activeView === 'dashboard'
+      && (viewRender.state().renderCounts.dashboard || 0) === renders
+      && JSON.stringify(snapshot.orders.map(order => order.id)) === JSON.stringify(orderIds);
+  }, { renders: dashboardRendersBefore + 1, orderIds: expected.orderIds }), 15000, `${label} dashboard render`);
+  await waitDashboardSettled(savePage, expected, `${label} dashboard`);
+  const actual = await savePage.evaluate(() => ({
+    netText: byId('heroGmv').textContent.trim(),
+    metaText: byId('heroMeta').textContent.trim(),
+    dashboardRenders: viewRender.state().renderCounts.dashboard || 0,
+    orderIds: dashboardSnapshot(dashboardPeriodWindow()).orders.map(order => order.id),
+  }));
+  assert.equal(actual.netText, expected.netText, `${label}: workbench net must match current data`);
+  assert.equal(actual.metaText, expected.metaText, `${label}: workbench order count/profit must match current data`);
+  assert.deepEqual(actual.orderIds, expected.orderIds, `${label}: workbench detail window must match current data`);
+  assert.equal(actual.dashboardRenders, dashboardRendersBefore + 1, `${label}: hidden workbench must refresh once after invalidating save`);
+};
+
+// R5-02a. A's save refresh is superseded by B; B then fails. A never committed,
+// so the local saved value and hidden-workbench invalidation must still become visible.
+{
+  resetR5SaveFixture();
+  const opened = await openR5SavePage();
+  const savePage = opened.isolatedPage;
+  try {
+    const save = await beginR5SaveWithDelayedRefresh(savePage);
+    state.failNextOrdersLoad = true;
+    const bResult = await savePage.evaluate(async () => {
+      try {
+        return await loadCloudData({ allowMigration: false, silent: true });
+      } catch (error) {
+        return { status: 'failed', message: error?.message || String(error) };
+      }
+    });
+    assert.equal(bResult.status, 'failed', 'R5-02a: newer same-account load B must fail in the fixture');
+    state.holdLedgerResponses = false;
+    for (const release of state.heldLedgerRequests.splice(0)) release();
+    await waitR5SavedDetail(savePage, 'CodexChanged', 'R5-02a save detail');
+    const ui = await readR5SaveUi(savePage);
+    assertR5SavedVisible(ui, 'CodexChanged', 'R5-02a');
+    assert.equal(ui.ordersRenders, save.renderBefore.orders + 1, 'R5-02a: superseded save must render the rescued orders list once');
+    await savePage.click('#detailDialog [data-close="detailDialog"]');
+    const afterClose = await readR5SaveUi(savePage);
+    assert.equal(afterClose.detailOpen, false);
+    assert.ok(afterClose.listText.includes('CodexChanged'), 'R5-02a: visible list must still show the saved value after closing detail');
+    assert.equal(afterClose.ordersRenders, save.renderBefore.orders + 1, 'R5-02a: closing detail must not rebuild the order list');
+    assert.equal(state.saveCalls.length, save.saveCallsBefore + 1, 'R5-02a: save RPC must run exactly once');
+    await assertR5DashboardRefreshed(savePage, save.renderBefore.dashboard, 'R5-02a');
+    console.log('R5-02a superseded save + B failure: detail/list/cache updated, dashboard invalidated, one save RPC');
+  } finally {
+    state.holdLedgerResponses = false;
+    for (const release of state.heldLedgerRequests.splice(0)) release();
+    await opened.isolatedContext.close();
+  }
+}
+
+// R5-02b. B commits before A returns. A's caller may rely on that newer committed
+// data and must not invalidate/render the order list a second time.
+{
+  resetR5SaveFixture();
+  const opened = await openR5SavePage();
+  const savePage = opened.isolatedPage;
+  try {
+    const save = await beginR5SaveWithDelayedRefresh(savePage);
+    const responsesBeforeB = { ...state.responseCounts };
+    const bPromise = savePage.evaluate(async () => {
+      try {
+        return await loadCloudData({ allowMigration: false, silent: true });
+      } catch (error) {
+        return { status: 'failed', message: error?.message || String(error) };
+      }
+    });
+    await waitUntil(() => state.heldLedgerRequests.length >= 2
+      && state.responseCounts.orders >= responsesBeforeB.orders + 5
+      && state.responseCounts.other_income >= responsesBeforeB.other_income + 3, 15000, 'R5-02b newer load waiting for delayed ledger');
+    const heldB = state.heldLedgerRequests[1];
+    assert.equal(typeof heldB, 'function', 'R5-02b: newer load must have its own held ledger request');
+    state.holdLedgerResponses = false;
+    heldB();
+    const bResult = await bPromise;
+    assert.equal(bResult.status, 'committed', 'R5-02b: the newer same-account load B must commit');
+    state.holdLedgerResponses = false;
+    save.heldA();
+    await waitR5SavedDetail(savePage, 'CodexChanged', 'R5-02b save detail');
+    const ui = await readR5SaveUi(savePage);
+    assertR5SavedVisible(ui, 'CodexChanged', 'R5-02b');
+    assert.equal(ui.ordersRenders, save.renderBefore.orders + 1, 'R5-02b: B commit must be the only order-list render after save');
+    assert.equal(state.saveCalls.length, save.saveCallsBefore + 1, 'R5-02b: save RPC must run exactly once');
+    await savePage.click('#detailDialog [data-close="detailDialog"]');
+    assert.ok((await readR5SaveUi(savePage)).listText.includes('CodexChanged'), 'R5-02b: closing detail must preserve the committed list');
+    await assertR5DashboardRefreshed(savePage, save.renderBefore.dashboard, 'R5-02b');
+    console.log('R5-02b superseded save + B success: one order-list render, current detail/list/cache, one save RPC');
+  } finally {
+    state.holdLedgerResponses = false;
+    for (const release of state.heldLedgerRequests.splice(0)) release();
+    await opened.isolatedContext.close();
+  }
+}
+
+// R5-02c. Account switch while A's post-save refresh is pending: A's late load or
+// callback must not touch B's memory, cache, page, subscription or render counters.
+{
+  resetR5SaveFixture(true);
+  const opened = await openR5SavePage();
+  const savePage = opened.isolatedPage;
+  try {
+    const save = await beginR5SaveWithDelayedRefresh(savePage);
+    state.holdLedgerResponses = false;
+    await savePage.evaluate(() => {
+      byId('signOut').click();
+      byId('orderDialog').close();
+    });
+    await waitUntil(() => savePage.locator('#authEmail').isVisible(), 15000, 'R5-02c login form after account A signs out');
+    await loginIsolated(savePage, USER_B, 'R5-02c account B');
+    const expectedB = await readR5DashboardExpectation(savePage);
+    await savePage.click('[data-view="dashboard"]');
+    await waitUntil(() => savePage.evaluate(() => activeView === 'dashboard'), 10000, 'R5-02c B initial dashboard render');
+    await waitDashboardSettled(savePage, expectedB, 'R5-02c B initial dashboard');
+    const bInitialDashboard = await savePage.evaluate(() => ({
+      netText: byId('heroGmv').textContent.trim(),
+      metaText: byId('heroMeta').textContent.trim(),
+      dashboardRenders: viewRender.state().renderCounts.dashboard || 0,
+      orderIds: dashboardSnapshot(dashboardPeriodWindow()).orders.map(order => order.id),
+    }));
+    assert.equal(bInitialDashboard.netText, expectedB.netText, 'R5-02c: initial B workbench net must reflect B data');
+    assert.equal(bInitialDashboard.metaText, expectedB.metaText, 'R5-02c: initial B workbench summary must reflect B data');
+    assert.deepEqual(bInitialDashboard.orderIds, ['HT-R5-B-ONLY'], 'R5-02c: initial B workbench detail must contain only B data');
+    await savePage.click('[data-view="orders"]');
+    await savePage.waitForSelector('[data-open-order="HT-R5-B-ONLY"]:visible');
+    const readBState = () => savePage.evaluate(aId => ({
+      userId: currentUser?.id || '',
+      orderIds: orders.map(order => order.id),
+      orderBookers: orders.map(order => order.booker),
+      localOrders: JSON.parse(localStorage.getItem(`qizhang-orders-${currentUser.id}`) || '[]').map(order => order.id),
+      localBookers: JSON.parse(localStorage.getItem(`qizhang-orders-${currentUser.id}`) || '[]').map(order => order.booker),
+      aCacheBooker: JSON.parse(localStorage.getItem(`qizhang-orders-${aId}`) || '[]').find(order => order.id === 'HT-E2E-EDIT')?.booker || '',
+      tableText: (byId('orderTable')?.textContent) || '',
+      activeView,
+      orderDialogOpen: byId('orderDialog').open,
+      detailOpen: byId('detailDialog').open,
+      ordersRenders: viewRender.state().renderCounts.orders || 0,
+      dashboardRenders: viewRender.state().renderCounts.dashboard || 0,
+      channels: typeof supabaseClient.getChannels === 'function' ? supabaseClient.getChannels().map(channel => channel.topic) : [],
+    }), USER_A.id);
+    const beforeLateA = await readBState();
+    assert.equal(beforeLateA.userId, USER_B.id);
+    assert.deepEqual(beforeLateA.orderIds, ['HT-R5-B-ONLY'], 'R5-02c: B memory must contain only B data');
+    assert.deepEqual(beforeLateA.localOrders, ['HT-R5-B-ONLY'], 'R5-02c: B cache must contain only B data');
+    assert.ok(beforeLateA.tableText.includes('R5 B 账号隔离客户'), 'R5-02c: B page must show B data');
+    assert.doesNotMatch(beforeLateA.tableText, /R5 并发保存客户/, 'R5-02c: B page must not show A data');
+    assert.equal(beforeLateA.aCacheBooker, 'CodexChanged', 'R5-02c: A account cache must retain its own saved value before the late refresh returns');
+    assert.ok(beforeLateA.channels.length <= 1, 'R5-02c: B must have at most one realtime subscription');
+    if (beforeLateA.channels.length) assert.match(beforeLateA.channels[0], new RegExp(USER_B.id));
+    const ledgerBeforeRelease = state.responseCounts.ledger_transactions;
+    for (const release of state.heldLedgerRequests.splice(0)) release();
+    await waitUntil(() => state.responseCounts.ledger_transactions >= ledgerBeforeRelease + 1, 10000, 'R5-02c delayed A ledger response completed');
+    await savePage.clock.runFor(50);
+    const afterLateA = await readBState();
+    assert.deepEqual(afterLateA, beforeLateA, 'R5-02c: A late refresh/callback must not change B memory, cache, page, subscriptions or render counts');
+    assert.equal(state.saveCalls.length, save.saveCallsBefore + 1, 'R5-02c: account switch must not add or repeat a save RPC');
+    await savePage.click('[data-view="dashboard"]');
+    await waitUntil(() => savePage.evaluate(() => activeView === 'dashboard'), 10000, 'R5-02c B dashboard');
+    await waitDashboardSettled(savePage, expectedB, 'R5-02c B dashboard');
+    const bDashboard = await savePage.evaluate(() => ({
+      netText: byId('heroGmv').textContent.trim(),
+      metaText: byId('heroMeta').textContent.trim(),
+      dashboardRenders: viewRender.state().renderCounts.dashboard || 0,
+      orderIds: dashboardSnapshot(dashboardPeriodWindow()).orders.map(order => order.id),
+    }));
+    assert.equal(bDashboard.netText, expectedB.netText, 'R5-02c: B workbench net must reflect B data');
+    assert.equal(bDashboard.metaText, expectedB.metaText, 'R5-02c: B workbench summary must reflect B data');
+    assert.deepEqual(bDashboard.orderIds, ['HT-R5-B-ONLY'], 'R5-02c: B workbench detail must contain only B data');
+    assert.equal(bDashboard.dashboardRenders, beforeLateA.dashboardRenders, 'R5-02c: A late refresh must not invalidate B dashboard');
+    console.log('R5-02c save refresh + account switch: B memory/cache/page/subscription/dashboard remain isolated, A cache keeps its saved value');
+  } finally {
+    state.holdLedgerResponses = false;
+    for (const release of state.heldLedgerRequests.splice(0)) release();
+    await opened.isolatedContext.close();
+  }
+}
+
+// R5-02d. A newer realtime value arrives while the save's own refresh is pending.
+// The save callback may render/local-cache visibility but must not reinstate its older local snapshot.
+{
+  resetR5SaveFixture();
+  const opened = await openR5SavePage();
+  const savePage = opened.isolatedPage;
+  try {
+    const save = await beginR5SaveWithDelayedRefresh(savePage);
+    state.failNextOrdersLoad = true;
+    const bResult = await savePage.evaluate(async () => {
+      try {
+        return await loadCloudData({ allowMigration: false, silent: true });
+      } catch (error) {
+        return { status: 'failed', message: error?.message || String(error) };
+      }
+    });
+    assert.equal(bResult.status, 'failed');
+    const realtimeRow = {
+      ...state.orders.find(order => order.id === 'HT-E2E-EDIT'),
+      version: 9,
+      booker: 'RealtimeNewer',
+      updated_at: '2026-12-30T00:00:09Z',
+    };
+    await savePage.evaluate(row => {
+      window.applyRealtimeOrderChange({ eventType: 'UPDATE', new: row });
+      flushRealtimeUpdates();
+    }, realtimeRow);
+    state.holdLedgerResponses = false;
+    for (const release of state.heldLedgerRequests.splice(0)) release();
+    await waitR5SavedDetail(savePage, 'RealtimeNewer', 'R5-02d realtime detail');
+    const ui = await readR5SaveUi(savePage);
+    assertR5SavedVisible(ui, 'RealtimeNewer', 'R5-02d');
+    assert.equal(state.saveCalls.length, save.saveCallsBefore + 1, 'R5-02d: save RPC must still run exactly once');
+    assert.equal(state.saveCalls[save.saveCallsBefore].p_order.booker, 'CodexChanged', 'R5-02d: save RPC must carry the value from its own form');
+    console.log('R5-02d save callback preserves a newer realtime value in memory, detail, visible list and cache');
+  } finally {
+    state.holdLedgerResponses = false;
+    for (const release of state.heldLedgerRequests.splice(0)) release();
+    await opened.isolatedContext.close();
+  }
+}
 
 console.log('Browser E2E (Edge + mocked multi-account Supabase backend + fake Beijing clock) passed');
 console.log(`RPC calls observed: ${state.rpcNames.join(', ')}`);

@@ -244,6 +244,7 @@ await page.fill('#authPassword', 'benchmark-password');
 await page.click('#authSubmit');
 await waitUntil(async () => ((await page.locator('#currentUserEmail').textContent()) || '').includes(USER_EMAIL), 20000, 'benchmark login');
 await waitUntil(async () => ((await page.locator('#cloudStatus').textContent()) || '').includes('云端数据'), 30000, 'benchmark cloud data');
+await page.click('[data-view="dashboard"]');
 await waitUntil(async () => await page.evaluate(() => Boolean(window.echarts)), 20000, 'benchmark ECharts');
 
 const counts = await page.evaluate(() => ({

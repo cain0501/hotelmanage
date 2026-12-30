@@ -106,7 +106,7 @@ assert.equal(rawHidden(legacyRawMessage), false, 'accounts with raw-price permis
 assert.equal(rawHidden(rawPricedMessage), false, 'accounts with raw-price permission keep raw travel messages');
 
 const indexHtml = await readFile(resolve(root, 'public/index.html'), 'utf8');
-assert.match(indexHtml, /app\.js\?v=20261230-119/, 'the new customer UI must load a fresh client bundle');
+assert.match(indexHtml, /app\.js\?v=20261230-121/, 'the new customer UI must load a fresh client bundle');
 const duskCss = await readFile(resolve(root, 'public/dusk.css'), 'utf8');
 assert.match(duskCss, /\.travel-book-btn\.is-disabled/, 'the disabled customer control needs a non-clickable visual state');
 

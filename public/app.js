@@ -34,9 +34,11 @@ const dashboardCoreModule = globalThis.HotelOperationsDashboardCore;
 if (!dashboardCoreModule) throw new Error('工作台计算模块未加载');
 const ensureVendor = name => vendorLoader.ensure(name);
 const viewRender = viewRenderModule.createViewRenderScheduler({
-  renderers:{dashboard:renderDashboard,orders:renderOrders,ledger:renderLedger,quality:renderQuality,otherIncome:renderOtherIncome},
+  renderers:{hotels:hotels.render,home:journal.renderHome,calendar:journal.renderCalendar,dashboard:renderDashboard,orders:renderOrders,ledger:renderLedger,quality:renderQuality,otherIncome:renderOtherIncome},
   getActiveView:()=>activeView,
 });
+let cloudDataCommitRevision=0;
+let dashboardDateKey=null;
 const realtimeBatch = realtimeBatchModule.createRealtimeBatcher({flush:flushRealtimeUpdates,delayMs:16});
 const chinaToday = () => hotelDomain.dateKeyInChina();
 
@@ -62,7 +64,7 @@ let orders = [];
 let activeType = 'all';
 const ORDER_PAGE_SIZE = 50;
 let orderPage = 1;
-let activeView = 'dashboard';
+let activeView = 'home';
 let lastHandledSessionKey = null;
 let searchTerm = '';
 let selectedOrderId = null;
@@ -713,7 +715,7 @@ let currentFeatures = new Set();
 let adminUsers = [];
 let selectedAdminUserId = null;
 
-const featureForView = { dashboard:'dashboard.view', orders:'orders.view', ledger:'ledger.view', otherIncome:'other_income.manage', quality:'quality.view', ai:'ai.use', knowledge:'knowledge.read', memory:'ai.use', settings:'settings.manage', admin:'users.manage' };
+const featureForView = { hotels:'orders.view', home:'dashboard.view', calendar:'orders.view', dashboard:'dashboard.view', orders:'orders.view', ledger:'ledger.view', otherIncome:'other_income.manage', quality:'quality.view', ai:'ai.use', knowledge:'knowledge.read', memory:'ai.use', settings:'settings.manage', admin:'users.manage' };
 const canFeature = feature => currentProfile?.role === 'admin' || (currentProfile?.account_status === 'approved' && currentFeatures.has(feature));
 const featureText = status => ({pending:'待审核', approved:'已通过', rejected:'已拒绝', suspended:'已暂停'})[status] || status || '未知';
 
@@ -842,10 +844,11 @@ async function confirmMissingVersionDelete(table, id, seq) {
 }
 
 async function loadCloudData({ allowMigration=true, silent=false }={}) {
-  if (!currentUser || !supabaseClient) return;
+  if (!currentUser || !supabaseClient) return { status: 'session-invalid' };
   const userId=currentUser.id,epoch=sessionEpoch;
   const sync=realtimeSync;
   const { loadId }=sync.beginLoad({ userId, epoch });
+  const stoppedStatus=()=>sync===realtimeSync&&isSessionCurrent(userId,epoch)?'superseded':'session-invalid';
   try{
     const pagingOptions={client:supabaseClient,pageSize:cloudPaging.DEFAULT_PAGE_SIZE,maxPages:cloudPaging.DEFAULT_MAX_PAGES,maxAttempts:cloudPaging.DEFAULT_MAX_ATTEMPTS};
     const ledgerRequest=cloudPaging.fetchTablePages({...pagingOptions,table:'ledger_transactions',select:'id,order_id,kind,amount,occurred_at,note,source,created_at',orderBy:'occurred_at',ascending:false,verifyColumns:['occurred_at','amount','order_id','kind','note','source']})
@@ -855,9 +858,9 @@ async function loadCloudData({ allowMigration=true, silent=false }={}) {
       cloudPaging.fetchTablePages({...pagingOptions,table:'orders',select:'*',orderBy:'order_date',ascending:false,verifyColumns:['order_date','updated_at']}),
       cloudPaging.fetchTablePages({...pagingOptions,table:'other_income',select:'*',orderBy:'income_date',ascending:false,verifyColumns:['income_date','updated_at']})
     ]);
-    if(!canCommitCloudLoad(userId,epoch,loadId,sync))return;
+    if(!canCommitCloudLoad(userId,epoch,loadId,sync))return { status: stoppedStatus() };
     const {rows:ledgerRows,error:ledgerError}=await ledgerRequest;
-    if(!canCommitCloudLoad(userId,epoch,loadId,sync))return;
+    if(!canCommitCloudLoad(userId,epoch,loadId,sync))return { status: stoppedStatus() };
     const nextOrders=sync.mergeSnapshot({table:'orders',rawRows:orderRows,currentRows:orders,loadId});
     const nextOtherIncomes=sync.mergeSnapshot({table:'other_income',rawRows:incomeRows,currentRows:otherIncomes,loadId});
     const nextLedger=ledgerError?null:sync.mergeSnapshot({table:'ledger_transactions',rawRows:ledgerRows,currentRows:ledgerTransactions,loadId});
@@ -878,8 +881,10 @@ async function loadCloudData({ allowMigration=true, silent=false }={}) {
     saveLocalOrders(); saveLocalOtherIncomes();
     setSyncStatus(`云端数据 · ${orders.length} 笔订单`, 'synced');
     renderAll();
+    cloudDataCommitRevision += 1;
     // 多用户模式下禁止登录后自动迁移本地数据，避免把上一个账号的数据上传到当前账号。
     if (!silent) setAuthStatus('已连接云端', 'success');
+    return { status: 'committed', userId, epoch, loadId };
   } finally {
     sync.finishLoad(loadId);
   }
@@ -995,6 +1000,7 @@ function clearSessionScopedState(){
   if(adminPermissionPanel)adminPermissionPanel.hidden=true;
   const adminCreateUserPanel=byId('adminCreateUserPanel');
   if(adminCreateUserPanel)adminCreateUserPanel.hidden=true;
+  journal.reset();
   viewRender.reset();
   dashboardChartLoadInFlight=false;
   try{disposeDashboardCharts();}catch{}
@@ -1059,8 +1065,11 @@ async function handleSession(session, authEvent='') {
       showApprovalUI(true);
       return;
     }
+    if(canFeature('dashboard.view'))showView('home');
+    else byId('homeView').textContent='正在加载可用功能…';
     showApprovalUI(false); setSyncStatus('正在读取云端数据…', 'syncing');
     await loadCloudData({allowMigration:false}); if(!isSessionCurrent(runUserId,runEpoch))return;
+    void hotels.load();
     await loadQualityActions(); if(!isSessionCurrent(runUserId,runEpoch))return;
     await setupRealtime(); if(!isSessionCurrent(runUserId,runEpoch))return;
     await loadAiSettings(); if(!isSessionCurrent(runUserId,runEpoch))return;
@@ -1218,12 +1227,13 @@ function ledgerModeStatus(){
 }
 function transactionRows() {
   const orderRows=ledgerCore.orderCashRows({orders,ledgerTransactions,ledgerAvailable,dataMode:ledgerDataMode});
-  const otherRows=otherIncomes.map(item=>{const linked=incomeOrderIds(item).map(id=>orders.find(order=>order.id===id)).filter(Boolean);return [{date:item.date,kind:'其它收入',amount:Number(item.amount||0),party:item.payer||item.name,note:linked.length?`关联 ${linked.map(order=>orderCode(order)).join('、')}`:'未关联订单',order:{id:item.id}} , item.expense?{date:item.date,kind:'其它支出',amount:-Number(item.expense),party:item.payee||item.name,note:'其它收入支出',order:{id:item.id}}:null].filter(Boolean)}).flat();
+  const otherRows=otherIncomes.map(item=>{const linked=incomeOrderIds(item).map(id=>orders.find(order=>order.id===id)).filter(Boolean);return [{date:item.date,kind:'其它收入',amount:Number(item.amount||0),party:item.payer||item.name,note:linked.length?`关联 ${linked.map(order=>orderCode(order)).join('、')}`:'未关联订单',linkType:linked.length?'linked':'unlinked',order:{id:item.id}} , item.expense?{date:item.date,kind:'其它支出',amount:-Number(item.expense),party:item.payee||item.name,note:'其它收入支出',linkType:linked.length?'linked':'unlinked',order:{id:item.id}}:null].filter(Boolean)}).flat();
   return [...orderRows,...otherRows].sort((a,b) => (b.date || '').localeCompare(a.date || ''));
 }
 function sums(list) { return list.reduce((acc, order) => ({ gmv:acc.gmv + Number(order.gmv), cost:acc.cost + Number(order.cost), profit:acc.profit + profit(order), received:acc.received + Number(order.received) }), {gmv:0,cost:0,profit:0,received:0}); }
 
 function renderDashboard() {
+  dashboardDateKey=chinaToday();
   placeReceivableAgingPanel(); syncDashboardMonthPicker();
   const currentWindow=dashboardPeriodWindow(),snapshot = dashboardSnapshot(currentWindow);
   const data = snapshot.orders; const total = sums(data);
@@ -1280,6 +1290,11 @@ window.addEventListener('resize',()=>{clearTimeout(dashboardResizeTimer);dashboa
 const dashboardShowViewBase=showView;
 showView=function(view){
   if(view!=='dashboard')disposeDashboardCharts();
+  if(view==='dashboard'){
+    const today=chinaToday();
+    if(dashboardDateKey!==null&&dashboardDateKey!==today)viewRender.invalidate();
+    dashboardDateKey=today;
+  }
   dashboardShowViewBase(view);
   if(view==='dashboard'){
     // 调度器刚做过完整渲染时图表已重建；同数据重进只补画图表，避免再次全量 renderDashboard。
@@ -1296,7 +1311,7 @@ function renderTrend(){
   const el=byId('trendChart');if(!el)return;const grouped={};orders.filter(order=>!isFailedOrder(order)).forEach(order=>{const key=dashboardDateValue(order).slice(0,7);if(!key)return;grouped[key]||={gmv:0,profit:0};grouped[key].gmv+=Number(order.gmv||0);grouped[key].profit+=profit(order);});const items=Object.entries(grouped).sort(([a],[b])=>a.localeCompare(b)).slice(-12);
   if(!items.length){disposeDashboardChart('trendChart');el.innerHTML='<div class="chart-empty">本月暂无订单</div>';return;}
   const chart=dashboardChart('trendChart');if(!chart){el.innerHTML='<div class="chart-empty">趋势图组件未加载</div>';return;}
-  chart.setOption({animation:true,tooltip:{trigger:'axis',axisPointer:{type:'shadow'},formatter:params=>{const item=params[0]?.data;const row=items.find(([key])=>key===item?.month)||items[params[0]?.dataIndex];return row?`${monthLabel(row[0])}<br/>GMV ${compactCurrency(row[1].gmv)}<br/>利润率 ${row[1].gmv?`${(row[1].profit/row[1].gmv*100).toFixed(1)}%`:'—'}`:'';}},grid:{left:46,right:46,top:28,bottom:42},legend:{top:0,right:0,textStyle:{fontSize:10}},xAxis:{type:'category',data:items.map(([key])=>monthLabel(key)),axisLabel:{fontFamily:'DM Mono',fontSize:10}},yAxis:[{type:'value',name:'GMV',axisLabel:{formatter:value=>compactCurrency(value),fontSize:10}},{type:'value',name:'利润率',axisLabel:{formatter:value=>`${value}%`,fontSize:10},splitLine:{show:false}}],dataZoom:window.innerWidth>720?[{type:'inside',start:Math.max(0,100-items.length/12*100),end:100}]:[],series:[{name:'GMV',type:'bar',barMaxWidth:22,itemStyle:{color:'var(--gold)'},data:items.map(([month,row])=>({value:row.gmv,month}))},{name:'利润率',type:'line',smooth:true,yAxisIndex:1,symbolSize:7,lineStyle:{width:3,color:'var(--ink-2)'},itemStyle:{color:'var(--ink-2)'},data:items.map(([month,row])=>({value:row.gmv?(row.profit/row.gmv*100):0,month}))}]},{notMerge:false});
+  chart.setOption({animation:true,tooltip:{trigger:'axis',axisPointer:{type:'shadow'},formatter:params=>{const item=params[0]?.data;const row=items.find(([key])=>key===item?.month)||items[params[0]?.dataIndex];return row?`${monthLabel(row[0])}<br/>GMV ${compactCurrency(row[1].gmv)}<br/>利润率 ${row[1].gmv?`${(row[1].profit/row[1].gmv*100).toFixed(1)}%`:'—'}`:'';}},grid:{left:56,right:46,top:48,bottom:36},legend:{top:0,left:"center",textStyle:{fontSize:10}},xAxis:{type:'category',data:items.map(([key])=>monthLabel(key)),axisLabel:{fontFamily:'DM Mono',fontSize:10}},yAxis:[{type:'value',name:'GMV',axisLabel:{formatter:value=>compactCurrency(value),fontSize:10}},{type:'value',name:'利润率',axisLabel:{formatter:value=>`${value}%`,fontSize:10},splitLine:{show:false}}],dataZoom:window.innerWidth>720?[{type:'inside',start:Math.max(0,100-items.length/12*100),end:100}]:[],series:[{name:'GMV',type:'bar',barMaxWidth:22,itemStyle:{color:'var(--gold)'},data:items.map(([month,row])=>({value:row.gmv,month}))},{name:'利润率',type:'line',smooth:true,yAxisIndex:1,symbolSize:7,lineStyle:{width:3,color:'var(--ink-2)'},itemStyle:{color:'var(--ink-2)'},data:items.map(([month,row])=>({value:row.gmv?(row.profit/row.gmv*100):0,month}))}]},{notMerge:false});
   chart.off('click');chart.on('click',params=>{if(params.componentType==='series'&&params.data?.month)openDashboardMonthDrill(params.data.month);});
 }
 function distributionRows(map,limit=5){const sorted=Object.entries(map).sort((a,b)=>b[1]-a[1]);const other=sorted.slice(limit).reduce((sum,[,value])=>sum+value,0);const rows=sorted.slice(0,limit);if(other>0)rows.push(['其它',other]);return rows;}
@@ -1365,12 +1380,14 @@ function mobileOrderCard(order) {
   return `<article class="mobile-order-card${issue?' unpaid-order':''}${failed?' cancelled-order':''}" data-detail="${orderId}"><div class="mobile-order-head"><div><div class="mobile-order-code">${esc(orderCode(order))}</div>${nonRefundable?'<small class="non-refundable-badge">不可取消</small>':''}<div class="mobile-order-title">${esc(order.supplier||'待确认')}</div><div class="mobile-order-subtitle"><span>${esc(order.product||typeName(order))}</span><span class="mobile-order-confirmation">确认号：${esc(order.confirmation||'未填写')}</span><span>客户：${esc(order.customer||'待补客户')}</span></div></div><span class="status ${esc(paymentValue)}">${esc(paymentText(order))}</span>${failed?'<span class="status cancelled">已取消</span>':''}</div><div class="mobile-order-meta"><span>下单日期<b>${dateFmt(order.orderDate||order.serviceDate)}</b></span><span>${isHotel?'入住日期':'出发日期'}<b>${dateFmt(order.serviceDate)}</b></span><span>${isHotel?'房晚':'票数'}<b>${isHotel?roomNights(order):`${esc(order.tickets||0)} 张`}</b></span></div><div class="mobile-order-money"><div><strong>${compactCurrency(order.gmv)}</strong><small>GMV · ${esc(order.location||'—')}</small><small class="gmv-cost">${esc(orderCostText(order))}</small></div><div>${paymentMeta}</div></div><div class="mobile-order-actions"><button class="button quiet" data-open-order="${orderId}">查看详情</button><button class="button quiet danger" data-delete-order="${orderId}">删除订单</button></div></article>`;
 }
 function renderOrdersBase() {
-  const list=filteredOrders().sort((a,b)=>((b[dateField] || b.orderDate || b.serviceDate || '')).localeCompare(a[dateField] || a.orderDate || a.serviceDate || ''));
+  const list=operations.sorted(filteredOrders());
   const pageCount=Math.ceil(list.length/ORDER_PAGE_SIZE); orderPage=Math.min(orderPage,pageCount||1);
   const pageList=list.slice((orderPage-1)*ORDER_PAGE_SIZE,orderPage*ORDER_PAGE_SIZE);
   const actionHead=document.querySelector('#ordersView thead th:last-child');
   if(actionHead){actionHead.textContent='操作';actionHead.style.width='104px';}
-  if(compactOrderLayout){
+  if(operations.board(pageList)){
+    byId('orderTable').replaceChildren();byId('mobileOrderList').replaceChildren();
+  }else if(compactOrderLayout){
     const table=byId('orderTable');
     if(table.innerHTML)table.innerHTML='';
     byId('mobileOrderList').innerHTML=pageList.map(mobileOrderCard).join('')||'<div class="empty-state">未找到订单</div>';
@@ -1389,14 +1406,15 @@ function renderLedger() {
   if(noticeEl){noticeEl.hidden=!status.notice;noticeEl.textContent=status.notice;noticeEl.className=`ledger-data-notice${status.mode==='error'?' error':''}`;}
   const pendingSupplier=dashboardOrders().reduce((sum,order)=>sum+(supplierPayable(order)?Math.max(0,Number(order.cost||0)-supplierPaid(order)):0),0);
   if(status.mode==='error'){
-    byId('ledgerSummary').innerHTML=`<article><p>现金流入</p><strong>—</strong></article><article><p>现金流出</p><strong>—</strong></article><article><p>待付供应商</p><strong class="pending-amount">${compactCurrency(pendingSupplier)}</strong></article><article><p>待退款 / 待核对</p><strong class="pending-amount">—</strong></article><article><p>现金净流入</p><strong>—</strong></article>`;
+    byId('cashFeedback').textContent='';
+    byId('ledgerSummary').innerHTML=`<article><p>现金流入</p><strong>—</strong></article><article><p>现金流出</p><strong>—</strong></article><article><p>待付供应商（报表期间）</p><strong class="pending-amount">${compactCurrency(pendingSupplier)}</strong></article><article><p>全部待退款 / 待核对</p><strong class="pending-amount">—</strong></article><article><p>现金净流入</p><strong>—</strong></article>`;
     byId('ledgerTable').innerHTML='<tr><td colspan="6"><div class="empty-state">资金流水加载失败，未使用订单快照替代；请刷新重试。</div></td></tr>';
     return;
   }
-  const rows=transactionRows(); const received=rows.filter(r=>r.amount>0).reduce((n,r)=>n+r.amount,0); const paid=Math.abs(rows.filter(r=>r.amount<0).reduce((n,r)=>n+r.amount,0));
+  const rows=operations.cash(transactionRows()); const received=rows.filter(r=>r.amount>0).reduce((n,r)=>n+r.amount,0); const paid=Math.abs(rows.filter(r=>r.amount<0).reduce((n,r)=>n+r.amount,0));
   const pendingRefund=ledgerCore.pendingRefundAmount({orders,ledgerTransactions,ledgerAvailable,dataMode:ledgerDataMode});
-  byId('ledgerSummary').innerHTML=`<article><p>现金流入</p><strong class="profit-positive">${compactCurrency(received)}</strong></article><article><p>现金流出</p><strong class="profit-negative">${compactCurrency(paid)}</strong></article><article><p>待付供应商</p><strong class="pending-amount">${compactCurrency(pendingSupplier)}</strong></article><article><p>待退款 / 待核对</p><strong class="pending-amount">${compactCurrency(pendingRefund)}</strong></article><article><p>现金净流入</p><strong>${compactCurrency(received-paid)}</strong></article>`;
-  byId('ledgerTable').innerHTML=rows.map(r=>`<tr><td>${dateFmt(r.date)}</td><td><span class="status ${r.amount>=0?'paid':'unpaid'}">${escapeHtml(r.kind)}</span></td><td>${escapeHtml(r.order.id)}</td><td>${escapeHtml(r.party||'')}</td><td>${escapeHtml(r.note||'')}</td><td class="money amount ${r.amount>=0?'income':'expense'}">${r.amount>=0?'+':'−'}${compactCurrency(Math.abs(r.amount))}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty-state">暂无资金流水</div></td></tr>';
+  byId('ledgerSummary').innerHTML=`<article><p>现金流入</p><strong class="profit-positive">${compactCurrency(received)}</strong></article><article><p>现金流出</p><strong class="profit-negative">${compactCurrency(paid)}</strong></article><article><p>待付供应商（报表期间）</p><strong class="pending-amount">${compactCurrency(pendingSupplier)}</strong></article><article><p>全部待退款 / 待核对</p><strong class="pending-amount">${compactCurrency(pendingRefund)}</strong></article><article><p>现金净流入</p><strong>${compactCurrency(received-paid)}</strong></article>`;
+  operations.ledgerRows(rows);
 }
 function syncOtherIncomeMonthPicker(){const period=byId('otherIncomePeriodSelect'),month=byId('otherIncomePeriodMonth');if(!period||!month)return;if(!month.value)month.value=chinaToday().slice(0,7);if(period.value==='current')month.value=chinaToday().slice(0,7);month.disabled=period.value==='all';}
 function otherIncomeFilterRange(){let start=otherIncomeDateStart,end=otherIncomeDateEnd;if(!start&&otherIncomePeriod!=='all'&&otherIncomeMonth){start=`${otherIncomeMonth}-01`;const [year,month]=otherIncomeMonth.split('-').map(Number);end=`${otherIncomeMonth}-${String(new Date(Date.UTC(year,month,0)).getUTCDate()).padStart(2,'0')}`;}return {start,end};}
@@ -1618,12 +1636,13 @@ function mountWorkspacePages(){const knowledge=document.querySelector('#aiView .
 function showView(view){
   mountWorkspacePages();
   activeView=view;
+  journal.navigate(view);
   document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.id===`${view}View`));
   document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
   document.querySelectorAll('.dashboard-only').forEach(el=>el.classList.toggle('hidden',view!=='dashboard'));
   document.querySelectorAll('.order-toolbar-only').forEach(el=>el.classList.toggle('hidden',view!=='orders'));
   document.querySelectorAll('.ai-topbar-only').forEach(el=>el.classList.toggle('hidden',view!=='ai'));
-  const titles={dashboard:'经营总览',orders:'订单台账',ledger:'资金流水',otherIncome:'其它收入',quality:'数据待办',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置'};
+  const titles={hotels:'酒店资料库',home:'工作台',calendar:'入住日历',dashboard:'经营报表',orders:'订单中心',ledger:'资金流水',otherIncome:'其它收入',quality:'数据待办',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置'};
   const currentConversation=assistantConversations.find(item=>item.id===assistantConversationId);
   byId('viewTitle').textContent=view==='ai'?(currentConversation?assistantConversationLabel(currentConversation):'AI 工作台'):(titles[view]||'AI 工作台');
   byId('viewEyebrow').textContent=view==='ai'?'AI 工作台 / 当前会话':'奢隐旅业工作台';
@@ -1632,15 +1651,6 @@ function showView(view){
   if(view==='memory')renderMemoryList();
   renderViewIfStale(view);
   if(view==='dashboard')ensureDashboardCharts();
-}
-function orderTransactionsForDetail(order,id){
-  const relevantLedger=ledgerTransactions.filter(item=>String(item.orderId||'')===String(id));
-  const orderRows=ledgerCore.orderCashRows({orders:[order],ledgerTransactions:relevantLedger,ledgerAvailable,dataMode:ledgerDataMode});
-  const otherRows=otherIncomes.filter(item=>String(item.id)===String(id)).flatMap(item=>{
-    const linked=incomeOrderIds(item).map(orderId=>orders.find(record=>record.id===orderId)).filter(Boolean);
-    return [{date:item.date,kind:'其它收入',amount:Number(item.amount||0),party:item.payer||item.name,note:linked.length?`关联 ${linked.map(record=>orderCode(record)).join('、')}`:'未关联订单',order:{id:item.id}},item.expense?{date:item.date,kind:'其它支出',amount:-Number(item.expense||0),party:item.payee||item.name,note:'其它收入支出',order:{id:item.id}}:null].filter(Boolean);
-  });
-  return [...orderRows,...otherRows].sort((left,right)=>(right.date||'').localeCompare(left.date||''));
 }
 function openDetails(id){const o=orders.find(x=>x.id===id);if(!o)return;selectedOrderId=id;const isHotel=o.type==='hotel';const transactions=transactionRows().filter(r=>r.order.id===id);const commissionInfo=isCommissionOrder(o)?`<div><span>结算模式</span><b>${settlementText(o)}</b></div><div><span>客人支付给</span><b>${o.guestPaymentTo||'—'}</b></div><div><span>返佣平台</span><b>${o.commissionPlatform||'—'}</b></div><div><span>预计 / 已收佣金</span><b>${compactCurrency(commissionExpected(o))} / ${compactCurrency(commissionReceived(o))}</b></div><div><span>佣金状态</span><b>${commissionStatusText(o)}${o.commissionReceivedDate?` · ${o.commissionReceivedDate}`:''}</b></div>`:`<div><span>结算模式</span><b>${settlementText(o)}</b></div>`;const amountCards=isCommissionOrder(o)?`<div><span>订单金额 GMV</span><strong>${compactCurrency(o.gmv)}</strong></div><div><span>酒店成本</span><strong>无需我方支付</strong></div><div><span>订单利润</span><strong class="${profit(o)>=0?'profit-positive':'profit-negative'}">${compactCurrency(profit(o))}</strong></div><div><span>待返佣</span><strong>${compactCurrency(commissionOutstanding(o))}</strong></div>`:`<div><span>GMV</span><strong>${compactCurrency(o.gmv)}</strong></div><div><span>成本</span><strong>${compactCurrency(o.cost)}</strong></div><div><span>利润</span><strong class="${profit(o)>=0?'profit-positive':'profit-negative'}">${compactCurrency(profit(o))}</strong></div><div><span>待收款</span><strong>${compactCurrency(o.gmv-o.received)}</strong></div>`;byId('detailContent').innerHTML=`<div class="detail-header"><div><p class="eyebrow">${isHotel?'HOTEL ORDER':'FLIGHT ORDER'} · ${o.id}</p><h2>${o.supplier}</h2><span class="status ${payment(o)} detail-status">${paymentText(o)} · ${statusText(o)}</span></div><button class="icon-button" data-close="detailDialog" aria-label="关闭">×</button></div><div class="detail-info"><div><span>客户</span><b>${o.customer}</b></div><div><span>预订人</span><b>${o.booker||'—'}</b></div><div><span>下单日期</span><b>${o.orderDate||'—'}</b></div><div><span>${isHotel?'入住日期':'出发日期'}</span><b>${o.serviceDate||'—'}</b></div><div><span>${isHotel?'城市':'航线'}</span><b>${o.location||'—'}</b></div><div><span>${isHotel?'房型':'航班'}</span><b>${o.product||'—'}</b></div><div><span>确认号 / 票号</span><b>${o.confirmation||'—'}</b></div>${commissionInfo}<div><span>订单状态</span><b>${statusText(o)}</b></div><div><span>付款平台</span><b>${o.paymentPlatform||'—'}</b></div><div><span>开票状态</span><b>${invoiceText(o)}${invoiceStatus(o)==='issued'&&o.invoiceCompany?` · ${o.invoiceCompany}`:''}</b></div><div><span>${isHotel?'住宿':'票数'}</span><b>${isHotel?`${o.rooms||1} 间 × ${o.nights||0} 晚 = ${roomNights(o)} 房晚`:`${o.tickets||0} 张`}</b></div></div><div class="detail-amounts">${amountCards}</div><section class="detail-section"><h3>资金流水</h3><div class="detail-ledger">${transactions.map(r=>`<div><span>${dateFmt(r.date)}</span><span>${r.kind}</span><span>${r.note}</span><b class="amount ${r.amount>=0?'income':'expense'}">${r.amount>=0?'+':'−'}${compactCurrency(Math.abs(r.amount))}</b></div>`).join('')||(ledgerDataMode==='error'?'<div>资金流水加载失败，未展示流水，避免遗漏退款。</div>':'<div>暂无流水</div>')}</div></section><div class="detail-actions"><div><button class="button quiet" id="editOrder" data-id="${o.id}">编辑订单</button><button class="button quiet" id="addPayment" data-id="${o.id}">+ ${isCommissionOrder(o)?'登记返佣':'登记收款'}</button>${isCommissionOrder(o)?'':'<button class="button quiet" id="addRefund" data-id="'+o.id+'">登记退款（待数据库校验）</button>'}</div><div><button class="button quiet danger" id="deleteOrder" data-id="${o.id}">删除订单（暂未开放）</button><button class="button primary" data-close="detailDialog">关闭</button></div></div>`;byId('detailDialog').showModal();}
 // The wrapper supplies escaped order fields to the legacy renderer. Transaction
@@ -1655,6 +1665,7 @@ openDetails = function renderOrderDetails(id){
   ledgerTransactions=ledgerTransactions.map(item=>({...item,kind:escapeHtml(item.kind||''),note:escapeHtml(item.note||''),orderId:escapeHtml(item.orderId||'')}));
   try{
     openDetailsBase(id);
+    journal.detailActions(raw);
     const order=orders.find(item=>item.id===id);const content=byId('detailContent');
     if(!order||!content)return;
     if(isFailedOrder(raw))content.querySelector('.detail-status')?.classList.add('cancelled');
@@ -1810,14 +1821,22 @@ byId('orderForm').addEventListener('submit',async event=>{
   Object.assign(order,{version:Number(savedResult?.version??previous?.version??0)});
   if(existing)Object.assign(existing,order);else orders.unshift(order);
   saveLocalOrders();
+  hotels.enqueue([order]);
+  const refreshCommitBaseline=cloudDataCommitRevision;
   let dataRefreshed=false;
-  try { if(cloudReady&&currentUser){await loadCloudData({allowMigration:false,silent:true});dataRefreshed=true;} }
+  try {
+    if(cloudReady&&currentUser){
+      const refreshResult=await loadCloudData({allowMigration:false,silent:true});
+      dataRefreshed=refreshResult?.status==='committed'
+        ||(refreshResult?.status==='superseded'&&cloudDataCommitRevision>refreshCommitBaseline);
+    }
+  }
   catch(error) { if(!isSessionCurrent(saveUserId,saveEpoch))return; setSyncStatus('订单已保存到云端，但刷新数据失败，请稍后重新加载。','sync-error'); window.alert('订单已保存到云端，但刷新数据失败；请勿重复新建订单，稍后重新加载页面核对。'); }
   if(!isSessionCurrent(saveUserId,saveEpoch))return;
   if(draftIdForSave){delete form.dataset.aiDraftId;delete form.dataset.aiDraftSnapshot;}
   delete form.dataset.editId; delete form.dataset.editVersion; delete form.dataset.draftId; delete form.dataset.saveMutationId; delete form.dataset.saveFinancialDates;
   byId('orderDialog').close();
-  if(!dataRefreshed)renderAll();
+  if(!dataRefreshed)viewRender.invalidate();
   showView('orders'); openDetails(order.id);
 });
 byId('openOtherIncomeDialog').addEventListener('click',()=>openOtherIncomeForm());
@@ -1851,6 +1870,7 @@ async function commitPendingImport(){
     return;
   }
   if(!isSessionCurrent(commitUserId,commitEpoch))return;
+  hotels.enqueue(plan.newOrders);
   const batchId=result.batch_id||batchPayload.id;
   pendingImport=null;
   let refreshError=null;
@@ -2923,6 +2943,7 @@ showView=function showViewWithFeatureAccess(view){
 applyFeatureVisibility=function applyFeatureVisibilityWithActions(){
   document.querySelectorAll('[data-view]').forEach(item=>{const feature=featureForView[item.dataset.view];item.hidden=Boolean(feature&&!canFeature(feature));});
   document.querySelectorAll('.admin-only').forEach(item=>{item.hidden=currentProfile?.role!=='admin';});
+  journal.permissions();
   const actionMap={openOrderDialog:'orders.edit',importExcel:'orders.import',openOtherIncomeDialog:'other_income.manage',aiParseButton:'ai.use',aiFillButton:'ai.use',knowledgeForm:'knowledge.submit',scanDataQuality:'quality.view'};
   Object.entries(actionMap).forEach(([id,feature])=>{const element=byId(id);if(element)element.hidden=!canFeature(feature);});
   if(byId('knowledgeForm'))byId('knowledgeForm').hidden=!canFeature('knowledge.submit');
@@ -3144,7 +3165,11 @@ function handleDocumentClick(event){
   const go=closest('[data-go]');
   if(go){showView(go.dataset.go);return;}
   const detail=closest('[data-detail]');
-  if(detail&&!detail.closest('#orderTable')&&!detail.closest('#mobileOrderList')){openDetails(detail.dataset.detail);return;}
+  if(detail){
+    if(detail.closest('#orderTable,#mobileOrderList') && (closest('button,a,input,select,textarea') || !window.getSelection()?.isCollapsed))return;
+    openDetails(detail.dataset.detail);
+    return;
+  }
   const close=closest('[data-close]');
   if(close){byId(close.dataset.close)?.close();return;}
   const page=closest('[data-order-page]');
@@ -3197,3 +3222,6 @@ document.addEventListener('click',async event=>{
   try{await saveAssistantFeedback(messageId,rating,correction);byId('aiAccountingStatus').textContent=rating==='helpful'?'已记录：回答准确':'已记录纠正反馈，谢谢';byId('aiAccountingStatus').className='ai-status success';}catch(error){window.alert(`反馈保存失败：${error instanceof Error?error.message:'未知错误'}`);}
 });
 byId('clearFilters').addEventListener('click',clearDashboardDrill);
+
+hotels.bind();
+operations.bind();

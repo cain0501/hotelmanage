@@ -356,12 +356,14 @@
     </style>
     <link rel="stylesheet" href="ai-workbench.css?v=20261230-117" />
     <link rel="stylesheet" href="data-pages.css?v=20261230-117" />
-    <link rel="stylesheet" href="dusk.css?v=20261230-117" />
+    <link rel="stylesheet" href="journal.css?v=121" />
 </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
       <defs>
         <symbol id="icon-spark" viewBox="0 0 24 24"><path d="M12 3.5l1.8 5.1L19 10.4l-5.2 1.8L12 17.3l-1.8-5.1L5 10.4l5.2-1.8L12 3.5z"/><path d="M18.8 16.2l.6 1.8 1.8.6-1.8.6-.6 1.8-.6-1.8-1.8-.6 1.8-.6.6-1.8z"/></symbol>
+        <symbol id="icon-report" viewBox="0 0 24 24"><path d="M4 4v16h17M9 17v-6m5 6V5m5 12V8"/></symbol>
+        <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol>
         <symbol id="icon-dashboard" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><rect x="14" y="14" width="6" height="6" rx="1.2"/></symbol>
         <symbol id="icon-orders" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></symbol>
         <symbol id="icon-ledger" viewBox="0 0 24 24"><path d="M5 8h14M5 8l3-3M5 8l3 3M19 16H5M19 16l-3-3M19 16l-3 3"/></symbol>
@@ -466,48 +468,42 @@
     </section>
 
     <div class="app-shell" id="appShell" hidden>
-      <aside class="sidebar">
-        <a class="brand" href="#dashboard" aria-label="奢隐旅业助手首页">
-          <span class="brand-mark">奢</span>
-          <span><strong>奢隐</strong><small>旅业工作台</small></span>
-        </a>
+      <header class="journal-bar">
+        <button class="journal-logo" id="journalLogo" data-go="home"><b>奢</b><span>奢隐<small>SHAYIN</small></span></button>
         <nav class="main-nav" aria-label="主导航">
-          <span class="nav-marker" id="navMarker" aria-hidden="true"></span>
-          <button class="nav-item" data-view="ai"><svg class="nav-svg" aria-hidden="true"><use href="#icon-spark"></use></svg><span class="nav-label">AI 工作台</span></button>
-          <div class="nav-group-label">业务</div>
-          <button class="nav-item active" data-view="dashboard"><svg class="nav-svg" aria-hidden="true"><use href="#icon-dashboard"></use></svg><span class="nav-label">经营总览</span></button>
-          <button class="nav-item" data-view="orders"><svg class="nav-svg" aria-hidden="true"><use href="#icon-orders"></use></svg><span class="nav-label">订单台账</span></button>
+          <button class="nav-item" data-view="home"><svg class="nav-svg" aria-hidden="true"><use href="#icon-dashboard"></use></svg><span class="nav-label">工作台</span></button>
+          <button class="nav-item" data-view="orders"><svg class="nav-svg" aria-hidden="true"><use href="#icon-orders"></use></svg><span class="nav-label">订单中心</span></button>
+          <button class="nav-item" data-view="calendar"><svg class="nav-svg" aria-hidden="true"><use href="#icon-calendar"></use></svg><span class="nav-label">入住日历</span></button>
           <button class="nav-item" data-view="ledger"><svg class="nav-svg" aria-hidden="true"><use href="#icon-ledger"></use></svg><span class="nav-label">资金流水</span></button>
+          <button class="nav-item" data-view="dashboard"><svg class="nav-svg" aria-hidden="true"><use href="#icon-report"></use></svg><span class="nav-label">经营报表</span></button>
+          <button class="nav-item" data-view="ai"><svg class="nav-svg" aria-hidden="true"><use href="#icon-spark"></use></svg><span class="nav-label">AI 助手</span></button>
+          <button id="journalToggle" aria-expanded="false" aria-controls="journalMenu"><span>•••</span>更多</button>
+        </nav>
+        <button id="journalAccount" aria-label="账户与同步状态" aria-controls="journalMenu" aria-expanded="false">奢</button>
+        <aside id="journalMenu" hidden>
+          <button class="nav-item" data-view="hotels"><svg class="nav-svg" aria-hidden="true"><use href="#icon-orders"></use></svg>酒店资料库</button>
           <button class="nav-item" data-view="otherIncome"><svg class="nav-svg" aria-hidden="true"><use href="#icon-income"></use></svg><span class="nav-label">其它收入</span></button>
           <button class="nav-item" data-view="quality"><svg class="nav-svg" aria-hidden="true"><use href="#icon-quality"></use></svg><span class="nav-label">数据待办</span><b id="issueCount">0</b></button>
-          <div class="nav-group-label">知识</div>
           <button class="nav-item" data-view="knowledge"><svg class="nav-svg" aria-hidden="true"><use href="#icon-knowledge"></use></svg><span class="nav-label">专业知识库</span></button>
           <button class="nav-item" data-view="memory"><svg class="nav-svg" aria-hidden="true"><use href="#icon-memory"></use></svg><span class="nav-label">AI 记忆</span></button>
-        </nav>
-        <section class="assistant-sidebar" aria-label="AI 会话">
-          <div class="assistant-sidebar-head">
-            <span>会话</span>
-            <button class="assistant-new-chat" id="newAssistantConversation" type="button"><svg class="nav-svg" aria-hidden="true"><use href="#icon-plus"></use></svg>新建对话</button>
-          </div>
-          <div id="assistantConversationHistory" class="assistant-history"></div>
-          <button class="assistant-history-toggle" id="toggleAssistantHistory" type="button"><span id="toggleAssistantHistoryLabel">查看全部会话</span><svg class="nav-svg" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
-        </section>
-        <div class="sidebar-bottom-nav">
           <button class="nav-item" data-view="settings"><svg class="nav-svg" aria-hidden="true"><use href="#icon-settings"></use></svg><span class="nav-label">设置</span></button>
           <button class="nav-item admin-only" data-view="admin" hidden><svg class="nav-svg" aria-hidden="true"><use href="#icon-memory"></use></svg><span class="nav-label">用户管理</span></button>
-        </div>
-        <div class="sidebar-note">
+          <div class="sidebar-note">
           <span class="pulse"></span>
           <p>工作台状态</p>
           <small id="cloudStatus">云端同步准备中</small>
           <small id="currentUserEmail"></small>
-          <small class="app-version">版本 20261230-117</small>
+          <small class="app-version">版本 20261230-121</small>
           <button class="text-button sidebar-action" id="migrateLocalData" type="button">上传本地数据</button>
           <button class="text-button sidebar-action" id="signOut" type="button">退出登录</button>
         </div>
-      </aside>
+        </aside>
+      </header>
 
       <main class="main-content">
+        <section class="view active" id="homeView"></section>
+        <section class="view" id="calendarView"></section>
+        <button id="askJournal" hidden>✧　问助手</button>
         <header class="topbar">
           <div>
             <p class="eyebrow" id="viewEyebrow">奢隐旅业工作台</p>
@@ -516,7 +512,7 @@
           <div class="top-actions dashboard-controls">
             <label class="date-select dashboard-only"><span>统计口径</span><select id="dashboardDateField"><option value="orderDate">按下单日期</option><option value="serviceDate">按入住 / 出发日期</option></select></label>
             <label class="date-select dashboard-only"><span>统计月份</span><div class="month-query"><select id="periodSelect"><option value="current">本月</option><option value="custom">指定月份</option><option value="all">全部数据</option></select><input id="periodMonth" type="month" aria-label="选择统计月份" /></div></label>
-            <span class="import-hint order-toolbar-only">请选择：2026年订单汇总.xlsx</span><button class="button quiet order-toolbar-only" id="importExcel">导入 Excel</button>
+            <button class="button quiet order-toolbar-only" id="importExcel">导入 Excel</button>
             <input class="hidden" id="excelFile" type="file" accept=".xlsx,.xls" />
             <button class="button primary order-toolbar-only" id="openOrderDialog">+ 新增订单</button>
           </div>
@@ -533,7 +529,7 @@
           </div>
         </header>
 
-        <section class="view active" id="dashboardView">
+        <section class="view" id="dashboardView">
           <div class="hero-strip">
             <div><p id="heroPeriodLabel">本月综合净收益</p><strong id="heroGmv">¥0</strong><small id="heroMeta">订单业务利润 + 其它收入净额</small></div>
             <div class="hero-ring"><span>订单利润率</span><b id="heroMargin">0%</b></div>
@@ -598,9 +594,33 @@
           </section>
         </section>
 
+        <section class="view" id="hotelsView">
+          <div class="j-tools"><input type="search" id="hotelSearch" placeholder="搜索城市、酒店、别名" aria-label="搜索酒店">
+          <button class="button quiet" id="hotelLookup">查询未匹配酒店</button><span id="hotelMessage" role="status"></span></div>
+          <div id="hotelList"></div>
+          <dialog class="modal" id="hotelEditor">
+            <form id="hotelForm">
+              <div class="j-head"><h2 id="hotelTitle"></h2><button type="button" aria-label="关闭" data-close="hotelEditor">关闭</button></div>
+              <div class="j-tools"><button type="button" class="button quiet" id="hotelQuery">查询酒店资料</button><span id="hotelFeedback" role="status"></span></div>
+              <div id="hotelCandidates"></div>
+              <div class="form-grid">
+                <label>酒店名称<input name="hotel_name" required maxlength="180"></label>
+                <label>英文名<input name="hotel_name_en"></label>
+                <label>匹配酒店 ID<input name="provider_id" pattern="[a-zA-Z0-9_\-]{1,90}" placeholder="清空后可重新按名称查询"></label>
+                <label>别名<input name="aliases" placeholder="用逗号分隔"></label>
+                <label>地址<input name="address"></label><label>星级<input name="stars"></label>
+                <label>授权封面<input name="manual_cover" type="url" placeholder="https://"></label>
+                <label>授权截止日期<input type="date" name="cover_until"></label>
+              </div>
+              <label class="j-rights"><input type="checkbox" id="coverRights">我有权使用此封面及保存链接</label>
+              <button class="button primary" id="hotelSave">确认关联并保存</button>
+            </form>
+          </dialog>
+        </section>
         <section class="view" id="ordersView">
+          <div class="j-tools"><select id="journalSort" aria-label="订单排序"><option value="recent">日期从新到旧</option><option value="arrival">入住或出发从早到晚</option><option value="gmv">销售额从高到低</option><option value="profit">利润从高到低</option></select><button id="journalLayout" class="button quiet" aria-pressed="false">切换看板</button><button class="button quiet" data-go="hotels">酒店资料库</button></div>
           <section class="filter-panel is-collapsed" id="ordersFilters" aria-label="订单筛选条件">
-            <div class="filter-title"><div><p class="eyebrow">ORDER FILTERS</p><h2>筛选订单</h2></div><span>选择条件后点击查询</span><button class="text-button filter-toggle" type="button" data-toggle-filter-panel="ordersFilters" aria-expanded="false">展开筛选</button></div>
+            <div class="filter-title"><input aria-label="搜索订单" id="orderSearch" type="search" placeholder="搜索客户、酒店、预订人、房型或确认号" /><button class="text-button filter-toggle" type="button" data-toggle-filter-panel="ordersFilters" aria-expanded="false">展开筛选</button></div>
             <div class="filter-grid">
               <label>日期口径<select id="dateField"><option value="orderDate">下单日期</option><option value="serviceDate">入住 / 出发日期</option></select></label>
               <label>开始日期<input id="dateStart" type="date" /></label>
@@ -612,7 +632,6 @@
               <label>开票状态<select id="invoiceFilter"><option value="all">全部开票状态</option><option value="issued">已开票</option><option value="unissued">未开票</option><option value="no_invoice">无发票</option></select></label>
               <label>城市 / 航线<input id="locationFilter" placeholder="如：广州" /></label>
               <label>酒店 / 航司<input id="supplierFilter" placeholder="如：广州瑰丽" /></label>
-              <label class="filter-keyword">关键词<input id="orderSearch" type="search" placeholder="客户、预订人、房型、确认号" /></label>
             </div>
             <div class="filter-actions"><button class="button quiet" id="clearFilters">重置</button><button class="button primary" id="applyFilters">查询订单</button></div>
           </section>
@@ -625,13 +644,22 @@
                 <tbody id="orderTable"></tbody>
               </table>
             </div>
+            <div id="orderBoard" hidden></div>
             <div id="mobileOrderList" class="mobile-order-list"></div>
-            <div class="table-footer"><span id="orderCountLabel">0 笔订单</span><span id="orderPagination" class="order-pagination"></span><span>请点击右侧“查看”查看完整信息与账目</span></div>
+            <div class="table-footer"><span id="orderCountLabel">0 笔订单</span><span id="orderPagination" class="order-pagination"></span><span>点击订单查看详情与账目</span></div>
           </div>
         </section>
 
         <section class="view" id="ledgerView">
           <div class="ledger-data-notice" id="ledgerDataNotice" role="status" hidden></div>
+          <form class="j-tools" id="cashFilter">
+            <input type="search" name="keyword" placeholder="客户、供应商、单号、备注" aria-label="流水搜索">
+            <select name="kind" aria-label="流水类型"><option value="">全部类型</option></select>
+            <select name="link" aria-label="关联状态"><option value="">全部关联状态</option><option value="order">订单流水</option><option value="linked">其它收支 · 有关联</option><option value="unlinked">其它收支 · 未关联</option></select>
+            <label>从 <input name="start" type="date"></label><label>至 <input name="end" type="date"></label>
+            <button class="button quiet" type="reset">重置</button>
+            <button type="button" class="button quiet" id="cashMore" data-go="otherIncome">其它收入 →</button>
+          </form><p id="cashFeedback" role="status"></p>
           <div class="ledger-summary" id="ledgerSummary"></div>
           <div class="table-panel panel">
             <div class="table-scroll"><table><thead><tr><th>日期</th><th>类型</th><th>关联订单</th><th>客户 / 供应商</th><th>方式 / 备注</th><th class="money">金额</th></tr></thead><tbody id="ledgerTable"></tbody></table></div>
@@ -659,8 +687,18 @@
         </section>
 
         <section class="view" id="aiView">
-          <div class="ai-workbench" id="aiWorkbench">
+          <div id="journalChatBar"><b>奢隐助手</b><button data-go="ai">展开会话</button><button id="closeJournalChat" aria-label="关闭助手">×</button></div>
+          <section class="assistant-sidebar" aria-label="AI 会话">
+          <div class="assistant-sidebar-head">
+            <span>会话</span>
+            <button class="assistant-new-chat" id="newAssistantConversation" type="button"><svg class="nav-svg" aria-hidden="true"><use href="#icon-plus"></use></svg>新建对话</button>
+          </div>
+          <div id="assistantConversationHistory" class="assistant-history"></div>
+          <button class="assistant-history-toggle" id="toggleAssistantHistory" type="button"><span id="toggleAssistantHistoryLabel">查看全部会话</span><svg class="nav-svg" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
+        </section>
+        <div class="ai-workbench" id="aiWorkbench">
             <section class="ai-chat-pane">
+              <div id="journalPrompts"></div>
               <div id="assistantConversation" class="assistant-conversation" aria-live="polite"><div class="assistant-message empty">当前会话会记住日期口径、筛选条件和已确认的业务规则。</div></div>
               <div class="ai-chat-results" id="aiChatResults">
                 <div id="aiPendingActionPanel" class="ai-draft-panel ai-pending-action-panel" hidden></div>
@@ -970,17 +1008,20 @@
 
     <template id="emptyState"><div class="empty-state">暂无记录</div></template>
 <script src="vendor/supabase/supabase-js.min.js?v=20261230-117"></script>
-<script src="shared/domain.js?v=20261230-119"></script>
-<script src="shared/calculator.js?v=20261230-119"></script>
-<script src="shared/ledger-core.js?v=20261230-119"></script>
-<script src="shared/dashboard-core.js?v=20261230-119"></script>
-<script src="shared/import-core.js?v=20261230-119"></script>
-<script src="shared/cloud-paging.js?v=20261230-119"></script>
-<script src="shared/vendor-loader.js?v=20261230-119"></script>
-<script src="shared/view-render.js?v=20261230-119"></script>
-<script src="shared/realtime-batch.js?v=20261230-119"></script>
-<script src="shared/realtime-sync.js?v=20261230-119"></script>
-<script src="app.js?v=20261230-119"></script>
+<script src="shared/domain.js?v=20261230-121"></script>
+<script src="shared/calculator.js?v=20261230-121"></script>
+<script src="shared/ledger-core.js?v=20261230-121"></script>
+<script src="shared/dashboard-core.js?v=20261230-121"></script>
+<script src="shared/import-core.js?v=20261230-121"></script>
+<script src="shared/cloud-paging.js?v=20261230-121"></script>
+<script src="shared/vendor-loader.js?v=20261230-121"></script>
+<script src="shared/view-render.js?v=20261230-121"></script>
+<script src="shared/realtime-batch.js?v=20261230-121"></script>
+<script src="shared/realtime-sync.js?v=20261230-121"></script>
+<script src="hotels.js?v=121"></script>
+<script src="operations.js?v=121"></script>
+<script src="journal.js?v=121"></script>
+<script src="app.js?v=20261230-121"></script>
     <script src="dusk-motion.js?v=20261230-117"></script>
   </body>
 </html>

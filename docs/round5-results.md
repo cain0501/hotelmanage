@@ -1,11 +1,13 @@
-# 第五轮执行记录（5.0–5.3，待 Codex 独立复审）
+# 第五轮执行记录（5.0–5.3 与 R5-01–R5-03 返工，待 Codex 再次复审）
 
 - 执行人：DS
 - 执行日期：2026-12-30
 - 依据：[DEEPSEEK-ROUND5.md](../DEEPSEEK-ROUND5.md)
-- 状态：5.0–5.3 已完成，等待 Codex 独立复审；尚未进入正式 UI 落地。
+- 状态：5.0–5.3 初次交付已完成。Codex 独立复审见 [round5-review.md](round5-review.md)，结论为“暂不验收”，要求处理 R5-01、R5-02、R5-03。三项返工现已完成并重新通过全套本地验收，等待 Codex 再次复审；尚未进入正式 UI 落地。
 
 本轮只修改正式前端性能相关代码、对应测试/基准脚本和本报告。未修改 UI 设计、CSS、业务口径、权限、数据库/RLS/Edge Functions、AI 行为、部署配置或第四轮同步规则，未操作 `ui-lab/`，未推送、未部署、未写生产数据。
+
+> 阅读说明：第 1–8 节保留初次交付时的基线、性能数据、验收和回退记录，供复核历史；其“最终”一词指复审前的初次交付。复审后的修复、R5-03 交替复测、最终文件清单和最新验收以第 9 节为准。第 7 节四项业务口径差异始终未调整。
 
 ## 1. 5.0 现场保护
 
@@ -265,9 +267,9 @@
 3. **日期字段回退口径不一致**：KPI/快照在选定日期字段为空时回退到 `orderDate`/`serviceDate`；`filteredOrders` 直接用所选字段原始值，可能少显示通过回退进入 KPI 的订单。
 4. **利润覆盖值使订单收入与 GMV 不同**：`orderRevenue = orderProfit + supplierCost + directCostAmount`，设置 `profitOverride` 时使用覆盖利润倒推；固定样本 2027-01 GMV 为 ¥9,100，而 `orderRevenue` 为 ¥8,950。
 
-## 8. 修改文件、证据索引与回退办法
+## 8. 初次交付（返工前）的修改文件、证据索引与回退办法
 
-### 8.1 相对轮初备份的最终改动
+### 8.1 初次交付时相对轮初备份的改动
 
 修改（6 个既有文件）：
 
@@ -304,3 +306,153 @@
 2. 整轮代码回退时，从备份恢复 6 个修改文件：`public/app.js`、`public/index.html`、`tests/dashboard-regression.mjs`、`tests/admin-user-provisioning-regression.mjs`、`tests/round2-sql-contract-regression.mjs`、`tests/travel-customer-pricing-regression.mjs`；同时删除 `tests/round5-performance-regression.mjs`。基准脚本和本报告可按证据保留。
 3. 若只撤回部分优化，必须同步处理对应源码断言和版本号。工作台入口、订单单次渲染和旧装饰函数删除相互关联；不建议在未重跑行为回归的情况下局部拼接 `app.js` 中的渲染段。详情重写已是轮初实现，无需再回退。
 4. 代码回退后重跑第 6 节单测、浏览器回归、SQL 合同检查和 `git diff --check`；本轮没有数据库迁移、Edge Function 或生产数据需要回滚，也没有需要清理的生产缓存。
+
+## 9. R5-01–R5-03 返工记录（待 Codex 再次复审）
+
+复审原件见 [round5-review.md](round5-review.md)。本轮只处理复审问题和相应回归，保留工作台去重、订单单次渲染、快速搜索、图表复用等有效优化；未修改 UI 原型、CSS、业务口径、数据库/权限/AI 或第四轮同步规则。
+
+### 9.1 R5-01：把北京时间日期纳入工作台失效判断
+
+**根因与修复过程。** 复审场景中，同数据跨月切回工作台时，初次交付只在 `showView` 包装的 `view==='dashboard'` 分支记录日期。首次登录的工作台由 `loadCloudData → renderAll → renderDashboard` 直接渲染，没有经过该分支；因此第一次离开工作台时日期键仍为空，跨年后首次重进不会 invalidate，月份控件、KPI、账龄和待办全部沿用 2026-12。
+
+最终修复：
+
+- `renderDashboard` 每次实际渲染时记录 `dashboardDateKey=chinaToday()`，包括登录后的首次 `renderAll`。只修 `showView` 不足以覆盖首屏路径；该问题在新增浏览器断言首次运行即暴露，随后补齐。
+- `showView('dashboard')` 在调度器判断前比较当前北京日期与上次渲染日期；不同则只 `viewRender.invalidate()` 一次，再由原调度器做一次完整渲染。同一天相同数据仍不 invalidate，整页渲染次数不变，只补画已 dispose 的图表。
+- `syncDashboardMonthPicker` 的既有规则保持：`current` 时更新到北京时间月份；`custom` 和 `all` 不被自动改月。没有新增渲染包装层或重复调用。
+
+**新增浏览器断言。** `scripts/check-round2-browser.mjs` 新增一个隔离页面，在无保存、无实时事件的情况下推进虚拟北京时间，并逐个等待真实 KPI 动画到达目标值：
+
+- 2026-12-31 23:59 登录，`current`/`2026-12`，1 笔订单，订单利润 ¥20、综合净收益 ¥20，明细只含该月订单；进入订单页。
+- 推进至 2027-01-01 00:01 后重进：`current` 保持，月份自动变 `2027-01`，0 笔、净收益 ¥0；完整工作台渲染恰好增加 1 次。
+- 同日再次切换：整页渲染计数不增加，图表仍能补画。
+- 同月跨日到 2027-01-02 00:01：重新失效并渲染 1 次，月份仍为 `2027-01`。
+- 显式选 `custom`/`2026-12` 后跨到 2027-02-01：仍为 `custom`、`2026-12`，订单和金额仍为该自选月份；完整渲染增加 1 次。
+- 全程 `saveCalls`、RPC 次数、三张表请求计数不变，无弹窗、无业务写入。等待 KPI 显示使用虚拟时钟越过已有 760 ms 动画后校验真实目标文本，不依赖固定墙钟延时。
+
+### 9.2 R5-02：区分云端加载结果，保存成功但未有效刷新时仍显示本地新值
+
+**根因。** `loadCloudData` 被同账号更新加载取代时直接 `return`，保存回调却只要 `await` 没抛错就置 `dataRefreshed=true`，于是既不 `renderAll` 也不 invalidate。内存和刚打开的详情是新值，订单列表仍是旧 DOM，隐藏工作台也被误认为仍有效。
+
+最终修复：
+
+- `loadCloudData` 现在明确返回：完整合并、缓存写入和 `renderAll` 后 `{status:'committed',userId,epoch,loadId}`；有效会话内被取代 `{status:'superseded'}`；会话/同步实例失效 `{status:'session-invalid'}`。请求失败仍抛出，由现有调用方区分失败/结果未知并保留提示；`finishLoad` 仍在 `finally`。
+- 仅完整提交后递增进程内 `cloudDataCommitRevision`。旧加载不合并快照、不写缓存、不渲染、不因后来会话而更新页面。
+- 保存 RPC 成功并写入本地内存/账号缓存后仍启动完整 `loadCloudData`。若它 `committed`，沿用原先“不再额外整页渲染”的优化；若它 `superseded`，只有另一加载已真正提交且提交序号晚于本次刷新起点时才复用那次结果，否则只 `viewRender.invalidate()` 并由 `showView('orders')` 渲染当前可见订单一次，同时让隐藏页面下次进入失效。
+- 捕获刷新异常时原保存成功提示保留，提示后仍 invalidate/render；会话 stale 在打开/关闭弹窗和更新页面前直接返回。保存 RPC 不重发，旧加载不强行提交，更新后的实时值不会被保存前对象再次赋值覆盖。正常 A 完整提交、B 已成功提交两条路径都保持订单列表只渲染一次。
+
+**新增浏览器断言（使用请求完成标志/挂起响应，不用固定等待判完成）：**
+
+- **R5-02a B 失败。** 暂缓 A 的流水响应，等订单/收入完整读完；发起同账号 B 并让订单整表读取失败，再释放 A。A 被取代且没有新提交：详情、关闭后的可见列表、内存、账号缓存均为 `CodexChanged`；订单列表在保存后只渲染 1 次，关闭详情不重建列表；隐藏工作台重进增加 1 次渲染；保存 RPC 只有 1 次。
+- **R5-02b B 成功。** B 先提交（返回 `committed`），再释放被取代的 A。B 的提交是保存后订单列表唯一一次渲染，A 回调不再二次 invalidate；详情、关闭后的列表、缓存、工作台均为当前数据；保存 RPC 仍只有 1 次。
+- **R5-02c 期间换号。** A 保存刷新挂起流水后退出并登录 B；B 先完成自身工作台/列表，再释放 A 的迟到响应。B 的内存、账号缓存、可见列表、订阅、详情/编辑弹窗状态、订单/工作台渲染计数前后完全一致；A 自己的缓存保留新值，不泄露到 B；无额外保存 RPC，B 的工作台重进不被 A 失效。
+- **R5-02d 更新的实时值。** A 刷新挂起时注入版本更高的 `RealtimeNewer` 实时更新；随后释放 A。最终内存、详情、可见列表、缓存均为 `RealtimeNewer`，而保存 RPC 的原载荷仍是 `CodexChanged`，RPC 仍只有 1 次。
+- 同时更新 `tests/round5-performance-regression.mjs` 的源码行为断言：三种返回状态、保存回调只在 committed 或后续真正提交时跳过整页渲染、未有效刷新必须 invalidate，并断言不再存在第二套流水实现。
+
+### 9.3 R5-03：手机 1201 编辑尾延迟定向复测与归因
+
+**复审输入。** Codex 的同脚本旧/新对照显示：旧版编辑打开中位 40.5 ms、P95 53.4 ms；新版主跑 40.7 / 63.8 ms、单独复跑 42.9 / 65.6 ms。该项要求同负载交替复测并判断尾部落在布局、绘制还是其它任务；不能仅凭一次慢样本重写弹窗。
+
+**实验 A：全量原基准、单页隔离、版本交替。** `scripts/benchmark-round5-interactions.mjs` 增加可选 `--app=current|before`，仅替换 `app.js`；旧文件 SHA-256 校验为 `795a7c1a7b776498822478f31bd60e1862e4552fbcb4ce6b444e73d82c066289`。默认仍为 current，原场景、样本数、数据、终点和统计方法不变。mobile-1201 按 `current → before → before → current` 运行四个完整上下文（每次 15 场景 × 20 样本）：
+
+| mobile-1201 全量同脚本 | 旧版第 1 次 | 旧版第 2 次 | 当前版第 1 次 | 当前版第 2 次 |
+|---|---:|---:|---:|---:|
+| 连续输入中位 ms | 66.8 | 67.3 | 33.1 | 33.4 |
+| 保存返回中位 ms | 204.7 | 212.5 | 182.4 | 182.0 |
+| 编辑打开中位 ms | 26.1 | 26.2 | 26.3 | 26.5 |
+| 编辑打开 P95 ms | 27.3 | 27.6 | 27.2 | 27.4 |
+| 隐藏订单时实时更新中位 ms | 124.4 | 125.3 | 123.5 | 133.5 |
+
+完整序列下当前版保留了连续输入和保存时延收益，编辑中位高约 0.2–0.4 ms，P95 不高于旧版；未观察到稳定的编辑尾延迟退化。本轮绝对毫秒与复审当时不同，只能比较同一环境序列内新旧相对值。保存场景的订单/调度器渲染在旧版为 2，当前版为 1。
+
+**实验 B：单页面、隔离区块、明细归因。** 为排除同时打开两个应用页面对帧调度的干扰，新增 `scripts/benchmark-round5-edit-tail.mjs`。同一浏览器一次只打开一个版本页；每个区块含 1 个冷样本、2 个不记录预热、20 个记录样本；每轮 8 个区块按平衡顺序 `before, current, current, before, current, before, before, current`（四块/版本）执行，共独立复验 3 轮。测量中记录点击同步处理、到第一次 rAF、到第二次 rAF；周围用 CDP `Performance.getMetrics` 记录主线程任务、脚本、布局、样式计算等增量：
+
+| 轮次（各 80 样本） | 旧版 中位 / P95 ms | 当前版 中位 / P95 ms |
+|---|---:|---:|
+| isolated-1 | 22.6 / 29.8 | 22.7 / 23.9 |
+| isolated-2 | 22.5 / 29.5 | 22.7 / 23.7 |
+| isolated-3 | 22.4 / 30.2 | 22.6 / 23.6 |
+| **三轮合并（各 240）** | **22.5 / 29.9**，最大 32.6 | **22.7 / 23.8**，最大 33.0 |
+
+当前版中位仅高 0.2 ms（约 0.9%），合并 P95 反而低 6.1 ms（约 20.4%）；当前版超过 25 ms 的仅 1/240，旧版为 44/240。当前版唯一的 33.0 ms 样本：同步点击 12.6 ms、到首帧等待 5.8 ms、两帧间隔 14.6 ms；CDP 主线程任务 18.7 ms，其中脚本 1.20、布局 1.38、样式 11.52、其它 4.61 ms。其余 239 个当前版样本中位为主线程任务 18.21 ms（脚本 0.89、布局 1.28、样式 11.91、其它 4.10），点击 12.0 ms、首帧等待 1.6 ms、帧间隔 9.0 ms。额外约 10.3 ms 中约 9.8 ms 落在两次动画帧等待，不是脚本、布局或样式计算增加；旧版的慢尾部同样主要增加帧等待。LoAF 观察器在这些轮次被环境报告为支持但无长帧条目，与“任务本身未超过阈值、主要是帧调度等待”一致；因此不据此改写或撤回弹窗代码。
+
+**方法校准记录。** 还试过让新旧两个页面同时保持打开、逐样本交替；该探索模式的第二页出现额外帧等待，结果与单页隔离模式不一致，CDP 主线程任务并未同步增加。因同时打开两个同源页面会引入后台帧调度/可见性干扰，该模式不作为版本归因或验收数据，但原始 JSON 与日志保留在备份目录。此前 Codex 的分开运行与这里的隔离交替轮次共同说明：编辑 P95 尾部对环境/帧调度敏感，不能稳定归因到本轮 `app.js` 改动。没有因 R5-03 修改或撤回编辑弹窗实现。
+
+**桌面 1201 补充复核。** 返工后主跑中 desktop-1201 的筛选/翻页 P95 有瞬时触线，因此又按 `current → before → before → current` 运行完整 desktop-1201 四轮。编辑 P95 当前版 85.6/83.6 ms、旧版 86.0/77.5 ms；筛选组合 P95 当前 61.9/68.5、旧版 60.7/53.8；重置当前 65.6/50.7、旧版 72.7/54.9；翻页当前 65.8/73.0、旧版 60.9/75.9。中位数均约 49–51 ms，尾部在旧版也出现且方向混合，未形成单一版本持续劣化；不据此回退列表单次渲染，因为搜索/连续输入改善仍稳定存在（连续输入 desktop-1201 当前中位 48.7/49.5 ms，旧版 74.1/83.4 ms）。残余 P95 尾部波动在下方限制中保留。
+
+### 9.4 清理无调用函数
+
+删除 `public/app.js` 中无调用者的 `orderTransactionsForDetail`（949 字符，第二套按单订单过滤流水的实现），与复审“其它检查”一致。`openDetails` 仍使用现有 `transactionRows()` 过滤输出；没有改动其展示或转义逻辑。`tests/round5-performance-regression.mjs` 增加断言防止该实现再次残留。
+
+### 9.5 返工后的最终基准与性能保留
+
+返工后使用原命令重跑完整四配置基准，退出码 0；主数据为 `rework-final-interactions.json`，原始日志 `rework-final-interactions.log`。与轮初基线相比：
+
+| 配置 | 连续输入中位 ms（前→后） | 图表就绪首次 ms（前→后） | 同数据重进图表 ms（前→后） | 保存总耗时中位 ms（前→后） |
+|---|---:|---:|---:|---:|
+| desktop-461 | 85.5→50.0（-41.5%） | 86.0→46.6（-45.8%） | 46.4→14.8（-68.1%） | 214.3→221.3（+3.3%） |
+| desktop-1201 | 90.4→49.6（-45.1%） | 180.6→94.6（-47.6%） | 96.2→18.0（-81.2%） | 252.3→240.4（-4.7%） |
+| mobile-461 | 64.4→33.4（-48.1%） | 73.5→40.0（-45.5%） | 40.8→8.9（-78.2%） | 164.2→154.2（-6.1%） |
+| mobile-1201 | 66.4→33.4（-49.7%） | 167.8→89.4（-46.8%） | 88.1→10.0（-88.6%） | 198.6→181.7（-8.5%） |
+
+渲染次数保持：首次工作台 DOM `2→1`、同数据重进 DOM `1→0`、保存后订单 DOM/调度器 `2→1`；实时可见/隐藏页的渲染和缓存写入未增加。desktop-461 保存中位仍比轮初基线高 3.3%（该路径既有波动，P95 为 252.3→243.1 改善），不声称其保存总耗时改善。R5-01 的日期检查在 workbench 场景没有增加完整渲染；R5-02 的最终整页渲染在订单保存路径仍只在需要时发生。
+
+返工后主跑中 P95 超过 10% 的对象及复核：
+
+- desktop-461 `realtime-visible`：基线 59.6，主跑 65.9（+10.6%），重测 65.1（+9.2%）；中位约 50 ms，回到阈值内，未持续。
+- desktop-1201 组合筛选：基线 51.9，主跑 60.7，重测 63.7、再测 53.8；全量新旧交替当前 61.9/68.5、旧版 60.7/53.8。中位稳定约 49–51 ms，尾部两版均有波动；不宣称 P95 全部改善，也没有稳定归因到单次改动。
+- desktop-1201 重置：基线 56.8，主跑 65.5，重测 73.5、再测 66.3；交替当前 65.6/50.7、旧版 72.7/54.9。中位稳定，旧版也有 72.7 ms 尾部。
+- desktop-1201 翻页：基线 62.4，主跑 73.9，重测 66.9、再测 74.6；交替当前 65.8/73.0、旧版 60.9/75.9。中位稳定，尾部未稳定归因。
+- mobile-1201 工作台→订单：基线 48.0，主跑 53.0（+10.4%）；同机全量交替当前版本另有 52.0/52.3 ms，中位 38.4/35.0 ms 优于基线 46.0，未持续。
+
+以上小样本 P95 对帧调度和机器负载很敏感；保留这些未完全消除的尾部事实，不能把它们概括成“所有场景 P95 均改善”。在能稳定归因的编辑路径上，本次新旧交替没有复现 Codex 的持续 P95 退化，故未改写弹窗；其余波动尾部未达到回退已验证优化的证据强度，留待复审判断。
+
+### 9.6 返工后的验收命令与退出码
+
+最终验收日志：`rework-final-acceptance-logs/`，汇总 `rework-final-acceptance-summary.json`。命令均在 `E:\hotelmanage` 根目录执行，全部退出 0：
+
+| 命令 | 退出码 | 结果 |
+|---|---|---|
+| `node --experimental-strip-types --test tests/*.mjs` | 0 | 42/42 通过，0 失败、0 跳过 |
+| `node scripts/check-round2-browser.mjs` | 0 | 原业务同步/R4-01/换号/1201 分页失败恢复全保留，并新增 R5-01 与 R5-02a–d 全通过 |
+| `node scripts/check-reconcile-sql.mjs` | 0 | PGlite 通过 |
+| `node scripts/check-round2-sql.mjs` | 0 | 04–07 通过；1000 行批次 1 RPC、383 ms（单次观测） |
+| `node scripts/check-round3-audit-sql.mjs` | 0 | 通过（空结构只读审计） |
+| `node scripts/benchmark-round3-dashboard.mjs` | 0 | 旧回调中位 76.5、新回调 44.6、单次 35.4、切页 42.6 ms |
+| `git diff --check` | 0 | 仅既有 LF→CRLF 提示 |
+| `node --check public/app.js` | 0 | 通过 |
+| `node --check scripts/benchmark-round5-interactions.mjs` | 0 | 通过 |
+| `node --check tests/round5-performance-regression.mjs` | 0 | 通过 |
+| `node --check scripts/check-round2-browser.mjs` | 0 | 通过 |
+| `node --check scripts/benchmark-round5-edit-tail.mjs` | 0 | 通过 |
+| `node scripts/benchmark-round5-interactions.mjs`（返工最终） | 0 | 四配置 × 15 场景 × 20 样本完成 |
+| `node scripts/benchmark-round5-interactions.mjs --config=mobile-1201 --app=before` 与 `--app=current`（交替） | 0 | 4 个隔离开关上下文全部完成，完整原始输出保留 |
+| `node scripts/benchmark-round5-edit-tail.mjs --blocks=4`（三轮） | 0 | 三轮均 8 个隔离区块完成，各 160 样本/轮 |
+
+最终没有失败或跳过。R5-01/02 失败依据见 Codex 复审原件（本轮保留）；工作区另有返工前的 `final-interactions.json` 作为旧性能记录，未删除或覆盖。返工后没有重跑生产/真实网络，也没有改数据库。
+
+### 9.7 返工后最终改动与回退
+
+相对轮初备份，最终改动面：
+
+- 修改既有文件：`public/app.js`（R5-01 日期失效、R5-02 加载状态与保存回退渲染、删除无调用 helper，以及初次交付的列表/图表/保存优化）、`public/index.html`（11 个脚本缓存版本 `20261230-120`）、`scripts/check-round2-browser.mjs`（R5-01/02 自动化断言和所需测试夹具）、`tests/dashboard-regression.mjs`（初次交付的模板断言迁移）、`tests/admin-user-provisioning-regression.mjs`、`tests/round2-sql-contract-regression.mjs`、`tests/travel-customer-pricing-regression.mjs`（缓存版本期望 120）。
+- 初次交付新增、返工保留或扩展：`scripts/benchmark-round5-interactions.mjs`（增加可选只读 `--app` 对照参数，默认 current；原基准方法不变）、`tests/round5-performance-regression.mjs`（返工增加日期键、加载状态、保存失效和死代码约束）、`docs/round5-results.md`（本报告，返工追加第 9 节）。
+- 返工新增：`scripts/benchmark-round5-edit-tail.mjs`（R5-03 隔离交替与 CDP 归因工具）。
+- Codex 新增的 `docs/round5-review.md` 是复审输入，不是 DS 本轮修改；`public/styles.css`、`public/dusk.css`、`public/shared/*.js`、`ui-lab/`、数据库/Edge Functions/AI/权限/部署配置未改。
+
+R5-02 的返回状态是共享入口的语义增强，调用方若要回退返工，需同时恢复 `loadCloudData` 的返回约定与保存回调的 `dataRefreshed` 分支、移除新增日期键和死代码断言；不能只删除某一行后把被取代加载当作成功。仅回退 R5-03 无需改产品代码，删除新增性能诊断脚本并保留原始报告即可。整轮回退仍按第 8.3 节从轮初备份恢复文件/核对 SHA，禁止整仓还原。返工前初次交付的代码保存在本地提交 `3d19ba6`（WIP 分支，已推送为 `round5-wip-20261230`），可作为只比较返工差异的辅助，不得用它覆盖当前工作区或 Codex 后续改动。
+
+### 9.8 返工证据索引与未验证项
+
+`E:\hotelmanage-round5-backup-20261230-133944` 中新增/保留：
+
+- R5 返工最终验收：`rework-final-acceptance-logs/`、`rework-final-acceptance-summary.json`；最终四配置基准 `rework-final-interactions.json/.log`；desktop-461/1201 定向重测 `rework-retest-*.json/.log`、`rework-retest2-desktop-1201.*`。
+- R5-03 正式隔离交替：`r5-edit-tail-isolated-blocks.json/.log`、`r5-edit-tail-isolated-blocks-2.*`、`-3.*`；全量新旧交替 `r5-full-edit-alt-*.json/.log`、`r5-full-desktop1201-alt-*.json/.log`。
+- R5-03 方法校准：`r5-edit-tail-alternating.json/.log` 与 `r5-edit-tail-alternating-1..3.*`（双页面同时打开探索，不作为版本结论）。
+- 浏览器回归迭代失败日志：`r5-rework-browser-*.log`（仅过程日志，最终通过记录为 `r5-rework-browser-final.log` 及验收日志）；原基线/初次交付文件仍保留。
+
+未验证/限制不变并有补充：
+
+- 生产双设备、真实 Supabase/Edge 网络、真实移动设备和线上 GPU/绘制未测；本轮均为本地 Edge 无头 + 模拟后端。SQL 仅本地 PGlite。未部署、未推送本轮修复、未写生产数据。
+- R5-03 的焦点是编辑打开；该路径没有稳定版本性退化，其他桌面筛选/翻页的主线程指标和中位未显示持续退化，但小样本 P95 尾部仍可能出现 60–76 ms 的帧等待尖峰；不宣称尾延迟已完全消除，等待 Codex 复审判断。
+- 浏览器日期测试用 Playwright 虚拟时钟推进既有 760 ms 计数动画，再校验真实目标值；R5-02 的请求并发使用挂起 resolver 和响应计数，不靠固定墙钟等待结果。测试用模拟时钟/输入不代表真实设备时延。

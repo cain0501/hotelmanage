@@ -1,0 +1,292 @@
+:root{
+  --ink:#292820;--ink-2:#464337;--paper:#fffefa;--canvas:#f7f5ef;--line:#e4ddcf;--muted:#756c60;--gold:#89632e;--gold-soft:#f3e9d6;
+  --color-ink:var(--ink);--color-muted:var(--muted);--color-line-soft:var(--line);--color-rule-2:#cdc3b4;--color-paper-2:var(--paper);
+  --chart-1:#bd9254;--chart-2:#377366;--chart-3:#bc705b;--chart-4:#617899;--chart-5:#7d714d;--chart-6:#759589;--chart-7:#8c6781;--chart-8:#d89a69;
+  --font-body:"Microsoft YaHei",sans-serif;--serif:Georgia,"Noto Serif SC","Songti SC",serif;
+}
+body{background:var(--canvas);color:var(--ink);font-family:var(--font-body)}
+#appShell[hidden],#appShell [hidden],#appShell .hidden{display:none!important}
+#appShell{display:block;min-height:100dvh;background:var(--canvas)}
+body #appShell[data-page] .main-content{background:transparent;max-width:1560px;width:92%;margin:auto;padding:20px 0 96px;min-width:0;overflow:visible}
+#appShell:is([data-page=home],[data-page=calendar]) .topbar{display:none}
+#appShell .topbar h1,#appShell h2,#homeView h1,#calendarView h1{font-family:var(--serif);letter-spacing:.04em}
+#appShell .topbar{background:none;border:0;box-shadow:none;padding:0;margin-bottom:18px}
+#appShell .topbar h1{font-size:26px}
+#appShell .panel,dialog,.filter-panel{background:var(--paper);border-color:var(--line);border-radius:10px;box-shadow:none}
+#appShell .button.primary,dialog .button.primary{background:var(--gold);border-color:var(--gold);color:white}
+#appShell .button,dialog .button{border-radius:7px}
+#appShell .button.quiet{background:var(--paper);color:var(--gold);border:1px solid var(--line)}
+#appShell :is(button,input,select,textarea):focus-visible{outline:2px solid #b68a4c;outline-offset:2px}
+#appShell .text-button{color:var(--gold)}
+.journal-bar,#appShell .main-nav,.journal-logo,#journalToggle,.j-head,.j-brief,.j-task,.j-booking,#journalChatBar{display:flex;align-items:center}
+.journal-bar{background:var(--paper);height:64px;justify-content:space-between;padding:0 max(4%, (100% - 1560px)/2);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:45}
+.journal-bar button,#homeView button,#calendarView button,#journalChatBar button{background:none;color:inherit;border:0;cursor:pointer;font:inherit;padding:0}
+.journal-logo{gap:10px;letter-spacing:.12em;font:700 18px var(--serif)!important}
+.journal-logo b,#journalAccount,.j-brief i{display:grid;place-items:center;width:37px;height:37px;border-radius:50%;background:linear-gradient(145deg,#755020,#c49c5c);color:white}
+.journal-logo b{border-radius:50% 50% 3px 3px}
+.journal-logo small{display:block;font:9px Georgia;letter-spacing:.22em;margin-top:3px}
+#journalAccount{background:var(--gold-soft);color:var(--gold);font-weight:bold}
+#appShell .main-nav{flex-flow:row nowrap;gap:clamp(10px,2.2vw,40px);background:none;overflow:visible;margin:0;padding:0}
+#appShell .journal-bar :is(.nav-item,#journalToggle){display:flex;align-items:center;justify-content:center;width:auto;min-width:0;flex:none;gap:6px;background:none;position:relative;color:#645e53;border-radius:0;border:0;padding:17px 2px;font:14px var(--font-body);white-space:nowrap}
+#appShell .journal-bar :is(.nav-item,#journalToggle):is(:hover,.active,[aria-expanded=true]){color:var(--gold);box-shadow:inset 0 -2px var(--gold);font-weight:600}
+#appShell .main-nav svg,#journalToggle span,.dusk-ripple{display:none}
+#journalMenu{position:absolute;right:4%;top:58px;width:265px;max-height:75dvh;overflow:auto;padding:14px;background:var(--paper);border-radius:12px;border:1px solid var(--line);box-shadow:var(--shadow)}
+#appShell #journalMenu .nav-item{justify-content:flex-start;width:100%;padding:10px;gap:12px}
+#journalMenu svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.5}
+#journalMenu .sidebar-note{display:grid;gap:6px;margin:10px 0 0;padding:12px;border-top:1px solid var(--line);background:var(--canvas);overflow-wrap:anywhere}
+#journalMenu .sidebar-note :is(p,small,button){color:var(--ink);margin:0}
+#journalMenu .sidebar-note button{padding:7px;background:var(--paper)}
+#journalMenu .pulse{display:none}
+.j-hero{border-radius:11px;background:linear-gradient(90deg,#191e1cd9,transparent 86%),url(assets/journal.svg) center/cover;color:#fffdf5;padding:26px 3%;min-height:205px}
+.j-hero small{letter-spacing:.18em;color:#f9dfac;font:600 12px var(--serif)}
+#homeView .j-hero h1{font-size:30px;margin:13px 0 6px;color:inherit}
+.j-hero p{font-size:13px;margin:0 0 19px}
+.j-hero>div{display:flex;flex-wrap:wrap;gap:10px}
+#homeView .j-hero button,#calendarView .j-head button{padding:10px 14px;border:1px solid #ffffff75;border-radius:5px;font-size:13px}
+#homeView .j-hero button:first-child,#calendarView button[data-reserve]{background:#f6ebd7;color:var(--ink)}
+.j-brief{gap:16px;margin:16px 0 14px;background:linear-gradient(105deg,#e9efe5,#faf7ee);border:1px solid #deded1;padding:14px 20px;border-radius:12px;color:#28493d}
+.j-brief i{font-size:25px;font-style:normal;width:43px;height:43px;flex:none}
+.j-brief div{flex:1}
+.j-brief p{margin:5px 0 0;font-size:12px}
+#homeView .j-brief button,#appShell .j-head button{color:var(--gold);font-size:13px}
+#homeView .j-brief button:last-child,#calendarView .j-head button{border:1px solid var(--line);border-radius:7px;background:var(--paper);padding:10px 12px}
+.j-metrics{display:grid;grid-auto-columns:1fr;grid-auto-flow:column;border-block:1px solid var(--line)}
+#homeView .j-metrics button{padding:14px 17px;border-right:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;gap:12px 4px;text-align:left}
+#homeView .j-metrics button:last-child{border:0}
+.j-metrics span,.j-metrics small,.j-booking small,.j-task small,.j-week small{font-size:12px;color:var(--muted)}
+.j-metrics span{width:100%}
+.j-metrics b,.j-price b{font:25px var(--serif);margin-right:auto;font-variant-numeric:tabular-nums}
+.j-columns{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);gap:2.3%}
+.j-head{justify-content:space-between;gap:10px;margin:20px 0 12px;flex-wrap:wrap}
+#appShell .j-head h2{font-size:19px;margin:0}
+.j-list,.j-week{background:var(--paper);border-radius:10px;border:1px solid var(--line);overflow:hidden}
+#appShell :is(.j-task,.j-booking){width:100%;padding:15px 18px;gap:14px;justify-content:space-between;text-align:left;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#appShell :is(.j-task,.j-booking):last-child{border:none}
+#appShell :is(.j-task,.j-booking,.j-week button,.j-metrics button):hover{background:#f5efdf}
+.j-task small,.j-copy strong{display:block;margin:6px 0 0}
+.j-task small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.j-task span{min-width:0}
+.j-task b{color:var(--gold);white-space:nowrap;font-weight:500}
+.j-cover{width:74px;height:55px;flex:none;border-radius:6px;background:url(assets/journal.svg) 78% center/cover}
+.j-copy{flex:1;min-width:0}
+.j-copy strong{font:700 16px var(--serif);margin:5px 0}
+.j-price{display:flex;align-items:center;gap:15px}
+.j-price b{font-size:18px}
+.j-price em{font:12px var(--font-body);background:#f3ead6;padding:5px 8px;color:#875b21;border-radius:5px}
+.j-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;background:none;border:none;border-radius:0}
+#appShell .j-cards .j-card{display:grid;background:var(--paper);padding:0;gap:0;border-radius:10px;overflow:hidden;border:1px solid var(--line);grid-template-columns:1fr}
+.j-card .j-cover{width:100%;height:108px;border-radius:0}
+.j-card .j-copy{padding:15px 20px}
+.j-card .j-price{margin:0 20px;border-top:1px solid var(--line);padding:12px 0;justify-content:space-between}
+.j-card .j-price b{margin:0}
+#appShell .j-card:only-child{grid-column:1/-1;grid-template-columns:40% 1fr;min-height:210px}
+.j-card:only-child .j-cover{grid-row:1/3;height:100%}
+.j-card:only-child strong{font-size:21px;margin:11px 0}
+.j-empty{padding:30px;text-align:center;color:var(--muted)}
+.j-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));padding:8px}
+#appShell .j-week button{display:grid;place-items:center;gap:10px;padding:12px 0;border-radius:7px;font-size:13px}
+#appShell .j-week button[aria-pressed=true]{background:var(--gold);color:white}
+.j-week button[aria-pressed=true] small{color:inherit}
+#calendarView .j-head div{display:flex;gap:6px}
+#askJournal{position:fixed;right:2%;bottom:22px;z-index:30;border:none;border-radius:24px;padding:14px 22px;background:linear-gradient(135deg,#785328,#b28a4c);color:white;box-shadow:0 6px 20px #503c2133;cursor:pointer}
+#appShell[data-page=ai] #askJournal,#appShell:has(.journal-docked) #askJournal,#aiView #journalChatBar{display:none}
+body #appShell[data-page=ai] .main-content{height:calc(100dvh - 64px);padding-bottom:16px;display:flex;flex-direction:column}
+#appShell #aiView.active{flex-direction:row;border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+#aiView .assistant-sidebar{display:flex;flex-direction:column;flex:0 0 230px;width:230px;background:#f4efe5;color:var(--ink);padding:14px;margin:0;overflow:auto}
+#aiView .assistant-sidebar :is(button,span){color:var(--ink)}
+#aiView.journal-docked{display:flex!important;flex-direction:column;position:fixed;inset:76px 16px 16px auto;width:min(480px,96vw);background:var(--paper);z-index:50;border:1px solid var(--line);box-shadow:0 10px 48px #30221329;border-radius:14px;overflow:hidden}
+#aiView.journal-docked .assistant-sidebar{display:none}
+#aiView.journal-docked #journalChatBar{display:flex;padding:12px 16px;gap:18px;border-bottom:1px solid var(--line);color:var(--gold)}
+#journalChatBar b{margin-right:auto}
+#journalChatBar #closeJournalChat{font-size:24px}
+@media(max-width:950px){
+  body #appShell[data-page] .main-content{width:96%}
+  #appShell .main-nav{gap:10px}
+  #appShell .journal-bar .nav-item{font-size:12px}
+  .j-columns{grid-template-columns:1fr;gap:0}
+  #homeView .j-metrics{grid-template-columns:repeat(2,1fr);grid-auto-flow:row}
+  #appShell .j-metrics button{border-bottom:1px solid var(--line)}
+}
+@media(max-width:760px){
+  .journal-bar{height:52px}
+  .journal-logo b,#journalAccount{width:32px;height:32px}
+  body #appShell[data-page] .main-content{width:100%;padding:12px 12px 118px}
+  #appShell .main-nav{position:fixed;bottom:0;left:0;right:0;height:calc(60px + env(safe-area-inset-bottom));padding:0 2px env(safe-area-inset-bottom);gap:0;background:var(--paper);border-top:1px solid var(--line);justify-content:space-evenly}
+  #appShell .main-nav :is(.nav-item,#journalToggle){flex-direction:column;flex:1;font-size:11px;padding:10px 0}
+  #appShell .main-nav svg,#journalToggle span{display:block;width:17px;height:17px;stroke:currentColor;stroke-width:1.7;fill:none}
+  #appShell .main-nav .nav-label{display:inline}
+  #journalMenu{top:48px}
+  #askJournal{bottom:calc(70px + env(safe-area-inset-bottom));right:12px;padding:10px 14px}
+  .j-hero{padding:19px 14px;min-height:174px;background-position:65% center}
+  .j-hero small{font-size:10px;letter-spacing:.08em}
+  #homeView .j-hero h1{font-size:23px}
+  #homeView .j-hero button,#calendarView .j-head button{font-size:12px;padding:9px 7px}
+  .j-hero>div{gap:6px}
+  .j-brief{padding:10px;gap:8px}
+  .j-brief i{width:30px;height:30px;font-size:20px}
+  #homeView .j-brief button:last-child{display:none}
+  #homeView .j-metrics button{padding:12px 9px;gap:6px}
+  .j-metrics b{font-size:20px}
+  #appShell .j-list .j-booking{padding:12px;gap:8px}
+  .j-cover{width:44px;height:46px}
+  .j-price{flex-direction:column;gap:6px}
+  .j-price b{font-size:15px}
+  .j-cards{grid-template-columns:1fr}
+  #appShell .j-cards .j-card{padding:0;grid-template-columns:32% 1fr;min-height:142px;gap:0}
+  .j-card .j-cover{grid-row:1/3;height:100%}
+  .j-card .j-price{flex-direction:row;margin:0 12px;padding:9px 0}
+  .j-card .j-copy{padding:11px}
+  .j-card:only-child strong{font-size:17px;margin:6px 0}
+  .j-week{padding:4px}
+  #appShell .j-week button{font-size:11px}
+  body #appShell[data-page=ai] .main-content{height:calc(100dvh - 112px - env(safe-area-inset-bottom));padding:6px}
+  #appShell #aiView.active{flex-direction:column}
+  #aiView .assistant-sidebar{width:100%;flex:0 0 auto;max-height:98px;padding:4px 10px}
+  #aiView.journal-docked{inset:0;width:100%;border-radius:0}
+}
+@media(prefers-reduced-motion:no-preference){
+  .j-hero,.j-brief,.j-columns,#aiView.journal-docked{animation:journal-in .22s ease-out}
+  @keyframes journal-in{from{opacity:0;transform:translateY(5px)}}
+}
+
+.journal-bar .nav-label{color:inherit!important;opacity:1}
+#ordersFilters .filter-title{display:flex;align-items:center;gap:12px;justify-content:space-between}
+#ordersFilters.is-collapsed{padding:0;border:none;background:transparent}
+#ordersFilters.is-collapsed .filter-title{padding:0;margin:0;border:0}
+#ordersFilters #orderSearch{display:block;width:min(500px,75%);min-width:0;flex:1;background:var(--paper);border:1px solid var(--line);padding:10px 14px;border-radius:7px;font:14px var(--font-body)}
+#ordersFilters .filter-toggle{white-space:nowrap}
+#ordersView tr.clickable{cursor:pointer}
+#ordersView tr.clickable td{padding:8px 6px;line-height:1.35}
+#ordersView tr.unpaid-order:not(.cancelled-order) td{background:var(--paper)}
+#ordersView tr.clickable:hover td{background:#f6f0e5}
+#ordersView .money{text-align:right}
+#ordersView .order-actions{display:flex;flex-direction:row;gap:4px}
+#ordersView .order-actions button{width:auto;min-height:30px;flex:1;padding:5px}
+#ordersView .order-actions .danger{color:#9c4135;background:transparent}
+#detailDialog[open]{margin:0 0 0 auto;width:min(720px,100%);max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;overflow:auto}
+#detailDialog .detail-actions{position:sticky;bottom:0;background:var(--paper);z-index:1}
+#journalPrompts{display:flex;gap:8px;padding:12px 16px 0;flex-wrap:wrap}
+#journalPrompts button{background:var(--paper);border:1px solid var(--line);color:var(--gold);padding:7px 10px;border-radius:16px;font-size:12px;cursor:pointer}
+#aiView :is(.assistant-history-open,.assistant-history-toggle,.assistant-new-chat){background:var(--paper);color:var(--ink)}
+#aiView .assistant-history-item.current{background:var(--gold-soft)}
+#appShell #aiView:is(.active,.journal-docked) .ai-workbench{min-width:0;display:flex;overflow:hidden}
+#appShell #aiView .assistant-conversation{height:auto;min-height:0;overflow:auto}
+#appShell #aiView.active{flex:1;min-height:0;overflow:hidden}
+#appShell #aiView .ai-chat-pane{min-height:0;overflow:auto}
+#appShell #aiView .ai-entry-body{flex-shrink:0}
+#appShell .ai-more-menu summary svg{stroke:var(--ink);width:18px;height:18px}
+#appShell .dashboard-money-grid{margin-bottom:16px}
+@media(max-width:950px){
+ #appShell #aiView.active{flex-direction:column}
+ #aiView .assistant-sidebar{flex:0 0 auto;max-height:94px;width:100%;padding:6px 12px}
+ #appShell #aiView .assistant-history{display:flex;flex-wrap:nowrap;overflow:auto;min-height:0}
+ #appShell #aiView .assistant-history-item{flex:0 0 168px}
+ #appShell #aiView .assistant-history-toggle{display:block}
+}
+@media(max-width:720px){
+ #appShell #ordersFilters .filter-title{display:flex;flex-wrap:nowrap}
+ #appShell #ordersFilters #orderSearch{font-size:12px;padding:9px}
+ #appShell .dashboard-money-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+ #appShell .dashboard-money-grid>*{min-width:0;padding:10px 6px;overflow-wrap:anywhere}
+ #appShell .dashboard-money-grid strong{font-size:16px}
+ #appShell #aiView .ai-entry-body{margin-bottom:6px}
+ #appShell #aiView .ai-chat-results:empty{display:none}
+}
+
+.j-detail-tools{display:flex;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);align-items:center}
+.j-detail-tools button{padding:8px;background:transparent;border:none;color:var(--gold);cursor:pointer}
+.j-detail-tools button:last-child{margin-left:auto}
+#appShell .ai-topbar-only:not(.hidden){display:flex;align-items:center;flex-wrap:nowrap;margin:0}
+#appShell #ordersView .mobile-order-card.unpaid-order:not(.cancelled-order){background:var(--paper);border-left:3px solid #bc9050}
+@media(max-width:720px){
+ #appShell[data-page=orders] .topbar{display:flex;align-items:center;justify-content:space-between;gap:6px}
+ #appShell[data-page=orders] .topbar .eyebrow{display:none}
+ #appShell[data-page=orders] .topbar h1{font-size:20px}
+ #appShell[data-page=orders] .top-actions.dashboard-controls{display:flex;gap:5px;margin:0}
+ #appShell[data-page=orders] .top-actions .button{width:auto;white-space:nowrap;font-size:12px}
+}
+
+#appShell .mobile-order-card{cursor:pointer}
+@media(max-width:720px){#detailDialog .detail-actions{position:static}}
+
+.j-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+.j-tools :is(select,input){max-width:100%;min-width:0;padding:10px 12px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:7px;font:13px var(--font-body)}
+.j-tools input[type=search]{min-width:180px;flex:1}
+.j-tools label,.j-tools span,#cashFeedback{font-size:12px;color:var(--muted)}
+.j-tools button:last-child{margin-left:auto}
+#orderBoard{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:12px}
+#orderBoard section{background:var(--canvas);border-radius:8px;padding:10px}
+#orderBoard section h3{font-size:14px;margin:4px 0 14px}
+#orderBoard button,.hotel-tile,#hotelCandidates button{border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:14px;cursor:pointer;display:grid;width:100%;gap:8px;text-align:left;overflow-wrap:anywhere;color:var(--ink);font:14px var(--font-body)}
+#orderBoard button{margin-bottom:10px}
+#orderBoard button b{color:var(--gold);font:18px var(--serif)}
+#orderBoard small,.hotel-tile small,#hotelCandidates small{font-size:12px;color:var(--muted)}
+#ordersView.board-mode :is(.table-scroll,#mobileOrderList){display:none!important}
+#hotelList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:12px}
+.hotel-tile{grid-template-columns:80px minmax(0,1fr) auto;align-items:center;gap:14px}
+.hotel-tile span{display:grid;gap:6px}
+.hotel-tile span:last-child{text-align:right;color:var(--gold)}
+.j-cover{overflow:hidden}
+.j-cover img{display:block;width:100%;height:100%;object-fit:cover}
+#hotelEditor{width:min(94vw,680px);max-height:90dvh;overflow:auto;padding:22px;color:var(--ink)}
+#hotelEditor .j-head{margin:0 0 18px}
+#hotelEditor .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0}
+#hotelEditor input{min-width:0;max-width:100%}
+.j-rights{display:flex;align-items:center;gap:6px;font-size:12px;margin:18px 0}
+#hotelCandidates{display:grid;gap:6px;margin-bottom:14px;max-height:180px;overflow:auto}
+#appShell :is(#orderBoard button,.hotel-tile,#hotelCandidates button):hover{border-color:var(--gold);background:#fcf8ef}
+#appShell :is(.ledger-summary,.memory-summary-panel,.admin-toolbar,.quality-tools-panel,.account-security-panel){margin-bottom:16px}
+#appShell .ledger-summary article{padding:18px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+#appShell .ledger-summary article strong{font:23px var(--serif);overflow-wrap:anywhere}
+#appShell .ledger-summary article:last-child{background:#25453c;color:#fff}
+#appShell .ledger-summary article:last-child :is(p,strong){color:inherit}
+#appShell :is(.settings-view,.admin-view,.memory-view,.knowledge-view,#qualityView,#otherIncomeView) :is(.panel,.filter-panel){background:var(--paper);border:1px solid var(--line);box-shadow:none;border-radius:10px}
+#appShell :is(.admin-view,.settings-view,.memory-view,.knowledge-view) .panel-head{padding:18px 22px;border-bottom:1px solid var(--line)}
+#appShell :is(.admin-view,.settings-view,.memory-view,.knowledge-view) .panel-head h2{font-size:18px}
+#appShell :is(.admin-view,.settings-view,.memory-view,.knowledge-view) .panel+.panel{margin-top:14px}
+#appShell :is(.admin-view,.settings-view,.memory-view,.knowledge-view,#qualityView) :is(input:not([type=checkbox],[type=radio]),textarea,select){color:var(--ink);background:#fffefa;border-radius:6px;border:1px solid var(--line);max-width:100%}
+#appShell :is(.knowledge-card,.memory-card){background:var(--canvas);border:1px solid var(--line);padding:14px;border-radius:8px}
+#appShell :is(.table-panel,.panel) th{color:#716249;background:#f6f1e6}
+#appShell .admin-view .table-scroll{overflow:auto}
+@media(max-width:970px){
+ #orderBoard{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #appShell .ledger-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ #appShell .ledger-summary article:last-child{grid-column:1/-1}
+}
+@media(max-width:720px){
+ #orderBoard{grid-template-columns:1fr}
+ #appShell .j-tools{gap:6px}
+ #appShell .j-tools :is(.button,input,select){padding:9px 7px;font-size:12px}
+ #appShell .j-tools .button{width:auto}
+ #ordersView .j-tools select{max-width:39%;flex:1}
+ #cashFilter>*{max-width:100%;min-width:0}
+ #cashFilter input[type=search]{flex-basis:100%}
+ #cashFilter label{flex:1}
+ #appShell .ledger-summary article{padding:10px}
+ #appShell .ledger-summary article strong{font-size:19px}
+ #ledgerView table,#ledgerTable{display:block;min-width:0;width:100%}
+ #ledgerView thead{display:none}
+ #ledgerTable tr{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:14px;border-bottom:1px solid var(--line)}
+ #ledgerTable td{display:block;min-width:0;white-space:normal;padding:0;border:none;font-size:12px;overflow-wrap:anywhere}
+ #ledgerTable td:nth-child(even){text-align:right}
+ .hotel-tile{grid-template-columns:44px minmax(0,1fr);gap:9px}
+ .hotel-tile span:last-child{grid-column:2;text-align:left;display:flex;justify-content:space-between;flex-wrap:wrap}
+ #hotelEditor .form-grid{grid-template-columns:1fr}
+ #appShell :is(.settings-view,.admin-view,.memory-view,.knowledge-view) .panel-head{padding:14px;flex-wrap:wrap}
+}
+
+#appShell[data-page=orders] .topbar h1{white-space:nowrap}
+#appShell[data-page=orders] .dashboard-controls{width:auto;margin-left:auto}
+#cashFilter label{display:flex;align-items:center;gap:4px;white-space:nowrap}
+@media(max-width:960px){
+ #cashFilter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ #cashFilter input[type=search]{grid-column:1/-1}
+ #cashFilter input[type=date]{min-width:0;width:100%;padding-inline:4px}
+ #cashFilter button{margin:0}
+}
+@media(max-width:720px){
+ #appShell[data-page=orders] .topbar>div:first-child{min-width:max-content}
+ #appShell .mobile-order-card{padding:10px 12px}
+ #appShell .mobile-order-card .mobile-order-head{margin-bottom:5px}
+ #appShell .mobile-order-card .mobile-order-actions{margin-top:5px}
+}

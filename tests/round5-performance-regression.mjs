@@ -10,13 +10,15 @@ const [source, html] = await Promise.all([
   readFile(resolve(root, 'public/index.html'), 'utf8'),
 ]);
 
-assert.match(html, /app\.js\?v=20261230-119/, 'the performance round must publish a fresh app bundle version');
-assert.match(html, /shared\/realtime-sync\.js\?v=20261230-119/, 'the round-four realtime sync module must share the fresh cache version');
-assert.match(html, /shared\/realtime-batch\.js\?v=20261230-119/, 'the realtime batch scheduler must share the fresh cache version');
+assert.match(html, /app\.js\?v=20261230-121/, 'the performance round must publish a fresh app bundle version');
+assert.match(html, /shared\/realtime-sync\.js\?v=20261230-121/, 'the round-four realtime sync module must share the fresh cache version');
+assert.match(html, /shared\/realtime-batch\.js\?v=20261230-121/, 'the realtime batch scheduler must share the fresh cache version');
 
-const viewWrapper = source.slice(source.indexOf("const dashboardShowViewBase=showView;"), source.indexOf('function resolveDashboardColors('));
+const viewWrapper = source.slice(source.indexOf('const dashboardShowViewBase=showView;'), source.indexOf('function resolveDashboardColors('));
 assert.doesNotMatch(viewWrapper, /if\(view==='dashboard'\)\{renderDashboard\(\)/, 'dashboard re-entry must not call a duplicate full renderDashboard');
 assert.match(viewWrapper, /globalThis\.echarts&&!dashboardCharts\.size\)renderDashboardCharts\(\)/, 'same-data dashboard re-entry must only replay charts when needed');
+assert.match(viewWrapper, /if\(dashboardDateKey!==null&&dashboardDateKey!==today\)viewRender\.invalidate\(\)/, 'a Beijing date change must invalidate the cached dashboard before re-entry');
+assert.match(source, /function renderDashboard\(\) \{\s*dashboardDateKey=chinaToday\(\);/, 'the dashboard date key must also be initialized by the initial scheduler render');
 assert.match(source, /function showView\(view\)\{[\s\S]{0,1800}renderViewIfStale\(view\);[\s\S]{0,200}if\(view==='dashboard'\)ensureDashboardCharts\(\);/, 'the scheduler must remain the single owner of stale-view rendering');
 
 assert.match(source, /function renderOrders\(\)\{ renderOrdersBase\(\); \}/, 'renderOrders must delegate once without a second DOM decoration pass');
@@ -27,7 +29,13 @@ assert.match(ordersBase, /if\(table\.innerHTML\)table\.innerHTML='';/, 'desktop 
 assert.match(ordersBase, /if\(mobile\.innerHTML\)mobile\.innerHTML='';/, 'mobile layout must clear stale hidden desktop rows');
 assert.match(source, /compactOrderLayoutQuery\.addEventListener\('change'/, 'breakpoint changes must refresh the active layout');
 
-assert.match(source, /let dataRefreshed=false;[\s\S]{0,900}if\(!dataRefreshed\)renderAll\(\);[\s\S]{0,120}showView\('orders'\); openDetails\(order\.id\);/, 'a successful save refresh must not render the orders view twice');
+const loadFunction = source.slice(source.indexOf('async function loadCloudData('), source.indexOf('function applyRealtimeOrderChange('));
+assert.match(loadFunction, /return \{ status: 'session-invalid' \}/, 'cloud loads must report an invalid session separately');
+assert.match(loadFunction, /stoppedStatus=\(\)=>sync===realtimeSync&&isSessionCurrent\(userId,epoch\)\?'superseded':'session-invalid'/, 'superseded loads must be distinguished from invalid sessions');
+assert.match(loadFunction, /return \{ status: 'committed', userId, epoch, loadId \}/, 'only a fully committed load may report committed');
+assert.match(source, /let dataRefreshed=false;[\s\S]{0,650}refreshResult\?\.status==='committed'[\s\S]{0,200}cloudDataCommitRevision>refreshCommitBaseline/, 'a superseded save refresh may rely on a newer committed load');
+assert.match(source, /if\(!dataRefreshed\)viewRender\.invalidate\(\);[\s\S]{0,120}showView\('orders'\); openDetails\(order\.id\);/, 'a save without an effective refresh must invalidate hidden views and render the saved value once');
+assert.doesNotMatch(source, /orderTransactionsForDetail/, 'the unused second detail transaction implementation must be removed');
 assert.match(source, /const dateFmtFormatter = new Intl\.DateTimeFormat/, 'date formatting must reuse one Intl formatter');
 assert.match(source, /if \(\/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(key\)\) return key\.slice\(5\);/, 'plain YYYY-MM-DD display must avoid Date/Intl work');
 

@@ -27,6 +27,7 @@ assert.deepEqual(pendingNames, [
   '20261230100000_round2_permission_and_order_guards.sql',
   '20261230110000_round2_order_atomic_save.sql',
   '20261230120000_round2_import_transaction.sql',
+  '20261230130000_hotel_profiles.sql',
 ]);
 assert.equal(pendingNames.some(name => migrationNames.includes(name)), false, 'round-2 proposals must stay outside applied migration history');
 
@@ -175,6 +176,6 @@ assert.match(releasePlan, /旧客户端兼容策略/, 'the release plan must doc
 assert.match(releasePlan, /权限开通清单/, 'the release plan must include the per-account permission checklist');
 assert.match(releasePlan, /失败回退方案/, 'the release plan must include failure rollback');
 assert.match(releasePlan, /不得恢复 `ledger_transactions` 的 DELETE 删除策略/, 'rollback must never restore automatic ledger deletion');
-assert.match(html, /app\.js\?v=20261230-119/, 'the client cache version must be bumped for publish');
+assert.match(html, /app\.js\?v=20261230-121/, 'the client cache version must be bumped for publish');
 
 console.log('Round 2 SQL and permission contract tests passed');
