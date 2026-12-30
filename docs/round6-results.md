@@ -376,3 +376,62 @@
 - 本轮新增 TypeScript 仅作为本地类型检查 devDependency，没有生产依赖、付费调用或部署；安装和检查记录在证据目录 `typecheck-tools\`。
 - 未完成/阻塞：真实模型端到端、第二真实授权渠道、真实库存数据。真实模型/渠道未接通时保持禁用；不把可控模型替身、渠道状态表或本地 SQL/浏览器结果写成真实线上通过。
 - 交付：提交 `ba7f371` 后仅追加本记录，保留原分支，交 Codex 再次独立复审；未 push、未部署、未并入 preview/main。
+
+## 第六轮第二次返工复审（recheck-2：第 2、3、4 节）
+
+- 复审依据：`origin/main` 的 `5893037 docs: 记录第六轮第二次返工复审与独立反例`，即 `docs/round6-recheck-2.md`；副本 `E:\hotelmanage-round6-evidence-20261230-2346\round6-recheck-2-origin-main.txt`。复审原结论为暂不合并，要求优先处理第 2 节新增/查重路由互相影响、第 3 节拒绝对象仍被查询、第 4 节权限变化后旧原价方案仍可转单。
+- 起止范围：`44d3f66` → 本轮返工。全部实现与测试在提交 `918f708`（`fix: resolve round6 recheck-2 routing, context and permission boundaries`）中；随后仅追加本交付记录。分支仍为 `round6-execution`，未 push、未部署、未调用真实模型、未操作生产库。
+- 本次前端版本：`app.js?v=20261230-135`；`hotels.js`、`journal.js`、`ai-workbench.css` 本轮未改，继续保持 `123`、`122`、`20261230-123`。
+- 修改文件：`public/app.js`、`public/index.html`、`scripts/check-round6-rework-critical.mjs`、`scripts/check-round6-stage4.mjs`、`supabase/functions/ai-accounting/chat-routing.ts`、`business-context.ts`、`business-context-guard.ts`（新增）、`index.ts`、`tests/chat-routing-regression.mjs`、`tests/round6-agent-tool-loop-regression.mjs`、`tests/round6-business-context-regression.mjs`、`tests/round6-business-context-server-regression.mjs`、`tests/travel-customer-pricing-regression.mjs` 及同步缓存版本断言的既有测试。无 SQL 变更。
+
+### 第 2 节｜新增、查重与纯经营查询的优先级｜通过
+
+- 改前失败：`recheck2-routing-fail-before-fix.log` 显示新增用例“这单录过吗”仍被判成可建草稿而非业务查询。复审单还记录“新增订单，GMV 见下方”只有业务查询、“新增订单，帮我算一下利润”只有业务查询，以及“这单已经录了吗”“这个录了没”仍给 `draft_accounting`。本轮先补用例、运行失败后再改实现。
+- 实现不再简单叠加关键词：`chat-routing.ts` 将判定拆成 `explicitNewOrder`（显式新增）、`noWriteQuery`（查重/核对优先且明确不要录入）、`duplicateInquiry`（已录询问/重复查询）、`queryExpression`（真正的查询表达）、`financialStrong`（经营名词）和 `orderReference`（仅订单编号/确认号引用）。优先级如下：
+  - 显式新增且没有“不要录入/只查重”约束：即使同时出现 GMV、利润等经营名词，也保留 `draft_accounting`；显式新增优先于“GMV 见下方”的数据指引，不再被经营名词压掉；
+  - 显式新增同时带有真实查询动作（如“帮我算一下利润”）：同时保留 `accounting` 与 `business_query` 工具，由模型在新增草稿的同时查询或澄清；
+  - 查重询问、“查重/核对 + 不要录入”、“新增前先查重，不要录入”等：只保留查询工具，不给 `draft_accounting`、`draft_data_change`、草稿编辑或旅行写工具；
+  - 纯经营问句（如“收到客户款多少？”）不进入记账/草稿，带订单编号的修改命令仍保持 `data_change`（修复 `data-change-04` 回归）。
+- 新增路由回归：覆盖“这单录过吗/这单已经录了吗/这个录了没”及已有“这笔是不是录过了/帮忙核实下是否已经录入”等问句，前缀/后缀、旅行开关两种状态、有无活跃草稿；“新增订单，GMV 见下方”和“新增订单，帮我算一下利润”的位置两态、旅行开关、有无草稿；新增前先查重不要录入；“新增订单”与直接粘贴前后的对照。断言的是实际 `toolNames` 是否包含/排除草稿、查重、数据修改、草稿编辑和旅行工具，不只检查 intent 名称。
+- 真实 handler 补充验证：使用非空工具调用的可控模型，显式新增+GMV 指引实际调用 `draft_accounting` 并返回草稿；新增+利润实际调用 `draft_accounting` 与 `summarize_business`；查重或“不要录入”场景下即使模型强行要求 `draft_accounting`，也被路由拒绝，草稿为空且不执行订单查询。
+- 通过证据：`recheck2-routing-fail-before-fix.log`（改前）、`recheck2-browser-final.log` 与 `recheck2-unit-final.log`（改后）；`tests/ai-workbench-eval.mjs` 41 个评测用例继续通过。
+
+### 第 3 节｜被拒绝对象必须在服务端工具分发处拦截｜通过
+
+- 改前失败：新增强制模型反例调用 `get_order_detail(ORD-1)`，订单当前版本为 4、传入版本为 3。`recheck2-context-fail-before-fix.log` 显示工具仍为 `completed`，随后实际执行订单/收入查询并可能返回旧对象明细。
+- 实现：`business-context.ts` 在不改变模型可见事实的前提下，为被拒绝的选中订单返回服务器内部 `guard`（对象 id/订单号、拒绝原因、当前账号是否有 `orders.view`）；`index.ts` 发送给模型的 `verified_business_context` 先剥离该字段。新增 `business-context-guard.ts`，在 `executeChatTool` 前对非空工具调用做强制判定：
+  - 工具参数出现被拒绝对象的准确 id/订单号即阻断；使用精确边界匹配，`ORD-1` 不会误伤 `ORD-10`；
+  - 用户使用“这笔/这单/刚才选中的订单”等指代而未明确另指其他订单时，阻断该选中对象的查询、重复查询、收入查询、草稿生成、数据修改和草稿编辑工具；
+  - 用户明确指定其他订单且当前账号有 `orders.view` 时允许查询该订单；无 `orders.view` 时不允许借“另一个订单号”绕过权限；
+  - 未选中对象、仅页面级上下文失效的情况不安装对象 guard，保留独立的已授权查询；显式“新增订单”且不依赖旧对象的新草稿不被误拦。
+- 错误结果：被拦截调用返回“当前选中的订单上下文已失效或无权使用，不能沿用该对象查询或生成草稿。请重新打开订单或重新选择后再试。”，模型收到工具错误，响应记录为失败，不执行对应 RPC，不启动写入。
+- 回归：真实 handler 用非空模拟调用覆盖版本过期、订单不存在、`orders.view` 权限不足三组，断言各自没有 `ai_order_query`/`ai_income_query`、无订单明细返回；同时保留“明确改查 ORD-2”成功与“仅 dashboard.view 失效但独立查 ORD-2”成功两组对照。`round6-business-context-server-regression.mjs` 另直测 guard 精确匹配、显式其他订单、显式新单和无关聚合查询。
+- 通过证据：`recheck2-agent-final.log`、`recheck2-unit-final.log`。
+
+### 第 4 节｜权限变化后的报价方案边界｜通过
+
+- 改前失败：合成已知库存、已知原价方案选入后移除 `travel.raw_price`，原方案仍通过 `currentTravelQuoteView`，`createOrderDraftFromTravelQuote` 仍生成 `cost=1000` 的草稿。`recheck2-permission-fail-before-fix.log` 记录“移除原价权限后选中的原价方案仍有效”。
+- 实现：
+  - `currentTravelQuoteView` 对 `channel_cost_reference`/`cost_basis_available=true` 的方案检查当前 `canFeature('travel.raw_price')`，撤权后立即返回“原价方案已失效”；
+  - `travelQuoteCurrentCandidates` 在无原价权限时只允许 `price_nature=customer_reference` 的方案进入报价，不再提供旧原价条目；
+  - `reconcileTravelQuotePermissions` 在权限更新/状态检查时移除当前账号的旧原价比较项、关闭其报价弹窗；正常授权的账号没有任何改变；
+  - `createOrderDraftFromTravelQuote` 仍同时要求价格来源标记、成本依据可用、当前原价权限、已知且足够的库存、明确非人工确认；任一不满足都不生成草稿。
+- 反向授权：原先选入的 `customer_reference` 方案即使后来获得 `travel.raw_price`，其 `price_nature` 与 `cost_basis_available` 不被重写，仍不能作为渠道成本；重新查价得到的新原价方案才可按当前权限使用。
+- 回归：浏览器用合成已知库存排除库存拦截干扰。第一组在原价权限下选入、撤权后断言报价失效、不可再选、转草稿为空、清理后条目/弹窗消失；第二组无原价权限时选入客户参考价方案、授权后断言仍为客户参考价、不可成为成本，不生成草稿。`check-round6-stage4.mjs` 的既有原价报价/转草稿对照显式授予测试所需权限并在结束时恢复，其余既有 A/B 回归继续通过。
+- 通过证据：`recheck2-browser-final.log` 中“permission boundary: revoking travel.raw_price invalidates/removes a selected raw plan; granting it never reinterprets an old customer reference as cost”，以及 `recheck2-unit-final.log`。
+
+### 本轮最终验证
+
+| 验证 | 结果 | 证据 |
+|---|---|---|
+| `node --experimental-strip-types --test tests/*.mjs` | 通过，49/49，零跳过，exit 0；含新增强制拒绝对象、路由工具调用、权限边界与上下文测试 | `recheck2-unit-final.log` |
+| `node scripts/check-round2-browser.mjs` | 通过，exit 0；含撤权/授权边界、A/B 原回归、既有 R6 浏览器组 | `recheck2-browser-final.log` |
+| `node --experimental-strip-types tests/round6-agent-tool-loop-regression.mjs` | 通过；六场景、真实 handler 路由工具调用、非空拒绝对象、独立订单对照 | `recheck2-agent-final.log` |
+| `node node_modules/typescript/bin/tsc -p tsconfig.round6.json` | 通过，exit 0；仅覆盖 `rollinggo-provider.ts` 及跟随依赖，不等于整个 Edge Function 类型检查 | `recheck2-typecheck-final.log` |
+| SQL：`check-reconcile-sql.mjs`、`check-round2-sql.mjs`、`check-round3-audit-sql.mjs` | 全部通过，exit 0；无 SQL 变更 | `recheck2-check-reconcile-sql.log`、`recheck2-check-round2-sql.log`、`recheck2-check-round3-audit-sql.log` |
+| `git diff --check` | 通过 | 最终本地输出 |
+| 浏览器环境 | Edge headless + 模拟多账号 Supabase + 假北京时间；无真实客户数据 | `recheck2-browser-final.log` |
+
+- 保留状态：A/B 原通过项（来源价格与当前权限分离、清空方案隔离、未知库存与人工确认状态）继续通过；真实 RollingGo 无明确余量的限制不变，真实报价仍不能自动转订单草稿。
+- 未完成/阻塞（单列）：真实模型端到端行为、第二真实授权价格来源、真实库存数据与线上网络未验收；渠道保持关闭，没有虚拟库存或以测试替身冒充真实模型。`tsconfig.round6.json` 只覆盖供应商适配器，不等同于整个 Edge Function 类型检查。
+- 交付：实现提交 `918f708` 后仅追加本记录，保留原分支交 Codex 再次独立复审；未 push、未部署、未并入 preview/main。
