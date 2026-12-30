@@ -1,9 +1,9 @@
 import {
   ACCOUNTING_TOOL_NAMES,
   DATA_CHANGE_TOOL_NAMES,
-  EXPLICIT_NEW_ORDER,
   QUERY_TOOL_NAMES,
 } from './chat-routing.ts';
+import { EXPLICIT_NEW_ORDER } from './read-only-intent.ts';
 
 /**
  * Server-only metadata for a rejected selected order. It is never sent to the

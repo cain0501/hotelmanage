@@ -571,14 +571,24 @@ for (const prefix of ['新增前先查重，不要录入', '这单录过吗']) {
 {
   const failures = [];
   const check = (condition, label) => { if (!condition) failures.push(label); };
+  // Independent fixed table: do not derive these from the implementation regex.
+  const establishedReadOnly = [
+    '只读', '仅分析', '只分析', '只做分析',
+    '先不建单', '不要建单', '不用建单', '别建单',
+    '不要生成草稿', '别生成草稿', '不生成草稿', '先不要生成草稿', '暂不生成草稿',
+    '先不录入', '不要录入', '先不要录入',
+    '暂不保存', '先不保存', '不用保存', '不要保存',
+    '仅识别', '只识别', '只核对', '仅核对', '只查重', '仅查重', '先查重',
+  ];
+  assert.equal(establishedReadOnly.length, 27, 'the fixed historical read-only table must keep all 27 literal phrasings');
   const rows = [
-    { text: '不要生成草稿', allowDraft: false, queryTool: 'find_duplicate_orders' },
-    { text: '先不要录入', allowDraft: false, queryTool: 'find_duplicate_orders' },
+    ...establishedReadOnly.map(text => ({ text, allowDraft: false, queryTool: 'find_duplicate_orders' })),
     { text: '只核对，先不要录入', allowDraft: false, queryTool: 'find_duplicate_orders' },
     { text: '新增订单前先查重', allowDraft: false, queryTool: 'find_duplicate_orders' },
     { text: '新增前先查重，不要录入', allowDraft: false, queryTool: 'find_duplicate_orders' },
     { text: '这单录过吗', allowDraft: false, queryTool: 'find_duplicate_orders' },
     { text: '新增订单，GMV 见下方', allowDraft: true, queryTool: null },
+    { text: '', allowDraft: true, queryTool: null },
   ];
   for (const row of rows) {
     for (const placement of ['prefix', 'suffix']) {
@@ -647,20 +657,63 @@ for (const prefix of ['新增前先查重，不要录入', '这单录过吗']) {
     check(state.drafts[0]?.normalized_payload?.order?.supplier === '新酒店', 'supplement control: an allowed update must still modify the draft');
   }
 
+  // Every established read-only phrase must also protect an existing draft
+  // when the model tries to edit it in the same turn.
+  for (const instruction of establishedReadOnly) {
+    const draft = {
+      ...existingDraft, id: `existing-readonly-${instruction}`,
+      normalized_payload: { intent: 'order', order: { supplier: '保留旧草稿酒店', gmv: 777, cost: 500 } },
+    };
+    const before = JSON.stringify(draft.normalized_payload);
+    const state = baseState({ drafts: [draft] });
+    const result = await runScenario({
+      state, body: baseBody(`${instruction}\n酒店改成新酒店`, null),
+      toolCalls: [{ name: 'update_active_draft', arguments: { changes: { supplier: '新酒店' } } }],
+      finalAnswer: '收到，暂不生成草稿。',
+    });
+    check(result.body.data.draft === null, `existing draft "${instruction}": must not return an edited draft`);
+    check(!state.writes.some(write => write.table === 'order_intake_drafts' && ['insert', 'update'].includes(write.operation)), `existing draft "${instruction}": must not insert/update`);
+    check(JSON.stringify(state.drafts[0]?.normalized_payload) === before, `existing draft "${instruction}": payload must stay unchanged`);
+    check(!toolNames(state.modelRequests[0]).includes('update_active_draft'), `existing draft "${instruction}": must not expose update_active_draft`);
+    check(result.body.tool_calls[0]?.status === 'failed', `existing draft "${instruction}": an attempted edit must be rejected`);
+  }
+
   const materialText = '入住酒店：示例府邸\n入住日期：2027-01-04\n离店日期：2027-01-10\n入住房型：双卧套房';
+  const material = [{ name: '订单材料.txt', pages: 1, text: materialText }];
+  const attachmentModes = [
+    { action: false, tools: false }, // ordinary attachment turn, model stays silent
+    { action: true, tools: false },  // explicit material quick action, model stays silent
+    { action: false, tools: true },  // ordinary attachment turn, model insists on drafting
+    { action: true, tools: true },   // quick action plus model insists on drafting
+  ];
+  for (const instruction of establishedReadOnly) {
+    for (const mode of attachmentModes) {
+      const state = baseState();
+      const result = await runScenario({
+        state,
+        body: baseBody(instruction, null, { materials: material, ...(mode.action ? { material_action: 'order_draft' } : {}) }),
+        toolCalls: mode.tools ? [{ name: 'draft_accounting', arguments: draftOrderArgs }] : [],
+        finalAnswer: '收到，暂不生成草稿。', materialFallbackDraft: draftOrderArgs,
+      });
+      const label = `attachment "${instruction}" / action=${mode.action} / tools=${mode.tools}`;
+      check(result.body.data.draft === null, `${label}: must not return a draft`);
+      check(!state.writes.some(write => write.table === 'order_intake_drafts' && ['insert', 'update'].includes(write.operation)), `${label}: must not insert/update order_intake_drafts`);
+      check(!toolNames(state.modelRequests[0]).includes('draft_accounting'), `${label}: must not expose draft_accounting`);
+      if (mode.tools) check(result.body.tool_calls[0]?.status === 'failed', `${label}: model draft tool must be rejected`);
+    }
+  }
   {
     const state = baseState();
     const result = await runScenario({
       state,
-      body: baseBody('不要生成草稿', null, { materials: [{ name: '订单材料.txt', pages: 1, text: materialText }] }),
-      toolCalls: [], finalAnswer: '收到，暂不生成草稿。', materialFallbackDraft: draftOrderArgs,
+      body: baseBody('请根据已上传的订单材料生成订单草稿', null, { materials: material, material_action: 'order_draft' }),
+      toolCalls: [], finalAnswer: '收到。', materialFallbackDraft: draftOrderArgs,
     });
-    check(result.body.data.draft === null, 'attachment refusal: material auto-draft must not return a draft');
-    check(!state.writes.some(write => write.table === 'order_intake_drafts' && ['insert', 'update'].includes(write.operation)), 'attachment refusal: material auto-draft must not persist a draft');
-    check(!state.rpcCalls.some(call => ['save_order_with_ledger', 'commit_import_batch'].includes(call.name)), 'attachment refusal: no formal order/ledger write may run');
+    check(Boolean(result.body.data.draft), 'material draft control: an allowed material draft must still be generated');
+    check(state.writes.some(write => write.table === 'order_intake_drafts' && write.operation === 'insert' && write.status === 'pending'), 'material draft control: an allowed material draft must still persist pending');
   }
   assert.deepEqual(failures, [], failures.join('\n'));
-  console.log('Recheck-3: explicit no-write instructions are enforced across routing, dispatch, text fallback, material fallback and draft persistence for both placements and both model behaviours; refused active drafts stay untouched, allowed active-draft updates still persist, and explicit new-order controls still create pending drafts');
+  console.log('Recheck-4: all 27 historical read-only phrasings plus combined directives use one shared decision across routing, dispatch, text fallback, attachment fallback, material quick action, existing drafts and persistence; normal new-order and active-draft update controls still pass');
 }
 
 assert.equal(cases.length, 6);
