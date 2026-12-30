@@ -119,6 +119,7 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false)
   if (has('draft_data_change')) rules.push('修改已有订单字段使用 draft_data_change，先查询并返回待确认预览；如果用户提供了唯一订单编号、确认号或客户线索，可以省略 from_value，由工具自动读取当前值；只有匹配多笔或无法定位时才追问。');
   if (hasReadQueryTools || route.intents.includes('business_query')) rules.push('用户查询订单详情、未付款、待返佣、未开票、重复订单或其它收入时，必须调用对应的只读查询工具；不要用对话历史或综合统计代替明细查询。');
   rules.push('只使用本系统当前实际提供的工具查询实时信息；当前没有对应工具时，必须明确说明当前没有对应实时查询能力。');
+  rules.push('business_context 只表示用户当前可见的页面、日期、筛选或选中对象的提示，不是业务事实，也不能代替权限校验。必须调用有权限的只读工具重新核对订单归属、数据版本、日期范围与金额；切页、取消上下文、换会话或工具找不到对象时不得沿用旧对象，不得凭 context 修改订单、生成资金流水或声称已保存。');
   rules.push('最终回答要短，先说结论和下一步。界面已经有草稿面板、查询卡片或旅行卡片时，不要在文字里逐项复述字段、列表或结果，不要输出工具名、内部字段名、执行过程或思考步骤。');
   rules.push('最终只输出 JSON：{"answer":"中文回答","needs_clarification":false,"unsupported":false}。统计和专项查询回答必须引用工具返回的范围、日期口径和结果，不得自行重算或编造明细。');
   if (has('draft_memory')) rules.push('只有用户明确说“记住、以后默认、以后都按、这是我们的规则”等内容时，才可以调用 draft_memory；它只生成待确认草稿，必须等用户点击保存后才会进入长期记忆。普通聊天、订单事实和一次性筛选条件不要写入长期记忆。');
@@ -1742,7 +1743,7 @@ Deno.serve(async (request) => {
       ].filter(Boolean).join('\n');
       const chatMessages: any[] = [
         { role: 'system', content: `${chatPrompt(today, route, customerTravelView)}${routeRules ? `\n${routeRules}` : ''}` },
-        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, conversation_summary: String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch }) },
+        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, business_context: body?.business_context || null, conversation_summary: String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch }) },
       ];
       let analysis: Record<string, unknown> | null = null;
       let draft: Record<string, unknown> | null = null;

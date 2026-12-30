@@ -101,6 +101,7 @@ let assistantConversations = [];
 let assistantHistoryOpen = false;
 let assistantHistoryQuery = '';
 let aiComposerComposing = false;
+let assistantBusinessContextEnabled = true;
 let assistantConversationStatusSupported = true;
 let assistantMessages = [];
 let assistantActiveProcess = null;
@@ -132,6 +133,7 @@ const localOtherIncomes = JSON.parse(localStorage.getItem('qizhang-other-income-
 let otherIncomes = [];
 let ledgerTransactions = [];
 const travelCompareSelection = new Map();
+let travelQuote = null;
 let ledgerAvailable = false;
 let ledgerDataMode = 'legacy';
 let ledgerDataMessage = '';
@@ -407,11 +409,67 @@ async function saveAssistantContext(next={}){
   if(!assistantWorkspaceAvailable||!assistantConversationId||!currentUser||!supabaseClient)return;
   const {error}=await supabaseClient.from('assistant_context').upsert({conversation_id:assistantConversationId,user_id:currentUser.id,...assistantContext,context:assistantContext},{onConflict:'conversation_id'});if(error)console.warn('AI上下文保存失败',error.message);
 }
+function currentBusinessContext(){
+  if(!assistantBusinessContextEnabled)return null;
+  const view=activeView;
+  const viewLabel={home:'工作台',calendar:'入住日历',orders:'订单中心',ledger:'资金流水',dashboard:'经营报表',hotels:'酒店资料库',otherIncome:'其它收入',quality:'数据待办',ai:'AI 工作台',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置'}[view]||view;
+  const context={view,view_label:viewLabel};
+  if(canFeature('orders.view')){
+    const order=selectedOrderId?orders.find(item=>item.id===selectedOrderId):null;
+    if(order)context.selected_order={id:order.id,order_code:orderCode(order),version:Number(order.version)||0,type:order.type||'hotel',order_date:order.orderDate||'',service_date:order.serviceDate||'',status:order.status||''};
+    if(view==='orders'){
+      const visible=[...document.querySelectorAll('#orderTable tr[data-detail],#mobileOrderList article[data-detail],#orderBoard [data-detail]')].map(node=>node.dataset.detail).filter(Boolean);
+      context.filters={search:searchTerm,type:activeType,status:statusFilter,payment:paymentFilter,supplier_payment:supplierPaymentFilter,invoice:invoiceFilter,location:locationFilter,supplier:supplierFilter,date_field:dateField,date_start:dateStart,date_end:dateEnd};
+      context.visible_order_count=visible.length;
+      context.visible_order_ids=[...new Set(visible)].slice(0,30);
+    }
+    if(view==='calendar')context.selected_date=byId('calendarView')?.dataset?.selected||chinaToday();
+    if(view==='hotels')context.filters={search:byId('hotelSearch')?.value.trim()||''};
+  }
+  if(view==='dashboard'&&canFeature('dashboard.view')){
+    const range=dashboardPeriodWindow();
+    context.period=range?{start:range.start,end:range.end,month:range.month}:{all:true};
+    context.date_field=dashboardDateField;
+    if(dashboardDrillFilter)context.drill=dashboardDrillFilter;
+  }
+  if(view==='ledger'&&canFeature('ledger.view')){
+    const form=byId('cashFilter');
+    if(form?.elements)context.filters={kind:form.elements.kind?.value||'',link:form.elements.link?.value||'',keyword:form.elements.keyword?.value?.trim()||'',start:form.elements.start?.value||'',end:form.elements.end?.value||''};
+  }
+  if(view==='quality'&&canFeature('quality.view'))context.filters={issue:qualityIssueFilter,type:qualityTypeFilter,status:qualityStatusFilter,search:qualitySearch};
+  if(view==='otherIncome'&&canFeature('other_income.manage'))context.filters={period:otherIncomePeriod,month:otherIncomeMonth,start:otherIncomeDateStart,end:otherIncomeDateEnd,kind:otherIncomeKind,link:otherIncomeLink,search:otherIncomeSearch};
+  return context;
+}
+function assistantBusinessContextSummary(context){
+  if(!context)return [];
+  const labels=[`页面：${context.view_label||context.view||'未知'}`];
+  if(context.selected_order)labels.push(`订单：${context.selected_order.order_code||context.selected_order.id}${context.selected_order.version?` · v${context.selected_order.version}`:''}`);
+  if(context.selected_date)labels.push(`日期：${context.selected_date}`);
+  if(context.period)labels.push(context.period.all?'报表期间：全部':`报表期间：${context.period.start} 至 ${context.period.end}`);
+  if(context.filters){
+    const parts=[];
+    for(const [key,value] of Object.entries(context.filters)){
+      if(value===undefined||value===null||value===''||value==='all')continue;
+      const text=String(value).replace(/\s+/g,' ').slice(0,36);
+      parts.push(`${key}：${text}`);
+    }
+    if(parts.length)labels.push(`筛选：${parts.slice(0,5).join(' / ')}${parts.length>5?' …':''}`);
+  }
+  if(context.visible_order_count!==undefined)labels.push(`当前页可见 ${context.visible_order_count} 笔`);
+  return labels;
+}
+function renderAssistantBusinessContext(){
+  const panel=byId('assistantBusinessContext');if(!panel)return;
+  const context=currentBusinessContext();
+  const labels=assistantBusinessContextSummary(context);
+  panel.hidden=false;
+  panel.innerHTML=labels.length?labels.map(label=>`<span class="assistant-context-chip">${escapeHtml(label)}</span>`).join('')+`<button type="button" class="assistant-context-toggle" data-toggle-business-context>移除上下文</button>`:'<span class="assistant-context-chip is-off">业务上下文已关闭，仅按本条文字理解</span><button type="button" class="assistant-context-toggle" data-toggle-business-context>恢复上下文</button>';
+}
 function assistantModelContext(){
   const conversation=assistantConversations.find(item=>item.id===assistantConversationId);
   const visibleHistory=assistantMessages.filter(message=>!assistantMessageHiddenFromTravelPricing(message));
   const hidLegacyTravel=visibleHistory.length!==assistantMessages.length;
-  return {context_state:assistantContext,conversation_summary:hidLegacyTravel?'':conversation?.summary||'',message_count:visibleHistory.length,history:visibleHistory.slice(-8).map(message=>({role:message.role,content:message.content}))};
+  return {context_state:assistantContext,business_context:currentBusinessContext(),conversation_summary:hidLegacyTravel?'':conversation?.summary||'',message_count:visibleHistory.length,history:visibleHistory.slice(-8).map(message=>({role:message.role,content:message.content}))};
 }
 function renderKnowledgeList(){
   const panel=byId('knowledgeList');if(!panel)return;
@@ -1008,6 +1066,7 @@ function clearSessionScopedState(){
   pendingPaymentOperations.clear();
   firstScreenPreview=null;
   travelCompareSelection.clear();
+  travelQuote=null;
   realtimeBatch.cancel();
   realtimeSetupSequence+=1;
   realtimeSync.destroy();
@@ -1026,6 +1085,7 @@ function clearSessionScopedState(){
   assistantWorkspaceAvailable=false;
   assistantHistoryOpen=false;
   assistantHistoryQuery='';
+  assistantBusinessContextEnabled=true;
   assistantActiveProcess=null;
   assistantConversationCache.clear();
   assistantComposerDrafts.clear();
@@ -1657,6 +1717,7 @@ function renderViewIfStale(view=activeView){
 function renderAll(){
   viewRender.renderAll();
   if(activeView==='dashboard')ensureDashboardCharts();
+  renderAssistantBusinessContext();
 }
 
 let selectedOtherIncomeOrderIds=[];
@@ -1691,6 +1752,8 @@ function openOtherIncomeForm(item=null) {
 
 function mountWorkspacePages(){const knowledge=document.querySelector('#aiView .knowledge-panel')||document.querySelector('.knowledge-panel'),knowledgeMount=byId('knowledgePageMount');if(knowledge&&knowledgeMount&&knowledge.parentElement!==knowledgeMount){knowledgeMount.appendChild(knowledge);knowledge.classList.add('knowledge-page-panel');}const settings=document.querySelector('#aiView .ai-settings-panel')||document.querySelector('.ai-settings-panel'),settingsMount=byId('settingsPageMount');if(settings&&settingsMount&&settings.parentElement!==settingsMount){settingsMount.appendChild(settings);settings.classList.add('settings-page-panel');}}
 function showView(view){
+  const previousView=activeView;
+  if(previousView!==view&&view!=='ai')selectedOrderId=null;
   mountWorkspacePages();
   activeView=view;
   journal.navigate(view);
@@ -1708,6 +1771,7 @@ function showView(view){
   if(view==='memory')renderMemoryList();
   renderViewIfStale(view);
   if(view==='dashboard')ensureDashboardCharts();
+  renderAssistantBusinessContext();
 }
 function openDetails(id){const o=orders.find(x=>x.id===id);if(!o)return;selectedOrderId=id;const isHotel=o.type==='hotel';const transactions=transactionRows().filter(r=>r.order.id===id);const commissionInfo=isCommissionOrder(o)?`<div><span>结算模式</span><b>${settlementText(o)}</b></div><div><span>客人支付给</span><b>${o.guestPaymentTo||'—'}</b></div><div><span>返佣平台</span><b>${o.commissionPlatform||'—'}</b></div><div><span>预计 / 已收佣金</span><b>${compactCurrency(commissionExpected(o))} / ${compactCurrency(commissionReceived(o))}</b></div><div><span>佣金状态</span><b>${commissionStatusText(o)}${o.commissionReceivedDate?` · ${o.commissionReceivedDate}`:''}</b></div>`:`<div><span>结算模式</span><b>${settlementText(o)}</b></div>`;const amountCards=isCommissionOrder(o)?`<div><span>订单金额 GMV</span><strong>${compactCurrency(o.gmv)}</strong></div><div><span>酒店成本</span><strong>无需我方支付</strong></div><div><span>订单利润</span><strong class="${profit(o)>=0?'profit-positive':'profit-negative'}">${compactCurrency(profit(o))}</strong></div><div><span>待返佣</span><strong>${compactCurrency(commissionOutstanding(o))}</strong></div>`:`<div><span>GMV</span><strong>${compactCurrency(o.gmv)}</strong></div><div><span>成本</span><strong>${compactCurrency(o.cost)}</strong></div><div><span>利润</span><strong class="${profit(o)>=0?'profit-positive':'profit-negative'}">${compactCurrency(profit(o))}</strong></div><div><span>待收款</span><strong>${compactCurrency(o.gmv-o.received)}</strong></div>`;byId('detailContent').innerHTML=`<div class="detail-header"><div><p class="eyebrow">${isHotel?'HOTEL ORDER':'FLIGHT ORDER'} · ${o.id}</p><h2>${o.supplier}</h2><span class="status ${payment(o)} detail-status">${paymentText(o)} · ${statusText(o)}</span></div><button class="icon-button" data-close="detailDialog" aria-label="关闭">×</button></div><div class="detail-info"><div><span>客户</span><b>${o.customer}</b></div><div><span>预订人</span><b>${o.booker||'—'}</b></div><div><span>下单日期</span><b>${o.orderDate||'—'}</b></div><div><span>${isHotel?'入住日期':'出发日期'}</span><b>${o.serviceDate||'—'}</b></div><div><span>${isHotel?'城市':'航线'}</span><b>${o.location||'—'}</b></div><div><span>${isHotel?'房型':'航班'}</span><b>${o.product||'—'}</b></div><div><span>确认号 / 票号</span><b>${o.confirmation||'—'}</b></div>${commissionInfo}<div><span>订单状态</span><b>${statusText(o)}</b></div><div><span>付款平台</span><b>${o.paymentPlatform||'—'}</b></div><div><span>开票状态</span><b>${invoiceText(o)}${invoiceStatus(o)==='issued'&&o.invoiceCompany?` · ${o.invoiceCompany}`:''}</b></div><div><span>${isHotel?'住宿':'票数'}</span><b>${isHotel?`${o.rooms||1} 间 × ${o.nights||0} 晚 = ${roomNights(o)} 房晚`:`${o.tickets||0} 张`}</b></div></div><div class="detail-amounts">${amountCards}</div><section class="detail-section"><h3>资金流水</h3><div class="detail-ledger">${transactions.map(r=>`<div><span>${dateFmt(r.date)}</span><span>${r.kind}</span><span>${r.note}</span><b class="amount ${r.amount>=0?'income':'expense'}">${r.amount>=0?'+':'−'}${compactCurrency(Math.abs(r.amount))}</b></div>`).join('')||(ledgerDataMode==='error'?'<div>资金流水加载失败，未展示流水，避免遗漏退款。</div>':'<div>暂无流水</div>')}</div></section><div class="detail-actions"><div><button class="button quiet" id="editOrder" data-id="${o.id}">编辑订单</button><button class="button quiet" id="addPayment" data-id="${o.id}">+ ${isCommissionOrder(o)?'登记返佣':'登记收款'}</button>${isCommissionOrder(o)?'':'<button class="button quiet" id="addRefund" data-id="'+o.id+'">登记退款（待数据库校验）</button>'}</div><div><button class="button quiet danger" id="deleteOrder" data-id="${o.id}">删除订单（暂未开放）</button><button class="button primary" data-close="detailDialog">关闭</button></div></div>`;byId('detailDialog').showModal();}
 // The wrapper supplies escaped order fields to the legacy renderer. Transaction
@@ -1723,6 +1787,7 @@ openDetails = function renderOrderDetails(id){
   try{
     openDetailsBase(id);
     journal.detailActions(raw);
+    renderAssistantBusinessContext();
     const order=orders.find(item=>item.id===id);const content=byId('detailContent');
     if(!order||!content)return;
     if(isFailedOrder(raw))content.querySelector('.detail-status')?.classList.add('cancelled');
@@ -2074,6 +2139,9 @@ byId('adminCreateUserForm').addEventListener('submit',event=>{event.preventDefau
 byId('aiSettingsForm').addEventListener('submit',event=>{event.preventDefault();saveAiSettings();});
 byId('memoryForm')?.addEventListener('submit',saveManualMemory);
 byId('assistantHistorySearch')?.addEventListener('input',event=>{assistantHistoryQuery=event.target.value;renderAssistantConversationHistory();});
+byId('detailDialog')?.addEventListener('close',()=>{selectedOrderId=null;renderAssistantBusinessContext();});
+byId('travelQuoteDialog')?.addEventListener('input',syncTravelQuoteFromForm);
+byId('travelQuoteDialog')?.addEventListener('change',syncTravelQuoteFromForm);
 {
   const aiInput=byId('aiAccountingText');
   aiInput?.addEventListener('input',syncAiComposerHeight);
@@ -2396,14 +2464,134 @@ function travelRateComparisonHtml(result,rates){
   const compare=list.map((rate,index)=>{
     const key=String(rate.rate_plan_id||`${result.hotel_id||'hotel'}-${index}`);
     const selected=typeof travelCompareSelection!=='undefined'&&travelCompareSelection.has(key);
-    return `<button type="button" class="travel-compare-btn" data-compare-travel-rate="${escapeHtml(key)}" data-compare-label="加入比较 · ${escapeHtml(String(rate.room_name||'房型'))}" aria-pressed="${selected?'true':'false'}">${selected?'已加入比较':`加入比较 · ${escapeHtml(String(rate.room_name||'房型'))}`}</button>`;
+    const comparePayload=JSON.stringify({rate_plan_id:rate.rate_plan_id||key,room_name:rate.room_name||'',
+      average_price:rate.average_price??null,currency:rate.currency||'CNY',meal_plan:rate.meal_plan||'',cancel_policy:rate.cancel_policy||'',
+      is_on_request:Boolean(rate.is_on_request),hotel_id:result.hotel_id||'',hotel_name:result.hotel_name||'',check_in:result.check_in||'',
+      check_out:result.check_out||'',nights,rooms,retrieved_at:result.retrieved_at||'',channel_label:channelLabel});
+    return `<button type="button" class="travel-compare-btn" data-compare-travel-rate="${escapeHtml(key)}" data-compare-payload="${escapeHtml(comparePayload)}" data-compare-label="加入比较 · ${escapeHtml(String(rate.room_name||'房型'))}" aria-pressed="${selected?'true':'false'}">${selected?'已加入比较':`加入比较 · ${escapeHtml(String(rate.room_name||'房型'))}`}</button>`;
   }).join('');
   return `<details class="travel-channel-compare" open><summary>渠道比较（内部）</summary>
     <p class="travel-compare-note">当前只有「${escapeHtml(channelLabel)}」返回报价；未配置渠道没有价格，不能据此宣称全网最低或节省金额。全程预估按 ${nights} 晚 × ${rooms} 间计算，佣金规则未知时不填零。</p>
     ${table}
-    <div class="travel-compare-actions"><button type="button" class="travel-compare-btn" data-requery-travel="${escapeHtml(requeryPayload)}">重新查价</button>${compare}</div>
+    <div class="travel-compare-actions"><button type="button" class="travel-compare-btn" data-requery-travel="${escapeHtml(requeryPayload)}">重新查价</button><button type="button" class="travel-compare-btn" data-open-travel-quote>生成客户报价</button>${compare}</div>
     ${statusTable?`<details class="travel-channel-status" open><summary>其它渠道状态</summary>${statusTable}</details>`:''}
   </details>`;
+}
+function travelQuoteDefaultValidUntil(){
+  return new Date(Date.parse(`${chinaToday()}T00:00:00Z`)+86400000).toISOString().slice(0,10);
+}
+function currentTravelQuoteView(){
+  if(!travelQuote?.plan)return {ok:false,error:'请先选择报价方案'};
+  const price=Number(travelQuote.price);
+  if(!Number.isFinite(price)||price<=0)return {ok:false,error:'请填写大于 0 的对客总价'};
+  if(!travelQuote.validUntil||travelQuote.validUntil<chinaToday())return {ok:false,error:'报价有效期已过，请重新查价并更新有效期'};
+  const plan=travelQuote.plan;
+  return {ok:true,view:{
+    hotel_name:String(plan.hotel_name||'酒店待确认'),room_name:String(plan.room_name||'房型待确认'),
+    check_in:String(plan.check_in||''),check_out:String(plan.check_out||''),
+    nights:Number(plan.nights)||1,rooms:Number(plan.rooms)||1,
+    meal_plan:String(plan.meal_plan||'以确认单为准'),cancel_policy:String(plan.cancel_policy||'以确认单为准'),
+    total:price,currency:String(travelQuote.currency||plan.currency||'CNY'),valid_until:String(travelQuote.validUntil),
+    note:String(travelQuote.note||'').trim().slice(0,160),generated_at:chinaToday(),
+    availability_note:plan.is_on_request?'该房型需人工确认，价格与库存以最终确认为准。':'',
+  }};
+}
+function travelQuotePlainText(view){
+  return [
+    `${view.hotel_name} · ${view.room_name}`,
+    `入住：${view.check_in} 至 ${view.check_out}（${view.nights} 晚 · ${view.rooms} 间）`,
+    `餐食：${view.meal_plan}`,
+    `取消政策：${view.cancel_policy}`,
+    `对客总价：${travelMoney(view.total,view.currency)}`,
+    `报价有效期至：${view.valid_until}`,
+    view.availability_note?`确认提示：${view.availability_note}`:'',
+    view.note?`说明：${view.note}`:'',
+    `报价日期：${view.generated_at}`,
+  ].filter(Boolean).join('\n');
+}
+function renderTravelQuotePreview(){
+  const preview=byId('travelQuotePreview'),status=byId('travelQuoteStatus');if(!preview)return null;
+  const current=currentTravelQuoteView();
+  if(!current.ok){
+    preview.innerHTML=`<div class="travel-quote-empty">${escapeHtml(current.error)}</div>`;
+    if(status){status.textContent=current.error;status.className='ai-status error';}
+    return null;
+  }
+  const view=current.view;
+  preview.innerHTML=`<article class="travel-quote-card">
+    <div class="travel-quote-card-head"><p class="eyebrow">奢隐 · 客户报价</p><h3>${escapeHtml(view.hotel_name)}</h3><p>${escapeHtml(view.room_name)}</p></div>
+    <dl class="travel-quote-fields">
+      <div><dt>入住</dt><dd>${escapeHtml(view.check_in)} 至 ${escapeHtml(view.check_out)}</dd></div>
+      <div><dt>间数 / 晚数</dt><dd>${view.rooms} 间 · ${view.nights} 晚</dd></div>
+      <div><dt>餐食</dt><dd>${escapeHtml(view.meal_plan)}</dd></div>
+      <div><dt>取消政策</dt><dd>${escapeHtml(view.cancel_policy)}</dd></div>
+      <div><dt>报价有效期至</dt><dd>${escapeHtml(view.valid_until)}</dd></div>
+    </dl>
+    <div class="travel-quote-total"><span>对客总价</span><strong>${escapeHtml(travelMoney(view.total,view.currency))}</strong></div>
+    ${view.availability_note?`<p class="travel-quote-confirm">${escapeHtml(view.availability_note)}</p>`:''}
+    ${view.note?`<p class="travel-quote-note">${escapeHtml(view.note)}</p>`:''}
+    <p class="travel-quote-foot">报价日期 ${escapeHtml(view.generated_at)} · 过期后需重新核对</p>
+  </article>`;
+  if(status){status.textContent='客户版仅包含酒店、房型、入离日期、间数晚数、餐食、取消政策、对客总价、有效期与对客说明。';status.className='ai-status success';}
+  return view;
+}
+function openTravelQuoteDialog(){
+  const status=byId('aiAccountingStatus');
+  if(!canFeature('orders.view')){if(status){status.textContent='当前账号没有生成客户报价的订单查看权限。';status.className='ai-status error';}return;}
+  const first=travelCompareSelection.values().next().value;
+  if(!first){if(status){status.textContent='请先在内部比较表点击“加入比较”，再生成客户报价。';status.className='ai-status error';}return;}
+  travelQuote={plan:{...first},price:null,currency:first.currency||'CNY',validUntil:travelQuoteDefaultValidUntil(),note:''};
+  byId('travelQuotePrice').value='';
+  byId('travelQuoteCurrency').value=['CNY','USD','HKD','JPY'].includes(travelQuote.currency)?travelQuote.currency:'CNY';
+  byId('travelQuoteValidUntil').value=travelQuote.validUntil;
+  byId('travelQuoteNote').value='';
+  renderTravelQuotePreview();
+  byId('travelQuoteDialog').showModal();
+}
+function syncTravelQuoteFromForm(){
+  if(!travelQuote)return;
+  const raw=byId('travelQuotePrice').value;
+  travelQuote.price=raw===''?null:Number(raw);
+  travelQuote.currency=byId('travelQuoteCurrency').value||'CNY';
+  travelQuote.validUntil=byId('travelQuoteValidUntil').value||'';
+  travelQuote.note=byId('travelQuoteNote').value||'';
+  renderTravelQuotePreview();
+}
+function travelQuoteBlobDownload(blob,filename){
+  const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=filename;
+  document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function downloadTravelQuoteImage(view){
+  const canvas=document.createElement('canvas'),scale=2,width=620,lineHeight=34;
+  const lines=[`入住：${view.check_in} 至 ${view.check_out}（${view.nights} 晚 · ${view.rooms} 间）`,`餐食：${view.meal_plan}`,`取消政策：${view.cancel_policy}`,`报价有效期至：${view.valid_until}`,view.availability_note?`确认提示：${view.availability_note}`:'',view.note?`说明：${view.note}`:''].filter(Boolean);
+  const height=210+lines.length*lineHeight+(view.availability_note?20:0);
+  canvas.width=width*scale;canvas.height=height*scale;
+  const ctx=canvas.getContext('2d');if(!ctx)return false;
+  ctx.scale(scale,scale);ctx.fillStyle='#fffdf8';ctx.fillRect(0,0,width,height);
+  ctx.strokeStyle='#c7a05c';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(36,40);ctx.lineTo(width-36,40);ctx.stroke();
+  ctx.fillStyle='#8a6a35';ctx.font='600 12px "Microsoft YaHei",sans-serif';ctx.fillText('奢隐 · 客户报价',36,66);
+  ctx.fillStyle='#173f37';ctx.font='600 24px "Microsoft YaHei",serif';ctx.fillText(String(view.hotel_name).slice(0,28),36,102);
+  ctx.font='16px "Microsoft YaHei",sans-serif';ctx.fillStyle='#4d5a52';ctx.fillText(String(view.room_name).slice(0,34),36,130);
+  ctx.fillStyle='#173f37';ctx.font='700 28px "Microsoft YaHei",sans-serif';ctx.fillText(`对客总价 ${travelMoney(view.total,view.currency)}`,36,176);
+  ctx.fillStyle='#4d5a52';ctx.font='14px "Microsoft YaHei",sans-serif';
+  let y=214;for(const line of lines){ctx.fillText(String(line).slice(0,46),36,y);y+=lineHeight;}
+  ctx.fillStyle='#8c8778';ctx.font='12px "Microsoft YaHei",sans-serif';ctx.fillText(`报价日期 ${view.generated_at}`,36,height-24);
+  return new Promise(resolve=>canvas.toBlob(blob=>{if(!blob){resolve(false);return;}travelQuoteBlobDownload(blob,`customer-quote-${view.generated_at.replace(/-/g,'')}.png`);resolve(true);},'image/png'));
+}
+function createOrderDraftFromTravelQuote(){
+  const current=currentTravelQuoteView(),status=byId('travelQuoteStatus');
+  if(!current.ok){if(status){status.textContent=current.error;status.className='ai-status error';}return;}
+  if(travelQuote.plan?.is_on_request){if(status){status.textContent='该房型需人工确认，不能直接转录为已确认订单草稿；请先重新查价确认。';status.className='ai-status error';}return;}
+  const view=current.view,plan=travelQuote.plan;
+  const average=Number(plan.average_price);
+  const cost=Number.isFinite(average)&&average>0?Math.round(average*view.nights*view.rooms*100)/100:undefined;
+  const order={type:'hotel',supplier:view.hotel_name,location:String(plan.city||''),product:view.room_name,order_date:chinaToday(),
+    service_date:view.check_in,check_out_date:view.check_out,rooms:view.rooms,nights:view.nights,meal_plan:view.meal_plan,
+    cancel_policy:view.cancel_policy,gmv:view.total,cost,payment_status:'unknown',customer_payment_status:'unknown',invoice_status:'unissued'};
+  aiDraft={id:null,data:{intent:'order',order}};
+  byId('travelQuoteDialog')?.close();
+  renderAiDraft();
+  const statusEl=byId('aiAccountingStatus');if(statusEl){statusEl.textContent='已从客户报价生成订单草稿，尚未保存；请在表单中核对并手动保存。';statusEl.className='ai-status success';}
 }
 function travelRateBoard(result){
   const allRates=Array.isArray(result.rates)?result.rates:[];
@@ -2940,6 +3128,8 @@ async function switchAssistantConversation(id){
   assistantConversationLoadVersion+=1;assistantChatRequestVersion+=1;
   stopAssistantProcess();assistantActiveProcess=null;
   assistantConversationId=id;localStorage.setItem(assistantConversationStorageKey(),id);
+  selectedOrderId=null;
+  renderAssistantBusinessContext();
   assistantHistoryOpen=false;assistantMaterials=[];assistantPendingAction=null;assistantMemoryDraft=null;assistantContext={};assistantActiveProcess=null;analysisResult=null;
   resetAiDraftUi();clearPendingAction();renderAiDraft();renderAssistantMemoryDraft(null);renderAssistantMaterials();
   const parseButton=byId('aiParseButton');if(parseButton){parseButton.disabled=false;parseButton.textContent='发送';}
@@ -2960,7 +3150,7 @@ async function switchAssistantConversation(id){
   if(assistantConversationId!==id||!isSessionCurrent(userId,sessionEpoch))return;
   const status=byId('aiAccountingStatus');status.textContent='已切换到历史会话';status.className='ai-status success';
 }
-async function createAssistantConversation(){if(!currentUser||!supabaseClient||!cloudReady){window.alert('请先登录云端账户');return;}const payload={user_id:currentUser.id,title:'AI 工作台',summary:''};if(assistantConversationStatusSupported)payload.status='active';let result=await supabaseClient.from('assistant_conversations').insert(payload).select('id,title,summary,created_at,updated_at').single();if(result.error&&assistantConversationStatusSupported){assistantConversationStatusSupported=false;result=await supabaseClient.from('assistant_conversations').insert({user_id:currentUser.id,title:'AI 工作台',summary:''}).select('id,title,summary,created_at,updated_at').single();}if(result.error){window.alert(`新建对话失败：${result.error.message}`);return;}const conversation={...result.data,status:'active'};assistantConversations=[conversation,...assistantConversations];assistantConversationId=conversation.id;localStorage.setItem(assistantConversationStorageKey(),assistantConversationId);assistantMessages=[];assistantContext={};assistantMemoryDraft=null;assistantPendingAction=null;assistantHistoryOpen=false;assistantMaterials=[];renderAssistantMaterials();resetAiDraftUi();renderAssistantMemoryDraft(null);renderAssistantConversation();renderAssistantConversationHistory();renderMemoryList();updateAssistantConversationHeader();}
+async function createAssistantConversation(){if(!currentUser||!supabaseClient||!cloudReady){window.alert('请先登录云端账户');return;}const payload={user_id:currentUser.id,title:'AI 工作台',summary:''};if(assistantConversationStatusSupported)payload.status='active';let result=await supabaseClient.from('assistant_conversations').insert(payload).select('id,title,summary,created_at,updated_at').single();if(result.error&&assistantConversationStatusSupported){assistantConversationStatusSupported=false;result=await supabaseClient.from('assistant_conversations').insert({user_id:currentUser.id,title:'AI 工作台',summary:''}).select('id,title,summary,created_at,updated_at').single();}if(result.error){window.alert(`新建对话失败：${result.error.message}`);return;}const conversation={...result.data,status:'active'};assistantConversations=[conversation,...assistantConversations];assistantConversationId=conversation.id;localStorage.setItem(assistantConversationStorageKey(),assistantConversationId);selectedOrderId=null;assistantMessages=[];assistantContext={};assistantMemoryDraft=null;assistantPendingAction=null;assistantHistoryOpen=false;assistantMaterials=[];renderAssistantMaterials();resetAiDraftUi();renderAssistantMemoryDraft(null);renderAssistantConversation();renderAssistantConversationHistory();renderMemoryList();updateAssistantConversationHeader();}
 async function clearAssistantConversation(){if(!assistantConversationId)return;if(!window.confirm('确认清空当前对话吗？\n\n只会删除聊天消息、当前对话摘要、筛选口径和当前 AI 草稿，不会删除订单、其它收入、专业知识或已确认记忆。'))return;const [messagesResult,contextResult,conversationResult]=await Promise.all([supabaseClient.from('assistant_messages').delete().eq('conversation_id',assistantConversationId).eq('user_id',currentUser.id),supabaseClient.from('assistant_context').delete().eq('conversation_id',assistantConversationId).eq('user_id',currentUser.id),supabaseClient.from('assistant_conversations').update({summary:''}).eq('id',assistantConversationId).eq('user_id',currentUser.id)]);if(messagesResult.error||contextResult.error||conversationResult.error){window.alert(`清空失败：${messagesResult.error?.message||contextResult.error?.message||conversationResult.error?.message}`);return;}assistantMessages=[];assistantContext={};assistantMemoryDraft=null;assistantMaterials=[];renderAssistantMaterials();assistantConversations=assistantConversations.map(item=>item.id===assistantConversationId?{...item,summary:''}:item);assistantPendingAction=null;resetAiDraftUi();byId('analysisResult').hidden=true;clearPendingAction();renderAssistantMemoryDraft(null);renderAssistantConversation();renderMemoryList();updateAssistantConversationHeader();await discardPendingOrderDraftsForConversation(assistantConversationId);assistantConversationCache.delete(assistantCacheKey(currentUser?.id,assistantConversationId));assistantComposerDrafts.delete(assistantCacheKey(currentUser?.id,assistantConversationId));byId('aiAccountingStatus').textContent='当前对话已清空，AI 草稿已放弃；订单、记忆和知识库未受影响';byId('aiAccountingStatus').className='ai-status success';}
 async function archiveAssistantConversation(){if(!assistantConversationId)return;if(!assistantConversationStatusSupported){window.alert('请先在 Supabase 执行 supabase/assistant-conversations-migration.sql，再使用归档功能。');return;}if(!window.confirm('确认归档当前对话吗？归档后会自动新建一个空白对话。'))return;const archivedAt=new Date().toISOString();const {error}=await supabaseClient.from('assistant_conversations').update({status:'archived',archived_at:archivedAt}).eq('id',assistantConversationId).eq('user_id',currentUser.id);if(error){window.alert(`归档失败：${error.message}`);return;}assistantConversations=assistantConversations.map(item=>item.id===assistantConversationId?{...item,status:'archived',archived_at:archivedAt}:item);await createAssistantConversation();}
 async function restoreAssistantConversation(id){if(!assistantConversationStatusSupported)return;const {error}=await supabaseClient.from('assistant_conversations').update({status:'active',archived_at:null}).eq('id',id).eq('user_id',currentUser.id);if(error){window.alert(`恢复失败：${error.message}`);return;}assistantConversations=assistantConversations.map(item=>item.id===id?{...item,status:'active',archived_at:null}:item);if(activeView!=='ai')showView('ai');await switchAssistantConversation(id);}
@@ -3485,6 +3675,11 @@ function handleDocumentClick(event){
     }
     return;
   }
+  if(closest('[data-toggle-business-context]')){
+    assistantBusinessContextEnabled=!assistantBusinessContextEnabled;
+    renderAssistantBusinessContext();
+    return;
+  }
 
   const filterToggle=closest('[data-toggle-filter-panel]');
   if(filterToggle){
@@ -3612,6 +3807,29 @@ document.addEventListener('click',handleDocumentClick);
 document.addEventListener('click',async event=>{
   const target=event.target instanceof Element?event.target:null;if(!target)return;
   const status=byId('aiAccountingStatus');
+  if(target.closest('[data-open-travel-quote]')){openTravelQuoteDialog();return;}
+  const quoteStatus=byId('travelQuoteStatus');
+  if(target.closest('[data-copy-travel-quote]')){
+    const current=currentTravelQuoteView();
+    if(!current.ok){if(quoteStatus){quoteStatus.textContent=current.error;quoteStatus.className='ai-status error';}return;}
+    if(await copyAssistantText(travelQuotePlainText(current.view))&&quoteStatus){quoteStatus.textContent='已复制客户文案，仅包含对客字段。';quoteStatus.className='ai-status success';}
+    return;
+  }
+  if(target.closest('[data-download-travel-quote-image]')){
+    const current=currentTravelQuoteView();
+    if(!current.ok){if(quoteStatus){quoteStatus.textContent=current.error;quoteStatus.className='ai-status error';}return;}
+    const ok=await downloadTravelQuoteImage(current.view);
+    if(quoteStatus){quoteStatus.textContent=ok?'已保存客户版图片，文件名不含客资或内部编号。':'图片生成失败，请重试';quoteStatus.className=ok?'ai-status success':'ai-status error';}
+    return;
+  }
+  if(target.closest('[data-export-travel-quote]')){
+    const current=currentTravelQuoteView();
+    if(!current.ok){if(quoteStatus){quoteStatus.textContent=current.error;quoteStatus.className='ai-status error';}return;}
+    travelQuoteBlobDownload(new Blob([travelQuotePlainText(current.view)],{type:'text/plain;charset=utf-8'}),`customer-quote-${current.view.generated_at.replace(/-/g,'')}.txt`);
+    if(quoteStatus){quoteStatus.textContent='已导出客户版文本文件，仅包含对客字段。';quoteStatus.className='ai-status success';}
+    return;
+  }
+  if(target.closest('[data-draft-travel-quote]')){createOrderDraftFromTravelQuote();return;}
   const requery=target.closest('[data-requery-travel]');
   if(requery){
     try{
@@ -3634,7 +3852,9 @@ document.addEventListener('click',async event=>{
         compareRate.textContent=compareRate.dataset.compareLabel||'加入比较';
         if(status){status.textContent='已从比较中移除';status.className='ai-status';}
       }else{
-        travelCompareSelection.set(key,{selectedAt:new Date().toISOString()});
+        let payload={};
+        try{payload=JSON.parse(compareRate.dataset.comparePayload||'{}');}catch{}
+        travelCompareSelection.set(key,{...payload,selectedAt:new Date().toISOString()});
         compareRate.setAttribute('aria-pressed','true');compareRate.textContent='已加入比较';
         if(status){status.textContent='已加入比较，共 '+travelCompareSelection.size+' 项；生成客户报价与草稿在下一步操作中继续。';status.className='ai-status success';}
       }
