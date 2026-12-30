@@ -90,6 +90,42 @@ assert.match(htmlSource, /最终由你手动保存/, 'the draft panel must state
   assert.equal(firstOrder.order.cost, 3600);
   assert.equal(firstOrder.order.gmv, 3700);
 
+  const pastedOrder = module.normalizeAccountingDraftFromText(
+    { intent: 'order', order: { type: 'hotel' } },
+    `入住酒店：示例府邸
+预定日期：2026年12月29日
+入住日期：2027年1月4日
+离店日期：2027年1月10日
+入住房型：开放式江景公寓
+间数：3
+餐型：单早
+入住人：甲、乙、丙
+取消政策：不可取消
+GMV / 售价：24300
+成本金额：22667
+供应商 / 平台已付金额：22667
+客户已收金额：24300
+结算模式：我方代付
+开票状态：未开票`,
+    '2026-12-30',
+  );
+  assert.equal(pastedOrder.order.supplier, '示例府邸');
+  assert.equal(pastedOrder.order.order_date, '2026-12-29');
+  assert.equal(pastedOrder.order.service_date, '2027-01-04');
+  assert.equal(pastedOrder.order.check_out_date, '2027-01-10');
+  assert.equal(pastedOrder.order.nights, 6);
+  assert.equal(pastedOrder.order.rooms, 3, '间数 must be parsed independently');
+  assert.equal(pastedOrder.order.guest_names, '甲、乙、丙');
+  assert.equal(pastedOrder.order.gmv, 24300, 'GMV is the stated order total, not rooms × nights × nightly rate');
+  assert.equal(pastedOrder.order.cost, 22667);
+  assert.equal(pastedOrder.order.supplier_paid, 22667);
+  assert.equal(pastedOrder.order.received, 24300);
+  assert.equal(pastedOrder.order.customer_payment_status, 'unknown', 'an explicit received amount without a payment-status label must not invent a status');
+  assert.equal(pastedOrder.order.payment_status, 'unknown');
+  assert.equal(pastedOrder.order.settlement_mode, 'agency_pay');
+  assert.equal(pastedOrder.order.cancel_policy, 'non_refundable');
+  assert.equal(pastedOrder.order.invoice_status, 'unissued');
+
   const followup = module.normalizeAccountingDraftFromText(
     { intent: 'order', order: { type: 'hotel' } },
     `1. “入住人：蓝安琪”，预定人：域见

@@ -261,6 +261,56 @@ function assertNoTools(result, names, message) {
   assert.deepEqual(policyQuestion.toolNames, ['search_knowledge']);
 }
 
+{
+  const pastedOrder = `入住酒店：示例府邸
+预定日期：2026年12月29日
+入住日期：2027年1月4日
+离店日期：2027年1月10日
+入住房型：开放式江景公寓
+间数：3
+餐型：单早
+入住人：甲、乙、丙
+取消政策：不可取消
+GMV / 售价：24300
+成本金额：22667
+供应商 / 平台已付金额：22667
+客户已收金额：24300
+结算模式：我方代付
+开票状态：未开票`;
+  const raw = route({ text: pastedOrder, travelEnabled: false });
+  assert.deepEqual(raw.intents, ['accounting'], 'a pasted field sheet must route to draft creation');
+  assert.equal(raw.orderIntake, true);
+  assert.ok(raw.toolNames.includes('draft_accounting'));
+  assertNoTools(raw, ['summarize_business', 'draft_data_change', 'search_knowledge'], 'order fields must not look like query/edit/knowledge commands');
+
+  const withoutGmv = route({ text: pastedOrder.replace('GMV / 售价：24300\n', ''), travelEnabled: false });
+  const explicitNew = route({ text: `新增订单。\n${pastedOrder}`, travelEnabled: false });
+  const quickDraft = route({ text: `新增订单。请先为我整理一份酒店预订草稿，信息如下\n${pastedOrder}`, travelEnabled: false });
+  for (const [label, result] of [['without GMV', withoutGmv], ['explicit new order', explicitNew], ['quick draft with pasted sheet', quickDraft]]) {
+    assert.deepEqual(result.intents, ['accounting'], `${label} must route only to accounting`);
+    assert.ok(result.toolNames.includes('draft_accounting'), `${label} must expose draft_accounting`);
+  }
+
+  for (const query of ['上月 GMV 多少', '查重复', '只核对利润']) {
+    const result = route({ text: `${query}\n${pastedOrder}`, travelEnabled: false });
+    assert.ok(result.intents.includes('business_query'), `${query} + order sheet must remain a query`);
+    assert.equal(result.orderIntake, false, `${query} must not become order intake`);
+    assertNoTools(result, ['draft_accounting', 'draft_data_change'], `${query} must not expose draft writes`);
+  }
+
+  const activeDraft = { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } };
+  const ambiguous = route({ text: pastedOrder, activeDraft, travelEnabled: false });
+  assert.equal(ambiguous.draftIntakeAmbiguous, true, 'a full new sheet paste with an active draft must ask before replacing it');
+  assert.deepEqual(ambiguous.toolNames, ['get_active_draft'], 'ambiguous replacement must not expose any mutation tool');
+  assert.equal(ambiguous.includeActiveDraft, true);
+  const explicitReplacement = route({ text: `新建订单。\n${pastedOrder}`, activeDraft, travelEnabled: false });
+  assert.ok(explicitReplacement.toolNames.includes('draft_accounting'), 'an explicit new-order command may replace the active draft');
+  const costEdit = route({ text: '成本改成23000', activeDraft, travelEnabled: false });
+  assert.deepEqual(costEdit.intents, ['draft_edit'], 'a short field change must edit the active draft');
+  assert.ok(costEdit.toolNames.includes('update_active_draft'));
+  assertNoTools(costEdit, ['draft_accounting'], 'a short field change must not create another order');
+}
+
 assert.match(functionSource, /from '\.\/chat-routing\.ts'/, 'the AI function must use the routing module');
 assert.match(functionSource, /routeChatRequest\(\{/, 'the chat request must compute a route');
 assert.match(functionSource, /chatPrompt\(today, route, customerTravelView\)/, 'the chat prompt must receive the route and pricing view');
@@ -269,6 +319,7 @@ assert.match(functionSource, /selectedTools\.length \? \{ tools: selectedTools, 
 assert.match(functionSource, /const effectiveMaterials = route\.includeMaterials \? materials : \[\]/, 'materials must be omitted from unrelated turns');
 assert.match(functionSource, /materials: effectiveMaterials/, 'the model must receive only the effective routed material context');
 assert.match(functionSource, /active_order_draft: route\.includeActiveDraft && activeOrderDraft/, 'active draft context must be scoped by the route');
+assert.match(functionSource, /route\.draftIntakeAmbiguous/, 'the chat loop must warn the model when a pasted sheet is ambiguous against the active draft');
 assert.match(functionSource, /if \(has\('summarize_business'\)\)/, 'query rules must be prompt-compressed');
 assert.match(functionSource, /if \(has\('search_knowledge'\)\)/, 'knowledge rules must be prompt-compressed');
 assert.match(functionSource, /if \(route\.includeMaterials\)/, 'material rules must be prompt-compressed');

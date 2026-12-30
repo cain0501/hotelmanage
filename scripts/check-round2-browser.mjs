@@ -1,4 +1,5 @@
 import { checkJournal } from './check-journal.mjs';
+import { checkRound6Stage1 } from './check-round6-stage1.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -1995,10 +1996,21 @@ const assertR5DashboardRefreshed = async (savePage, dashboardRendersBefore, labe
     assertR5SavedVisible(ui, 'RealtimeNewer', 'R5-02d');
     assert.equal(state.saveCalls.length, save.saveCallsBefore + 1, 'R5-02d: save RPC must still run exactly once');
     assert.equal(state.saveCalls[save.saveCallsBefore].p_order.booker, 'CodexChanged', 'R5-02d: save RPC must carry the value from its own form');
-    console.log('R5-02d save callback preserves a newer realtime value in memory, detail, visible list and cache');
+console.log('R5-02d save callback preserves a newer realtime value in memory, detail, visible list and cache');
   } finally {
     state.holdLedgerResponses = false;
     for (const release of state.heldLedgerRequests.splice(0)) release();
+    await opened.isolatedContext.close();
+  }
+}
+
+{
+  const opened = await openIsolatedPage();
+  try {
+    await opened.isolatedPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await loginIsolated(opened.isolatedPage, USER_A, 'round6 stage1');
+    await checkRound6Stage1(opened.isolatedPage);
+  } finally {
     await opened.isolatedContext.close();
   }
 }

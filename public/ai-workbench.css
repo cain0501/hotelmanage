@@ -731,3 +731,7 @@ body:has(#aiView.active) .top-actions.dashboard-controls{display:none}
   .ai-inspector-body{padding-left:16px;padding-right:16px}
   #aiView .ai-examples{gap:4px 9px}
 }
+.assistant-load-earlier{display:flex;justify-content:center;padding:4px 0 12px}
+.assistant-load-earlier button{border:1px solid rgba(190,160,110,.35);border-radius:999px;background:transparent;color:inherit;font-size:11px;padding:5px 13px;opacity:.78}
+.assistant-load-earlier button:hover:not(:disabled){opacity:1}
+.assistant-load-earlier button:disabled{opacity:.45;cursor:default}

@@ -38,6 +38,7 @@ export type ChatRoute = {
   fallbackAll: boolean;
   activeMaterialDraft: boolean;
   orderIntake: boolean;
+  draftIntakeAmbiguous: boolean;
 };
 
 export const QUERY_TOOL_NAMES = [
@@ -76,7 +77,7 @@ const ALL_KNOWN_TOOL_NAMES = Array.from(new Set([
 ]));
 
 const MATERIAL_RELATED = /(材料|附件|pdf|文件|上传|识别|订单草稿|根据.{0,12}材料|材料.{0,10}建单|生成.{0,10}草稿)/i;
-const ACCOUNTING_STRONG = /(记账|登记|入账|记一笔|记一下.{0,8}(?:订单|收入|支出|款|佣金|返佣|付款|收款)|录入|新增.{0,8}订单|创建.{0,8}订单|订单草稿|生成.{0,10}草稿|根据.{0,12}材料|识别.{0,8}(?:订单|材料)|填入订单|关联订单)/i;
+const ACCOUNTING_STRONG = /(记账|登记|入账|记一笔|记一下.{0,8}(?:订单|收入|支出|款|佣金|返佣|付款|收款)|录入|新增.{0,8}订单|创建.{0,8}订单|订单草稿|预订草稿|整理.{0,12}(?:订单|预订)草稿|生成.{0,10}草稿|根据.{0,12}材料|识别.{0,8}(?:订单|材料)|填入订单|关联订单)/i;
 const ACCOUNTING_FACT = /(收到.{0,10}(?:客户|客人)?(?:款|钱|定金|尾款|人民币|美金|usd)|收款|返佣到账|收到返佣|已收款|付给.{0,10}(?:供应商|酒店|平台)|付款给.{0,10}|支付给.{0,10}|已付.{0,10}|佣金到账|收到佣金|预付.{0,8})/i;
 const DRAFT_CONTEXT = /(草稿|待确认订单)/i;
 const DRAFT_WORDS = /(草稿|待确认订单|这个订单|这笔订单|上面的订单|刚才的订单|这份订单)/i;
@@ -88,7 +89,7 @@ const EDIT_WORDS = /(改|换|更新|调整|修改|删除|删|放弃|不要|取�
 const BATCH_ACTION = /(统一|批量|替换|批改)/i;
 const ORDER_SPECIFIC = /(已有订单|原有订单|台账|所有订单|全部订单)/i;
 const DATA_CHANGE_FIELD = /(订单|渠道|供应商|酒店|航司|城市|航线|预订人|客户|付款平台|确认号|票号|状态|日期|金额|房间数|晚数|备注|取消政策|付款截止)/i;
-const STRONG_QUERY = /(未付款|未收款|待收款|待付款|待返佣|待开票|重复订单|订单详情|订单列表|订单数|订单量|已收款订单|已付款订单|已开票订单|未开票订单|已确认订单|待确认订单|已取消订单|GMV|gmv|利润|毛利|营收|营业额|房晚|佣金|其它收入|其他收入|支出|应收|应付|欠款|排名|报表|流水|业绩)/i;
+const STRONG_QUERY = /(未付款|未收款|待收款|待付款|待返佣|待开票|重复订单|查重|查重复|订单详情|订单列表|订单数|订单量|已收款订单|已付款订单|已开票订单|未开票订单|已确认订单|待确认订单|已取消订单|GMV|gmv|利润|毛利|营收|营业额|房晚|佣金|其它收入|其他收入|支出|应收|应付|欠款|排名|报表|流水|业绩)/i;
 const TIME_TERMS = /(本月|上月|这个月|上个月|今天|昨天|本周|上周|今年|去年|\d{4}年|\d{1,2}月|本季度|上季度|本年度|上年度)/i;
 const QUERY_ACTION = /(查|查询|看一下|看看|统计|汇总|算一下|算出|列表|明细|报表|多少|多少钱|几笔|数量|排名|情况|怎么样)/i;
 const BUSINESS_NOUN = /(订单|客户|供应商|预订人|房间|房态?|付款|收款|发票|佣金|返佣|收入|支出|成本|价格|利润|租金)/i;
@@ -101,9 +102,37 @@ const MEMORY_REQUEST = /(记住|以后默认|以后都|以后按|今后默认|�
 const TRAVEL_REQUEST = /(房价|房态|空房|有没有房|有房吗|还有房|可订|房型|含早|双早|住.{0,3}晚|一晚|退房|酒店.{0,6}(?:预订|价格|多少钱|推荐|比价|房型|早餐|含早)|推荐.{0,6}酒店|找.{0,4}酒店|订.{0,6}酒店|住哪|哪些酒店|哪家酒店|酒店报价|今晚.{0,8}酒店|明天.{0,8}酒店|附近.{0,6}酒店|酒店.{0,4}附近|酒店.{0,10}(?:停车场|停车|入住时间|退房时间|设施|电话|地址|位置|图片|标签)|换一批|下一页|再看.{0,4}(?:两家|几家|酒店)|再来.{0,4}(?:两家|几家|酒店))/i;
 const GENERAL_CHAT = /(你好|您好|嗨|hello|hi|谢谢|感谢|写一|写个|写一段|润色|翻译|改写|邮件|文案|笑话|聊天|你是谁|介绍一下你|天气|气温|下雨|台风|新闻)/i;
 const NON_KNOWLEDGE_GENERAL = /(写一|写个|写一段|润色|翻译|改写|邮件|文案|笑话|聊天|天气|气温|下雨|台风|新闻)/i;
+const STRUCTURED_ORDER_LABEL_LIST = [
+  '下单日期', '预定日期', '预订日期', '入住日期', '离店日期', '退房日期', '出发日期',
+  '入住酒店', '酒店名称', '酒店', '供应商', '入住房型', '房型', '房间类型', '房数', '间数', '房间数', '晚数',
+  '餐型', '早餐', '入住人', '入住姓名', '乘机人', '预定姓名', '预订姓名', '预订人', '预定人', '客户', '入住人数', '人数',
+  '取消政策', 'GMV', '售价', '销售价', '卖价', 'GMV / 售价', '售价 / GMV', '成本金额', '成本', '客户已收金额', '已收金额', '供应商 / 平台已付金额',
+  '供应商/平台已付金额', '供应商已付金额', '平台已付金额', '结算模式', '客户收款状态', '客户付款状态',
+  '供应商 / 平台付款状态', '供应商/平台付款状态', '供应商付款状态', '平台付款状态', '供应商 / 平台付款方式',
+  '供应商/平台付款方式', '供应商付款方式', '付款方式', '开票状态', '是否开票', '开票公司', '订单状态', '订单渠道', '渠道',
+  '预定平台', '预订平台', '付款平台', '支付平台', '确认号', '酒店确认号', '平台订单号', '订单号', '票号', '航班',
+];
+const structuredLabelKey = (value: unknown) => normalizeText(value).replace(/[\s/／·]/g, '');
+const STRUCTURED_ORDER_LABELS = new Set(STRUCTURED_ORDER_LABEL_LIST.map(structuredLabelKey));
+const STRUCTURED_ORDER_LINE = /^[ \t]*(?:\d+[.、)]\s*|[-*•]\s*)?([^:\n]{1,42}?)\s*:\s*(.*)$/gm;
 
 function normalizeText(value: unknown): string {
   return String(value || '').normalize('NFKC').toLowerCase();
+}
+
+function splitOrderFieldSheet(normalized: string) {
+  const fields: Array<{ key: string; label: string; value: string }> = [];
+  const remaining = normalized.replace(STRUCTURED_ORDER_LINE, (line: string, label: string, value: string) => {
+    const key = structuredLabelKey(label);
+    if (!STRUCTURED_ORDER_LABELS.has(key)) return line;
+    fields.push({ key, label: label.trim(), value: value.trim() });
+    return '';
+  });
+  return {
+    fields,
+    keys: new Set(fields.map(field => field.key)),
+    remaining: remaining.replace(/[ \t]+\n/g, '\n').trim(),
+  };
 }
 
 function pickAvailable(names: string[], available: Set<string>): string[] {
@@ -132,36 +161,48 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
 
   const materialRelated = MATERIAL_RELATED.test(normalized);
   const forceMaterial = input.forceMaterialDraft === true || Boolean(input.materialAction);
+  const structured = splitOrderFieldSheet(String(input.text || '').normalize('NFKC').toLowerCase());
+  const fieldSheet = structured.fields.length >= 3;
+  // In a pasted field sheet, labels and values are data, not instructions. Use only
+  // the remaining free text for query/edit/knowledge classification so values such as
+  // "GMV / 售价" or "取消政策：不可取消" cannot suppress order intake.
+  const directiveText = fieldSheet ? structured.remaining : normalized;
+  const hasSheetLabel = (...labels: string[]) => labels.some(label => structured.keys.has(structuredLabelKey(label)));
+  const looksLikeFullOrderSheet = fieldSheet
+    && hasSheetLabel('入住酒店', '酒店名称', '酒店', '供应商')
+    && hasSheetLabel('入住日期', '离店日期', '退房日期', '出发日期', '下单日期', '预定日期', '预订日期')
+    && structured.fields.length >= 6;
   const add = (intent: ChatIntent, names: string[]) => {
     intents.add(intent);
     for (const name of pickAvailable(names, available)) selected.add(name);
   };
 
-  const accountingStrong = forceMaterial || ACCOUNTING_STRONG.test(normalized);
-  const accountingFact = ACCOUNTING_FACT.test(normalized);
-  const questionLike = QUERY_ACTION.test(normalized) || QUESTION_WORD.test(normalized);
-  const strongQuery = STRONG_QUERY.test(normalized);
-  const explicitKnowledge = EXPLICIT_KNOWLEDGE.test(normalized);
-  const memoryRequest = MEMORY_REQUEST.test(normalized);
-  const queryContext = questionLike || strongQuery || /(订单|列表|明细|统计|汇总|报表)/.test(normalized) || explicitKnowledge;
-  const financeContext = FINANCE_WORD.test(normalized);
-  const directQueryRequest = /(查|查询|看一下|看看|列出|显示|告诉我|多少|几笔|给我)/.test(normalized) || strongQuery || ORDER_CODE.test(normalized);
-  const dataChangeText = normalized.replace(/取消政策|取消规则|取消条款/g, '');
-  const explicitBatch = BATCH_ACTION.test(normalized) && DATA_CHANGE_FIELD.test(normalized) && !DRAFT_CONTEXT.test(normalized);
-  const explicitNewOrder = EXPLICIT_NEW_ORDER.test(normalized);
-  const queryRequest = /(查|查询|看一下|看看|列出|显示|告诉我|多少|几笔|给我|是什么|怎么|如何|为什么|有没有|有哪些|哪家|排名|统计|汇总)/.test(normalized) || strongQuery;
-  const orderFieldCount = new Set((normalized.match(ORDER_FIELD_LABELS) || [])).size;
-  const orderIntake = orderFieldCount >= 3 && !queryRequest;
-  const activeDraftAssignment = Boolean(activeDraft) && ORDER_FIELD_ASSIGNMENT.test(normalized);
-  const activeDraftSupplement = Boolean(activeDraft) && activeDraftAssignment && !queryRequest && !explicitBatch && !explicitNewOrder;
+  const accountingStrong = forceMaterial || ACCOUNTING_STRONG.test(directiveText);
+  const accountingFact = ACCOUNTING_FACT.test(directiveText);
+  const questionLike = QUERY_ACTION.test(directiveText) || QUESTION_WORD.test(directiveText);
+  const strongQuery = STRONG_QUERY.test(directiveText);
+  const explicitKnowledge = EXPLICIT_KNOWLEDGE.test(directiveText);
+  const memoryRequest = MEMORY_REQUEST.test(directiveText);
+  const queryContext = questionLike || strongQuery || /(订单|列表|明细|统计|汇总|报表)/.test(directiveText) || explicitKnowledge;
+  const financeContext = FINANCE_WORD.test(directiveText);
+  const directQueryRequest = /(查|查询|看一下|看看|列出|显示|告诉我|多少|几笔|给我)/.test(directiveText) || strongQuery || ORDER_CODE.test(directiveText);
+  const dataChangeText = directiveText.replace(/取消政策|取消规则|取消条款/g, '');
+  const explicitBatch = BATCH_ACTION.test(directiveText) && DATA_CHANGE_FIELD.test(directiveText) && !DRAFT_CONTEXT.test(normalized);
+  const explicitNewOrder = EXPLICIT_NEW_ORDER.test(directiveText);
+  const queryRequest = /(查|查询|看一下|看看|列出|显示|告诉我|多少|几笔|给我|是什么|怎么|如何|为什么|有没有|有哪些|哪家|排名|统计|汇总)/.test(directiveText) || strongQuery;
+  const orderFieldCount = Math.max(structured.keys.size, new Set((normalized.match(ORDER_FIELD_LABELS) || [])).size);
+  const draftIntakeAmbiguous = Boolean(activeDraft) && looksLikeFullOrderSheet && !explicitNewOrder && !queryRequest;
+  const orderIntake = orderFieldCount >= 3 && !queryRequest && !draftIntakeAmbiguous;
+  const activeDraftAssignment = Boolean(activeDraft) && !queryRequest && ORDER_FIELD_ASSIGNMENT.test(normalized);
+  const activeDraftSupplement = Boolean(activeDraft) && activeDraftAssignment && !queryRequest && !explicitBatch && !explicitNewOrder && !draftIntakeAmbiguous;
   const accountingRequest = accountingStrong || (accountingFact && !queryContext) || (orderIntake && !activeDraftSupplement);
   const dataChangeCommand = explicitBatch
     || (ORDER_SPECIFIC.test(normalized) && EDIT_WORDS.test(dataChangeText))
     || (!activeDraft && EDIT_WORDS.test(dataChangeText) && DATA_CHANGE_FIELD.test(normalized));
   let businessQuery = strongQuery
-    || (TIME_TERMS.test(normalized) && (financeContext || /(赚|利润|收入|支出|业绩|流水)/.test(normalized)))
-    || ((financeContext || ORDER_CODE.test(normalized)) && questionLike)
-    || (BUSINESS_NOUN.test(normalized) && (TIME_TERMS.test(normalized) || QUERY_ACTION.test(normalized) || QUESTION_WORD.test(normalized)));
+    || (TIME_TERMS.test(directiveText) && (financeContext || /(赚|利润|收入|支出|业绩|流水)/.test(directiveText)))
+    || ((financeContext || ORDER_CODE.test(directiveText)) && questionLike)
+    || (BUSINESS_NOUN.test(directiveText) && (TIME_TERMS.test(directiveText) || QUERY_ACTION.test(directiveText) || QUESTION_WORD.test(directiveText)));
   if ((accountingStrong || accountingFact) && !queryContext) businessQuery = false;
   if (memoryRequest && !directQueryRequest) businessQuery = false;
   if (dataChangeCommand && !directQueryRequest) businessQuery = false;
@@ -175,8 +216,13 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   if (dataChangeCommand) {
     add('data_change', DATA_CHANGE_TOOL_NAMES);
   }
+  if (draftIntakeAmbiguous) {
+    // The new sheet may be a replacement for, or a supplement to, the active draft.
+    // Expose only the read tool so the assistant must ask before any mutation.
+    add('draft_edit', ['get_active_draft']);
+  }
 
-  const draftEdit = Boolean(activeDraft) && !explicitBatch && !explicitNewOrder && (
+  const draftEdit = Boolean(activeDraft) && !explicitBatch && !explicitNewOrder && !draftIntakeAmbiguous && (
     DRAFT_WORDS.test(normalized)
     || (EDIT_WORDS.test(normalized) && (FIELD_WORDS.test(normalized) || /^(?:把|将|这个|这笔|它)/.test(normalized)))
     || activeDraftAssignment
@@ -185,7 +231,7 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
     add('draft_edit', DRAFT_EDIT_TOOL_NAMES);
   }
 
-  if (!activeDraftSupplement && (explicitKnowledge || (!businessQuery && !NON_KNOWLEDGE_GENERAL.test(normalized) && GENERAL_QUESTION.test(normalized)))) {
+  if (!activeDraftSupplement && !draftIntakeAmbiguous && (explicitKnowledge || (!businessQuery && !NON_KNOWLEDGE_GENERAL.test(directiveText) && GENERAL_QUESTION.test(directiveText)))) {
     add('knowledge', KNOWLEDGE_TOOL_NAMES);
   }
   if (memoryRequest) add('memory', MEMORY_TOOL_NAMES);
@@ -222,5 +268,6 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
     fallbackAll,
     activeMaterialDraft,
     orderIntake,
+    draftIntakeAmbiguous,
   };
 }

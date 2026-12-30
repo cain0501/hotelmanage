@@ -78,7 +78,7 @@ assert.match(appSource, /aria-disabled="true"/, 'the customer contact control mu
 assert.doesNotMatch(appSource, /function travelBookButton[\s\S]{0,400}<a[^>]*disabled/, 'the disabled control must not be rendered as an anchor');
 assert.match(appSource, /function assistantMessageHiddenFromTravelPricing/, 'legacy travel messages must be filtered for accounts without raw-price permission');
 assert.match(appSource, /item\?\.customer_pricing!==true/, 'legacy messages without the customer-pricing marker must be treated as raw history');
-assert.match(appSource, /assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\)\.slice\(-12\)/, 'hidden travel history must not render in the conversation');
+assert.match(appSource, /assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\);/, 'hidden travel history must not render, while loaded older messages remain reviewable');
 assert.match(appSource, /visibleHistory=assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\)/, 'hidden travel history must not be sent back to the model');
 assert.match(appSource, /if\(previousFeatures!==\[\.\.\.currentFeatures\]\.sort\(\)\.join\('\|'\)\)renderAssistantConversation\(\)/, 'a permission change must re-render history visibility');
 
@@ -106,7 +106,7 @@ assert.equal(rawHidden(legacyRawMessage), false, 'accounts with raw-price permis
 assert.equal(rawHidden(rawPricedMessage), false, 'accounts with raw-price permission keep raw travel messages');
 
 const indexHtml = await readFile(resolve(root, 'public/index.html'), 'utf8');
-assert.match(indexHtml, /app\.js\?v=20261230-122/, 'the new customer UI must load a fresh client bundle');
+assert.match(indexHtml, /app\.js\?v=20261230-123/, 'the new customer UI must load a fresh client bundle');
 const duskCss = await readFile(resolve(root, 'public/dusk.css'), 'utf8');
 assert.match(duskCss, /\.travel-book-btn\.is-disabled/, 'the disabled customer control needs a non-clickable visual state');
 

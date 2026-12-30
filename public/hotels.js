@@ -3,11 +3,11 @@ const hotels = (() => {
   const norm=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
   const city=s=>norm(s).replace(/市$/,'');
   const key=o=>JSON.stringify([city(o.location),norm(o.supplier)]);
-  const records=new Map(), aliases=new Map(), covers=new Map(), results=new Map(), jobs=new Map();
+  const records=new Map(), aliases=new Map(), covers=new Map(), results=new Map(), jobs=new Map(), coverTries=new Map();
   let epoch=0, loading, offline=false, selected='', queue=Promise.resolve();
   function reset(){
     epoch++; loading=null; offline=false; selected='';queue=Promise.resolve();
-    for(const map of [records,aliases,covers,results,jobs])map.clear();
+    for(const map of [records,aliases,covers,results,jobs,coverTries])map.clear();
     byId('hotelList').replaceChildren();
     byId('hotelSearch').value='';
     byId('hotelEditor').close();
@@ -95,6 +95,7 @@ const hotels = (() => {
       await load();
       if(token!==epoch||offline)return;
       const r=match(o);
+      if(force===true&&r?.provider_id)coverTries.delete(r.provider_id);
       if(!force&&(r?.provider_id||r?.manual_cover||results.has(k)))return;
       const {data,error}=await supabaseClient.functions.invoke('hotel-catalog',{
         body:{city:o.location,name:o.supplier,id:force==='name'?'':r?.provider_id||''},signal:AbortSignal.timeout(15000)});
@@ -113,9 +114,45 @@ const hotels = (() => {
     jobs.set(k,task);queue=task;
     return task;
   }
-  function rememberImage(h){
+  function rememberImage(h,source='rollinggo'){
     const url=travelSafeImageUrl(h.cover);
-    if(url)covers.set(h.provider_id,{url,until:Date.now()+30*60*1000});
+    if(url)covers.set(h.provider_id,{url,until:Date.now()+30*60*1000,source,updatedAt:new Date().toISOString()});
+  }
+  function ensureCovers(rows){
+    if(!canFeature('ai.use')||offline||!currentUser)return;
+    const visible=new Map();
+    for(const o of rows){
+      if(!o||o.type!=='hotel'||!o.location||!o.supplier)continue;
+      const r=match(o);if(!r?.provider_id)continue;
+      const manual=r.manual_cover&&(!r.cover_until||r.cover_until>=chinaToday())?r.manual_cover:'';
+      if(manual)continue;
+      const cached=covers.get(r.provider_id);
+      if(cached&&cached.until>Date.now())continue;
+      const lastTry=coverTries.get(r.provider_id)||0;
+      if(Date.now()-lastTry<60000)continue;
+      coverTries.set(r.provider_id,Date.now());
+      visible.set(r.provider_id,o);
+    }
+    if(!visible.size)return;
+    const token=epoch;
+    for(const o of visible.values()){
+      queue=queue.then(async()=>{
+        if(token!==epoch||offline||!currentUser)return;
+        const r=match(o);if(!r?.provider_id)return;
+        const cached=covers.get(r.provider_id);
+        if(cached&&cached.until>Date.now())return;
+        try{
+          const {data,error}=await supabaseClient.functions.invoke('hotel-catalog',{
+            body:{city:o.location,name:o.supplier,id:r.provider_id},signal:AbortSignal.timeout(15000),
+          });
+          if(token!==epoch||error||!Array.isArray(data?.hotels))return;
+          const candidate=data.hotels.find(h=>String(h.provider_id)===String(r.provider_id));
+          if(!candidate)return;
+          rememberImage(candidate);
+          refresh();
+        }catch{}
+      }).catch(()=>{});
+    }
   }
   function enqueue(rows){
     for(const o of rows)if(o.type==='hotel')void lookup(o);
@@ -196,5 +233,5 @@ const hotels = (() => {
       finally{byId('hotelSave').disabled=false;}
     };
   }
-  return {load,reset,render,cover,enqueue,bind};
+  return {load,reset,render,cover,enqueue,bind,ensureCovers};
 })();

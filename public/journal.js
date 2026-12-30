@@ -75,8 +75,42 @@ const journal = (() => {
         `data-day="${day}" aria-pressed="${day===(activeView==='calendar'?selected:chinaToday())}"`);
     }).join('')+'</div>';
   }
+  function previewHtml(preview) {
+    const today = chinaToday(), rows = preview.orders || [];
+    const failed = Boolean(preview.error) || el('cloudStatus').classList.contains('sync-error');
+    const now = rows.filter(o => o.serviceDate === today);
+    const next = rows.filter(o => o.serviceDate > today && o.serviceDate <= shift(today,7));
+    const main = now.length ? now : next.slice(0,4);
+    const todos = rows.filter(o => pending(o) || customerReceivable(o)).slice(0,4);
+    const heading = now.length ? '今日有 '+now.length+' 笔入住' : next.length ? '下一次抵达 · '+short(next[0].serviceDate) : '正在核对完整预订';
+    const card = o => `<div class="j-booking j-card j-preview-card" aria-disabled="true">${hotels.cover(o)}
+      <span class="j-copy"><small>${safe(o.customer || o.guestNames || '未填客户')}　/　${safe(o.product || o.location || '酒店预订')}</small>
+      <strong>${safe(o.supplier || '未填酒店')}</strong>
+      <small>${safe(short(o.serviceDate))}${o.checkOutDate?' — '+safe(short(o.checkOutDate)):''}${o.nights?'　·　'+safe(o.nights)+' 晚':''}</small></span>
+      <span class="j-price"><em>${pending(o)?'待确认':customerReceivable(o)?'待收款':statusText(o)}</em></span></div>`;
+    const todo = o => `<div class="j-task j-preview-task">
+      <span>${safe(o.customer || '未填客户')} · ${pending(o)?'预订待确认':'跟进尾款'}<small>${safe(o.supplier)}</small></span>
+      <b>${safe(o.serviceDate)}</b></div>`;
+    const metric = (label, note) => `<div class="j-preview-metric"><span>${label}</span><b>加载中…</b><small>${note}</small></div>`;
+    return `<div class="j-preview-note" role="status"><b>${failed?'近期预订先览暂时不可用':'正在核对完整经营数据'}</b>
+      <span>${failed?safe(preview.error || '连接失败')+'，可重新加载。'+button('重新加载','data-reload'):'以下为近七天入住先览，经营汇总和待办仍在加载。'} 此区域仅用于优先查看，不参与保存、查重、资金计算或导出。</span></div>
+      <div class="j-hero"><small>SHAYIN　 /　 DAILY JOURNAL　　 ${short(today)} · ${weekday(today)}</small>
+      <h1>${heading}</h1><p>近期入住先览 · 完整数据就绪后自动替换</p></div>
+      <div class="j-metrics j-preview-metrics">
+        ${metric('订单销售额','完整口径核对中')}${metric('订单利润','完整口径核对中')}
+        ${metric('客户待收','完整口径核对中')}${metric('今日入住','完整口径核对中')}</div>
+      <div class="j-columns"><div><div class="j-head"><h2>${now.length?'今日抵达':next.length?'未来七天入住':'近七天暂无入住'}</h2></div>
+      <div class="j-list ${main.length>0&&main.length<=4?'j-cards':''}">${main.map(card).join('')||'<p class="j-empty">正在核对完整预订…</p>'}</div></div>
+      <div><div class="j-head"><h2>待办先览</h2></div><div class="j-list">${todos.map(todo).join('')||'<p class="j-empty">完整待办核对中…</p>'}</div></div></div>`;
+  }
   function loading(target) {
     if (cloudReady) return false;
+    const preview = firstScreenPreview && currentUser && firstScreenPreview.userId === currentUser.id && firstScreenPreview.epoch === sessionEpoch ? firstScreenPreview : null;
+    if (preview) {
+      target.innerHTML = previewHtml(preview);
+      hotels.ensureCovers(preview.orders || []);
+      return true;
+    }
     target.innerHTML = '<div class="j-empty" role="status">'+(el('cloudStatus').classList.contains('sync-error')?
       '云端数据读取失败。'+button('重新加载','data-reload'):'正在读取预订…')+'</div>';
     return true;
@@ -93,6 +127,7 @@ const journal = (() => {
       ${button('‹ 上周','data-week="-7"')}${button('今天','data-day="'+chinaToday()+'"')}${button('下周 ›','data-week="7"')}</div></div>
       ${week(first,all)}<div class="j-head"><h2>${selected}　${weekday(selected)} · ${day.length} 笔</h2>${create(selected)}</div>
       <div class="j-list">${day.map(o=>row(o)).join('')||'<p class="j-empty">当日暂无入住安排</p>'}</div>`;
+    hotels.ensureCovers(day);
   }
   function renderHome() {
     const target=el('homeView');
@@ -130,6 +165,7 @@ const journal = (() => {
       <div><div class="j-head"><h2>优先跟进</h2>${tasks.length>4?button(expanded?'收起 ↑':'查看全部 '+tasks.length+' 笔 ↓','data-tasks'):''}</div>
       <div class="j-list">${tasks.slice(0,expanded?tasks.length:4).map(o=>button(`<span>${safe(o.customer||'未填客户')} · ${pending(o)?statusText(o):'跟进尾款'}<small>${safe(o.supplier)}</small></span><b>${customerReceivable(o)?compactCurrency(o.gmv-o.received):safe(o.serviceDate)} ›</b>`,`class="j-task" data-detail="${safe(o.id)}"`)).join('')||'<p class="j-empty">暂无待跟进事项</p>'}</div>
       <div class="j-head"><h2>未来七天</h2></div>${week(shift(today,1),all)}</div></div>`:''}`;
+    hotels.ensureCovers([...main,...(now.length&&next.length?next.slice(0,4):[])]);
   }
   function prompts(view) {
     const ideas = {
@@ -141,7 +177,7 @@ const journal = (() => {
       otherIncome:['登记收入','我想登记一笔其它收入，日期和金额是'],
       quality:['排查缺漏','如何核对订单中缺少的成本和收款信息？'],
     };
-    const choices=[ideas[view]||ideas.home,['酒店比价','帮我比较酒店，目的地、日期和人数是'],['预订草稿','请先为我整理一份酒店预订草稿，信息如下']];
+    const choices=[ideas[view]||ideas.home,['酒店比价','帮我比较酒店，目的地、日期和人数是'],['预订草稿','新增订单。请先为我整理一份酒店预订草稿，信息如下']];
     el('journalPrompts').innerHTML=choices.map(([label,text])=>button(label,'data-prompt="'+safe(text)+'"')).join('');
   }
   function ask(kind) {
