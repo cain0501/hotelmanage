@@ -3,6 +3,8 @@
 更新时间：2026-12-31（Asia/Shanghai）。
 分支：`round8-pricing`（其提交已通过 `round8-integration` 合入 `main` 并推送；**2027-01-01 已部署生产 `ai-accounting`（当前 v73）与 `admin-travel-channels` v12，并应用增量迁移**）。
 
+> **2027-01-01 最新变更**：`ai-accounting` 当前为 **v74**；酒店查价卡片视图已由按渠道价格表替换，提交 `d11494c`。积分基准更新为万豪 410、凯悦 1,000、洲际 330、希尔顿 250 CNY/万分。完整 UI/积分实现与回归见[价格表 UI 交接](round8-price-table-ui-handoff.md)；本文件下面的审核记录保持当时历史。
+
 > 集成后补充：本文件记录 `round8-pricing` 服务端交付（最后提交 `c662ed4`）。该分支已与 `round8-ui@418dabb` 合并到 `round8-integration`，并经负责人授权合入 `main` 推送前端网站；联合验证与 UI 侧协议适配见[集成交接](round8-integration-handoff.md)。本文件中的“`public/` 零改动”是本服务端分支的事实；集成分支/main 的 `public/` 包含 UI 分支改动；2027-01-01 已部署生产函数并应用增量迁移；随后按真实测试反馈升级 `ai-accounting` 至 v73、`admin-travel-channels` 至 v12。FlyBest 已按负责人提供的 MUSE 四步流程重写并忽略顾问佣金；**LiteAPI / Nuitée 与 Skiplagged 已按负责人要求整体移除**（适配器、渠道目录、调度、模型工具、前端映射、生产渠道行和 LITEAPI_API_KEY secret 均已清理），详见集成交接 10.4/10.5。
 
 > **给下次醒来的 GPT/Codex 的快速提示**
@@ -53,7 +55,7 @@
 | 稳定标识 | 新增 `travel-identity.ts`：`row_id`、`offer_id` 每次请求随机盐哈希，同请求事件/结果/客户报价引用一致，跨请求不可关联。 |
 | 权限与价格 | `travel-pricing.ts` 客户可参考渠道判定与更广的客户文本品牌/敏感词过滤；`travel-customer-pricing.ts` 输出分类字段；`buildCustomerHotelOffer` 用显式白名单重建客户方案。客户严格组使用对客总价口径并隐藏内部 ID/价格口径。 |
 | FlyBest（A07） | 内部 FlyBest 按已验证的全程税前基础房费 × 对应比例预估：**2027-01-01 负责人更新为担保/未全款 8%、原文明确全款/预订时付清 9%**；日本按含税总价 ÷ 1.265，其他地区按税费/服务费构成拆分，拆不准只留比例与待核提示；**税前基数必须与报价同币种**，否则不出金额；供应商返回佣金不引用；仅返回费率金额未知时仍保留默认比例预估并把供应商费率单列。`estimateFlyBestDraft` 的人工平台、人工金额和明确 0 保留，仅明确新建订单且基数/币种明确时提出预估。 |
-| 积分与参考比较（A08） | Directrate 按（同条件现金总价−补款−额外费用）÷全程积分×10,000 估值；基准集中定义（万豪 400、IHG 330、凯悦 1,000 CNY/万分），仅超过基准标记优势；缺数据或外币不套人民币基准时不估值。严格 `comparable_groups` 保留保守条件；`reference_groups` 独立并标 `is_reference`、`not_strict_lowest`、`flags`（未知税/库存/需确认、已知 on_request、沙盒）；已知库存不足、沙盒、自然语言摘要、未知早餐份数/取消大类不进入比较。客户版隐藏 `channel_id`/`price_basis`。 |
+| 积分与参考比较（A08） | Directrate 按（同条件现金总价−补款−额外费用）÷全程积分×10,000 估值；基准集中定义（万豪 410、IHG 330、凯悦 1,000、希尔顿 250 CNY/万分），仅超过基准标记优势；缺数据或外币不套人民币基准时不估值。严格 `comparable_groups` 保留保守条件；`reference_groups` 独立并标 `is_reference`、`not_strict_lowest`、`flags`（未知税/库存/需确认、已知 on_request、沙盒）；已知库存不足、沙盒、自然语言摘要、未知早餐份数/取消大类不进入比较。客户版隐藏 `channel_id`/`price_basis`。 |
 | 进度、缓存、取消（A09/A10） | `travel-quote-stream.ts`：真实读取每个渠道完成事件立即写出，最终 `query_completed` 为最后事件，15 秒 keepalive；单渠道异常/处理异常转为安全失败行，`Promise.allSettled` 收尾。`travel-query-cache.ts`：默认 TTL 10 分钟、上限 500，仅实例内成功且非沙盒结果；键含账号/视图范围、渠道配置、酒店日期入住条件、币种、筛选、点名与资格字段；同键并发合并；`ttlMs <= 0` 不读取已写入条目（模型路径只做并发合并），但并发中的请求仍可合并；`refresh_channels` 只清指定渠道缓存并重查。取消停止启动新任务，已发出的供应商请求仍可能计费。 |
 | 输入与错误 | 酒店比价原始参数在兼容夹取前严格校验（rooms 1-10、adults 1-16、children 0-8、年龄 0-17 整数、channels 最多 10 个、币种三位）；旧酒店搜索/房型工具也拒绝越界人数/间数/年龄，不静默减少；RollingGo 对不支持的成人/房型条件返回 `needs_input`/失败说明，provider 构建参数也拒绝越界。 |
 | 入口 | `index.ts` 新增 `travel_quote` SSE 模式；开始流前校验权限、原始参数、可用性与渠道名称（未知渠道 400），再建立流。模型工具路径保持一次性返回；`get_travel_hotel_rates` 输出 `matched_rate_plans`、`matched_room_type_count`、`fallback_used`、`room_keyword` 等匹配说明。 |

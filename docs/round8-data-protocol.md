@@ -227,7 +227,7 @@
 | `offers[].commission_estimate_note` | 内部 | 给人看的预估说明；基数缺失时明确“按税前房费 × 8%/9% 预估，待核税前房费” |
 | `offers[].points_value_per_10k` | 内部 | 每万分价值（同条件现金总价 − 补款 − 额外费用）÷ 全程积分 × 10,000；无法计算时不填 |
 | `offers[].points_value_currency` | 内部 | 估值币种 |
-| `offers[].points_benchmark_per_10k` | 内部 | 参考基准：万豪 400、IHG 330、凯悦 1,000（可调整，集中管理） |
+| `offers[].points_benchmark_per_10k` | 内部 | 参考基准：万豪 410、IHG 330、凯悦 1,000、希尔顿 250（可调整，集中管理） |
 | `offers[].points_benchmark_currency` | 内部 | 基准币种，暂为 CNY |
 | `offers[].points_advantage` | 内部 | `true` 仅当估值超过基准；低于/等于基准为 `false`；无基准或无对照不填/为 null |
 | `offers[].points_cash_total` | 内部 | 用于估值的同条件现金总额；缺失不填 |

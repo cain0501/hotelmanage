@@ -3,6 +3,8 @@
 更新时间：2026-12-31（Asia/Shanghai）
 
 > 集成后补充：本单记录 `round8-ui@418dabb` 的原始 UI 交付。与 `round8-pricing` 合并后的 `round8-integration` 已按负责人授权合入 `main` 并推送前端网站；协议适配（客户 `match_summary`/`on_request`/供应商截断提示）和全套联合验证见[集成交接](round8-integration-handoff.md)。本单内部关于“后端未修改/协议尚未上线”的描述指 UI 分支本身；2027-01-01 生产 `ai-accounting` v60 与迁移已部署（详见集成交接第 8 节）。
+>
+> **2027-01-01 最新状态**：本单描述的卡片视图已被按渠道价格表替换（提交 `d11494c`）。新实现、房型翻页、行内详情、积分测算和迁移后的回归见[价格表 UI 交接](round8-price-table-ui-handoff.md)；本单保留为原始 UI 交付历史。
 
 - 工作目录：`E:\hotelmanage-ui`
 - 分支：`round8-ui`（只提交并推送此分支，未合并 `main`，未部署）

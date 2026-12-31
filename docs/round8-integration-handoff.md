@@ -4,6 +4,7 @@
 
 > **给 GPT/Codex 的提示**
 > 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的状态。经负责人授权，本分支已推送并合入 `main`，用于更新 GitHub Pages 前端网站；2027-01-01 已部署线上 `ai-accounting` **v73** 与 `admin-travel-channels` **v12**、应用增量迁移。负责人随后明确“付费和额度不是阻塞项，实现目标优先”，因此内部查询不再要求预存酒店资料/资格/积分代码：FlyBest、Directrate 已启用并设为默认参与，Directrate 自动解析酒店代码。FlyBest 查价现在按负责人提供的 MUSE 流程实现：SVAMI/MyTour `find_hotel` 查 Sabre 代码（重试、中英文/加城市名变体）→ FlyBest 直达 `sabre_hotel_rates_coded` → 逐条解析权益价/公开价、餐食、取消、税费、佣金；不再使用城市搜索 `sabre_hotel_search`（详见第 10.4 节）。**LiteAPI / Nuitée 与 Skiplagged 已按负责人要求整体移除**（详见第 10.5 节）。客户视图仍保留 FlyBest 权益资格确认与 Directrate 完全隐藏。**根本的“模型多轮直接调度各渠道 MCP”仍未实现，见第 10.2 节末段。**
+> **2027-01-01 最新一轮（价格表 UI）**：酒店查价的卡片列表已替换为按渠道分区的价格表，代码提交 `d11494c`；生产 `ai-accounting` 当前 **v74**。默认展示 3 个房型、`展示剩下的 N 个房型` 按房型计数、详情紧贴当前行下方展开、取消列直接显示政策时间、积分按 410/1,000/330/250 基准测算并与同条件现金对比。完整实现、测试和已知边界见 [价格表 UI 交接](round8-price-table-ui-handoff.md)。下面的 v73/卡片和旧部署描述是前几轮历史记录。
 > 工作目录为 `E:\hotelmanage-ui`；`round8-integration` 已合入 `main`，原 `round8-ui` 与 `round8-pricing` 分支保留不动。
 
 ## 1. 集成分支与提交
@@ -12,7 +13,7 @@
 - 合入：`round8-pricing@c662ed4`（含后端实现、分身自审修复 `e07b9e5` 和服务端交接文档）。
 - 合并提交：`6c9123f` `merge: combine round8 backend and UI for integration`（无冲突）。
 - 本集成交接文档与后续协议适配的提交：`fix: integrate round8 UI with updated backend contract`（在 `round8-integration` 上）。
-- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**2027-01-01 已部署线上 `ai-accounting` v73、`admin-travel-channels` v12 并应用增量迁移；11 条既有酒店资料保留，除广州瑰丽权益资格改为 `confirmed` 外其余资格仍为 `unknown`；当前仅保留 8 个渠道：道旅 RollingGo、Trivago、SVAMI/MyTour、FlyBest、Directrate、携程问道、Kiwi、Viator；LiteAPI / Nuitée 与 Skiplagged 已从渠道目录、适配器、调度、模型工具、管理端和前端移除，生产渠道设置行已删除且 `LITEAPI_API_KEY` secret 已 unset（详见第 10.5 节）。内部查询的资格/代码/资料门槛已按负责人要求移除（详见第 10 节）。当前 `main` 最新代码提交为 `9799d41`（其后仅有本轮文档提交），Pages 已发布最新前端（`round8-quote-model.js` 的 `Last-Modified` 为 2026-12-31 18:10:14 UTC，已移除两个渠道的展示映射）。**
+- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**在价格表 UI 替换前，2027-01-01 已部署线上 `ai-accounting` v73、`admin-travel-channels` v12 并应用增量迁移；11 条既有酒店资料保留，除广州瑰丽权益资格改为 `confirmed` 外其余资格仍为 `unknown`；当前仅保留 8 个渠道：道旅 RollingGo、Trivago、SVAMI/MyTour、FlyBest、Directrate、携程问道、Kiwi、Viator；LiteAPI / Nuitée 与 Skiplagged 已从渠道目录、适配器、调度、模型工具、管理端和前端移除，生产渠道设置行已删除且 `LITEAPI_API_KEY` secret 已 unset（详见第 10.5 节）。内部查询的资格/代码/资料门槛已按负责人要求移除（详见第 10 节）。当时 `main` 最新代码提交为 `9799d41`，Pages 已发布当时前端（`round8-quote-model.js` 的 `Last-Modified` 为 2026-12-31 18:10:14 UTC，已移除两个渠道的展示映射）。价格表 UI 之后当前最新代码提交为 `d11494c`、`ai-accounting` v74；本次 Pages 部署重试和后续状态见[价格表 UI 交接](round8-price-table-ui-handoff.md)。**
 - `round8-integration` 基于 `round8-ui`，因此包含完整 UI 改动与所有服务端改动；两个原分支没有删除或改写。
 
 ## 2. 合并后补充的后端契约适配
@@ -256,3 +257,4 @@ $env:ROUND8_BRANCH = 'round8-integration'
 - [第八轮数据协议](round8-data-protocol.md)
 - [UI 交接单](round8-ui-handoff.md)
 - [UI 执行单](round8-ui-execution.md)
+- [价格表 UI 交接（2027-01-01 最新）](round8-price-table-ui-handoff.md)
