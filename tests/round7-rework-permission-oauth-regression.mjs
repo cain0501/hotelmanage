@@ -306,7 +306,11 @@ async function callback(backend, env, state, code, fetchImpl) {
     adminClient: backend.adminClient,
     fetchImpl,
   });
+  assert.equal(response.headers.get('content-type'), 'text/plain; charset=utf-8');
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
   const text = await response.text();
+  assert.doesNotMatch(text, /<!doctype|<html|<script/i);
   return { response, status: response.status, text };
 }
 
@@ -321,6 +325,7 @@ async function callback(backend, env, state, code, fetchImpl) {
 
   const ok = await callback(backend, env, state, 'code-ok', fetch.fetchImpl);
   assert.equal(ok.status, 200, ok.text);
+  assert.match(ok.text, /^FlyBest 授权完成/);
   assert.equal(ok.text.includes('access-'), false, 'callback response must not include access tokens');
   assert.equal(ok.text.includes('refresh-'), false, 'callback response must not include refresh tokens');
   assert.equal(ok.text.includes(stateRow.code_verifier), false, 'callback response must not include the PKCE verifier');
