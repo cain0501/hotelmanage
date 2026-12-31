@@ -3,7 +3,7 @@
 更新时间：2027-01-01（Asia/Shanghai）。
 
 > **给 GPT/Codex 的提示**
-> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的状态。经负责人授权，本分支已推送并合入 `main`，用于更新 GitHub Pages 前端网站；2027-01-01 已部署线上 `ai-accounting` **v70** 与 `admin-travel-channels` **v10**、应用增量迁移。负责人随后明确“付费和额度不是阻塞项，实现目标优先”，因此内部查询不再要求预存酒店资料/资格/积分代码：FlyBest、LiteAPI、Directrate 已启用并设为默认参与，Directrate 自动解析酒店代码。FlyBest 查价现在按负责人提供的 MUSE 流程实现：SVAMI/MyTour `find_hotel` 查 Sabre 代码（重试、中英文/加城市名变体）→ FlyBest 直达 `sabre_hotel_rates_coded` → 逐条解析权益价/公开价、餐食、取消、税费、佣金；不再使用城市搜索 `sabre_hotel_search`（详见第 10.4 节）。客户视图仍保留 FlyBest 权益资格确认与 Directrate 完全隐藏。**根本的“模型多轮直接调度各渠道 MCP”仍未实现，见第 10.2 节末段。**
+> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的状态。经负责人授权，本分支已推送并合入 `main`，用于更新 GitHub Pages 前端网站；2027-01-01 已部署线上 `ai-accounting` **v71** 与 `admin-travel-channels` **v10**、应用增量迁移。负责人随后明确“付费和额度不是阻塞项，实现目标优先”，因此内部查询不再要求预存酒店资料/资格/积分代码：FlyBest、LiteAPI、Directrate 已启用并设为默认参与，Directrate 自动解析酒店代码。FlyBest 查价现在按负责人提供的 MUSE 流程实现：SVAMI/MyTour `find_hotel` 查 Sabre 代码（重试、中英文/加城市名变体）→ FlyBest 直达 `sabre_hotel_rates_coded` → 逐条解析权益价/公开价、餐食、取消、税费、佣金；不再使用城市搜索 `sabre_hotel_search`（详见第 10.4 节）。客户视图仍保留 FlyBest 权益资格确认与 Directrate 完全隐藏。**根本的“模型多轮直接调度各渠道 MCP”仍未实现，见第 10.2 节末段。**
 > 工作目录为 `E:\hotelmanage-ui`；`round8-integration` 已合入 `main`，原 `round8-ui` 与 `round8-pricing` 分支保留不动。
 
 ## 1. 集成分支与提交
@@ -12,7 +12,7 @@
 - 合入：`round8-pricing@c662ed4`（含后端实现、分身自审修复 `e07b9e5` 和服务端交接文档）。
 - 合并提交：`6c9123f` `merge: combine round8 backend and UI for integration`（无冲突）。
 - 本集成交接文档与后续协议适配的提交：`fix: integrate round8 UI with updated backend contract`（在 `round8-integration` 上）。
-- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**2027-01-01 已部署线上 `ai-accounting` v70、`admin-travel-channels` v10 并应用增量迁移；11 条既有酒店资料保留，除广州瑰丽权益资格改为 `confirmed` 外其余资格仍为 `unknown`；FlyBest/LiteAPI/Directrate 已启用并设为默认参与，其余渠道行和授权未批量改动。内部查询的资格/代码/资料门槛已按负责人要求移除（详见第 10 节）。当前 `main` 最新提交为 `c3cb46e`，Pages 已发布最新前端（站点 `app.js` 的 `Last-Modified` 为 2026-12-31 17:58:09 UTC，包含方案名显示和 SVAMI/MyTour 渠道名映射）。**
+- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**2027-01-01 已部署线上 `ai-accounting` v71、`admin-travel-channels` v10 并应用增量迁移；11 条既有酒店资料保留，除广州瑰丽权益资格改为 `confirmed` 外其余资格仍为 `unknown`；FlyBest/LiteAPI/Directrate 已启用并设为默认参与，其余渠道行和授权未批量改动。内部查询的资格/代码/资料门槛已按负责人要求移除（详见第 10 节）。当前 `main` 最新提交为 `82f232d`，Pages 已发布最新前端（站点 `app.js` 的 `Last-Modified` 为 2026-12-31 17:58:09 UTC，包含方案名显示和 SVAMI/MyTour 渠道名映射）。**
 - `round8-integration` 基于 `round8-ui`，因此包含完整 UI 改动与所有服务端改动；两个原分支没有删除或改写。
 
 ## 2. 合并后补充的后端契约适配
@@ -188,6 +188,7 @@ $env:ROUND8_BRANCH = 'round8-integration'
 - `5e22fb1` `fix: reject same-city SVAMI near matches for FlyBest`：SVAMI 对“中文名+城市”会返回同城酒店列表，旧 0.85 分把“Four Seasons Hotel Guangzhou”误当作广州粤海喜来登的代码；FlyBest 查号门槛提到 0.9，四季不再被匹配。
 - `a796a85` `fix: show SVAMI/MyTour instead of internal identity label`：内部摘要/失败行把重复的“酒店身份渠道”映射为 `SVAMI/MyTour`。
 - `c3cb46e` `feat: apply 9% commission to full-prepayment FlyBest quotes`：订单草稿和文字摘要路径也按同一“全款 9%、其余 8%”规则估算佣金。
+- `82f232d` `fix: ignore advisor commissions in all FlyBest formats`：结构化 JSON 返回中的 `commission` 字段也一律不引用（不只文本路径），FlyBest 只使用系统按税前基数计算的 8%/9% 预估；相关旧测试改为断言顾问佣金被忽略。
 
 ### 10.2 现在的规则
 
@@ -203,8 +204,8 @@ $env:ROUND8_BRANCH = 'round8-integration'
 
 ### 10.3 验证与生产状态
 
-- Node 全套：**72/72 通过**（最终日志 `muse-unit-final.log`）；`tsconfig.round7.json`、`tsconfig.round6.json` 两套 typecheck 均 exit 0；Round 8 浏览器回归通过（`muse-browser-round8-final.log`）；Round 7 浏览器回归通过（`muse-browser-round7-final.log`）。新增 `tests/round9-flybest-muse-regression.mjs`：MUSE 查号重试/变体、拒绝四季误配、权益价/公开价分类、双早/取消/床型、日本 ÷1.265、8%/9% 佣金、隐藏会员不可订行、客户视图不包装公开价。
-- 生产函数：`ai-accounting` **v70**（2026-12-31 17:57:18 UTC），`admin-travel-channels` **v10**（2026-12-31 17:50:32 UTC）；当前 main 已推送 `c3cb46e`，Pages 已发布最新前端（`app.js` 的 `Last-Modified` 2026-12-31 17:58:09 UTC，`round8-quote-ui.js` 含 `ratePlanName` 显示，`app.js` 含 `SVAMI/MyTour` 映射）。
+- Node 全套：**72/72 通过**（最终日志 `muse-unit-final-6.log`；中途一次并发运行出现过与本次改动无关的 LiteAPI 混合币种断言瞬时失败，单独复跑及最终全量均通过）；`tsconfig.round7.json`、`tsconfig.round6.json` 两套 typecheck 均 exit 0；Round 8 浏览器回归通过（`muse-browser-round8-final.log`）；Round 7 浏览器回归通过（`muse-browser-round7-final.log`）。新增 `tests/round9-flybest-muse-regression.mjs`：MUSE 查号重试/变体、拒绝四季误配、权益价/公开价分类、双早/取消/床型、日本 ÷1.265、8%/9% 佣金、隐藏会员不可订行、客户视图不包装公开价、结构化返回的顾问佣金也被忽略。
+- 生产函数：`ai-accounting` **v71**（2026-12-31 18:00:45 UTC），`admin-travel-channels` **v10**（2026-12-31 17:50:32 UTC）；当前 main 已推送 `82f232d`，Pages 已发布最新前端（`app.js` 的 `Last-Modified` 2026-12-31 17:58:09 UTC，`round8-quote-ui.js` 含 `ratePlanName` 显示，`app.js` 含 `SVAMI/MyTour` 映射）。
 - 渠道开关（`travel_channel_settings`）：`flybest`、`liteapi`、`directrate` 为 `preference_configured=true, enabled=true, is_default=true`；`rollinggo/trivago/skiplagged/mytour` 仍未保存偏好，按服务端默认启用/参与；`ctrip` 未启用。
 - 酒店资料：广州瑰丽两条重复资料 `perks_eligibility=confirmed`、`eligibility_verified_at=2026-12-31 15:20:27.393931 UTC`，`points_eligibility=unknown`；其他酒店资格仍为 `unknown`，未批量修改。
 - **真实浏览器实测（Edge，负责人真实账号，北京时间 2027-01-01）**：
@@ -231,7 +232,7 @@ $env:ROUND8_BRANCH = 'round8-integration'
    - 权益：解析 `✨partner benefits` 与 `✅ included`，把双早、消费额度、延迟退房、升级、欢迎礼遇、WiFi 等逐条放入权益列；`WHAT'S INCLUDED` 这类标题不作为权益；权益未查询/未列明单独标注。
    - 取消：`cancel_now=free until …` → 可免费取消并给出截止时间；`no free cancellation now` / 罚金明确 `NON-REFUNDABLE` → 不可退款；`cancel 14 days before arrival` 这类没有具体截止时刻的保留原文并标“是否免费待核”；没写就标“取消条款未注明”，不猜。
    - 餐食：从 `meal Breakfast` 与权益原文识别早餐人数；`INCLUDES BREAKFAST FOR UP TO TWO REGISTERED GUESTS`、`DAILY FULL ENGLISH BREAKFAST FOR TWO` 等解析为双早，`meal Breakfast` 但没有人数时只写“含早餐”，不硬算双早。
-   - 佣金：**不引用 FlyBest 返回的供应商佣金字段**。游虾预计佣金由服务端按税前基础房费重算：担保/未全款默认 8%；供应商原文 `charge_at_booking` 金额等于含税总价（预订时付清全款）时 9%。税前基数：日本按含税总价 ÷ 1.265；其他地区优先用 `tax breakdown` 的税费与 `(already in the total … fees)` 的服务费从总价中拆出；缺税费构成时不出金额，只显示“按税前房费 × 8%/9% 预估，待核税前房费”，不用含税总价直接乘。订单草稿/文字摘要路径同步支持“全款 9%”。
+   - 佣金：**不引用 FlyBest 返回的供应商佣金字段（文本和结构化 JSON 都忽略）**。游虾预计佣金由服务端按税前基础房费重算：担保/未全款默认 8%；供应商原文 `charge_at_booking` 金额等于含税总价（预订时付清全款）时 9%。税前基数：日本按含税总价 ÷ 1.265；其他地区优先用 `tax breakdown` 的税费与 `(already in the total … fees)` 的服务费从总价中拆出；缺税费构成时不出金额，只显示“按税前房费 × 8%/9% 预估，待核税前房费”，不用含税总价直接乘。订单草稿/文字摘要路径同步支持“全款 9%”。
 4. **兜底**：SVAMI 查不到代码时返回 `not_found` 并说明已重试、已尝试中英文/加城市名，**不调用城市搜索、不猜代码、不拿别的酒店代替**；FlyBest 返回 0 条、只有会员专属行或全部不可订时如实说明。没有 `[N] 计划名` 块的纯文字返回仍保留 `reference_text` 兜底，不硬猜结构化价格。只有公开价时内部仍展示为公开价，模型被明确要求写“无权益价/仅公开价”；客户视图的 FlyBest 只允许 `price_kind=perks` 的权益价进入，公开价不会被包装成“高端权益价”。
 
 ## 11. 相关文档
