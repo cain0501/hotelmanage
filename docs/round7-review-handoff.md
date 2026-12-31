@@ -10,14 +10,15 @@
 - 初版实现：`244cd06 feat: integrate Muse travel channels and admin manager`
 - 第一次返工实现：`c192c47 fix: apply round7 rework pricing, permissions and channel safety`
 - 第一次返工交接 docs 提交：`78fc861 docs: update round7 rework review handoff and verification notes`
-- **第二次返工实现提交：`60c2fe8a2d2c6b411b9c709795677cd8477b62fe`**（代码、测试、迁移、接入说明、README、评估文档、第二/第一次返工单副本都在此提交；短 hash `60c2fe8`）
-- 本交接单本身是 `60c2fe8` 之后的 docs-only 提交；第二次返工代码审核以 **`78fc861..60c2fe8`** 的 diff 为准，回归基线仍看 `5b9f044..60c2fe8`。
+- **第二次返工主体实现提交：`60c2fe8a2d2c6b411b9c709795677cd8477b62fe`**（代码、测试、迁移、接入说明、README、评估文档、第二/第一次返工单副本都在此提交；短 hash `60c2fe8`）。
+- **历史展示补强提交：`7e22343513a96caa6ecc4481fea38fa9249d8cc1`**（旧 customer-safe 卡片在客户端显示前也清理房型/床型/餐食/取消/权益/价格说明；短 hash `7e22343`）。两次提交同属本轮实现。
+- 本交接单本身是 `7e22343` 之后的 docs-only 提交；第二次返工代码审核以 **`78fc861..7e22343`** 的 diff 为准，回归基线仍看 `5b9f044..7e22343`。
 - **本地分支尚未 push，也没有部署、没有合并 main、没有修改生产权限、没有调用付费接口。**
 - 独立酒店比价中心留到下一阶段，本次未实现；工作区另有一份未跟踪的下一阶段需求记录 `docs/next-stage-hotel-comparison.md`，未纳入本轮提交。
 
 建议给 Codex 的审核指令：
 
-> 请独立复审 `round7-channels` 分支的第七轮第二次返工（`78fc861..60c2fe8`，回归看 `5b9f044..60c2fe8`）。先读 `docs/round7-rework-02.md`、`docs/round7-rework-01.md` 与实际 diff，不要先接受作者结论。重点核对：对客渠道名称与价格是否只在服务端映射一次、重开/复制/导出是否不二次加价；Directrate 对普通用户是否在服务端和客户端都完全隐藏、内部员工/管理员积分是否仍可见；FlyBest 对客房型/餐食/床型/权益/取消文本是否清理且内部佣金保留；FlyBest 权益是否进入员工 `customer_quotes` 和报价预览/复制/导出/图片；儿童是否在 MyTour/OAuth 前被阻止；数据库 FlyBest OAuth 是否真正参与 AI 工具可用性且保持懒刷新；`preference_configured` 是否真的区分“未设置/明确关闭”且遥测首次写入不改变偏好；迁移是否只清理非空旅行结果或实际旅行工具记录，普通会话摘要/metadata 是否保留；测试是否经过真实 handler、PGlite 真 SQL、浏览器行为路径。区分“本地模拟通过”与“真实 OAuth/供应商/模型未联调”。
+> 请独立复审 `round7-channels` 分支的第七轮第二次返工（`78fc861..7e22343`，回归看 `5b9f044..7e22343`）。先读 `docs/round7-rework-02.md`、`docs/round7-rework-01.md` 与实际 diff，不要先接受作者结论。重点核对：对客渠道名称与价格是否只在服务端映射一次、重开/复制/导出是否不二次加价；Directrate 对普通用户是否在服务端和客户端都完全隐藏、内部员工/管理员积分是否仍可见；FlyBest 对客房型/餐食/床型/权益/取消文本是否清理且内部佣金保留；旧 customer-safe 历史卡片是否也清理文本；FlyBest 权益是否进入员工 `customer_quotes` 和报价预览/复制/导出/图片；儿童是否在 MyTour/OAuth 前被阻止；数据库 FlyBest OAuth 是否真正参与 AI 工具可用性且保持懒刷新；`preference_configured` 是否真的区分“未设置/明确关闭”且遥测首次写入不改变偏好；迁移是否只清理非空旅行结果或实际旅行工具记录，普通会话摘要/metadata 是否保留；测试是否经过真实 handler、PGlite 真 SQL、浏览器行为路径。区分“本地模拟通过”与“真实 OAuth/供应商/模型未联调”。
 
 ## 1. 第二次返工单逐项完成情况
 
@@ -36,7 +37,7 @@
 | Skiplagged / Kiwi / Viator | 公开住宿价渠道二 / 机票渠道 / 活动渠道（沿用） | 未提及，沿用各自既有规则（Skiplagged/机票零加价，Viator +7%） | 映射保留旧中性名称 |
 
 - 内部 `channel_id` 和内部标签不变；管理员/员工内部仍能看真实渠道、原价、佣金、积分和估值。普通用户 `rows[].offers[]`、结果和 `customer_quotes` 使用公开名称；内部多源结果里的 `customer_quotes`（员工/管理员生成对客报价）也使用公开名称和对客价，不携带佣金/积分。
-- 覆盖旧道旅单渠道历史入口（`channel_label` 对客为奢隐，内部为奢隐主渠道）、多渠道 rows / 表格 / 可比组 / `customer_quotes`、AI 回复 prompt、卡片和历史回放；原本不显示来源的材料没有新增来源。`public/travel-channels.js` 只对 `customer_pricing===true` 做显示名归一化；`public/app.js` 对客户报价视图的房型/餐食/取消/权益再做一次安全清理。
+- 覆盖旧道旅单渠道历史入口（`channel_label` 对客为奢隐，内部为奢隐主渠道）、多渠道 rows / 表格 / 可比组 / `customer_quotes`、AI 回复 prompt、卡片和历史回放；原本不显示来源的材料没有新增来源。`public/travel-channels.js` 只对 `customer_pricing===true` 做显示名归一化和 Directrate 过滤，并对旧卡片 offer 的房型/床型/餐食/取消/权益/价格说明做同口径文本清理；`public/app.js` 对客户报价视图的房型/餐食/取消/权益再做一次安全清理。
 - 普通用户模型与响应不夹带内部标识：`customerTravelToolDefinition` 去掉内部 channels enum、内部映射说明、Directrate 专用字段和积分描述；`customerTravelToolArguments` 在客户视图回显/写入历史前把内部渠道值转为对客名、丢弃 Directrate/辅助渠道请求；下一轮模型历史中的 assistant tool-call 参数也做相同清洗。模型工具结果来自服务端客户白名单，已无 `channel_id`。
 - 同一报价对象重开/再次复制/再次导出保持 3000/1070 等锁定对客总价；锁价方案只读 `customer_total_price`，不在前端或读取时再次计算。回归 `tests/round7-rework-customer-labels-regression.mjs`、PGlite/浏览器报价测试均覆盖。
 - **角色验收**：`tests/round7-rework-customer-labels-regression.mjs` 覆盖普通用户、员工内部、管理员内部及员工/管理员生成对客报价；默认查询、点名查询、全部渠道、无结果状态；`tests/round6-agent-tool-loop-regression.mjs` 另外用真实 AI handler 对 staff/admin 内部 Directrate 积分和普通用户完全隐藏/强制调用拒绝做请求级验证。管理员/员工内部均可看 Directrate 积分；所有客户材料中 Directrate 不出现。
@@ -49,7 +50,7 @@
 - FlyBest 适配器不再把 `rateName` 回退成对客房型：`roomName` 与内部专用 `ratePlanName` 分开保存；内部展示允许回退到 `rate_plan_name`，对客房型绝不使用套餐名。
 - 回归夹具：`tests/round7-rework-pricing-isolation-regression.mjs` 的 FlyBest 响应使用 `Deluxe Room - Commission 10%`、房费 3,000、佣金 300、结构化比例 10%、权益 `USD 100 酒店消费额度`、餐食/床型/取消带佣金或供应商品牌文本；验证适配器原始结果 → 普通用户 `rows[].offers[].room_name` 安全占位、员工 `customer_quotes[].room_name` 安全占位、房价仍 3000、内部佣金仍 300、对客权益保留、所有佣金/比例/品牌文本不进入对客结果。
 - 普通账号模型输入/响应/工具历史：真实 handler 测试验证模型工具结果不含 `commission`/佣金/`FlyBest`/房型原文/10%，工具历史脱敏记录也不含这些文本；SQL 触发器仍负责数据库历史。员工客户报价预览/复制/导出/图片由第 1.7 项浏览器测试覆盖。
-- 说明：旧的对客安全历史若来自本次修复之前，可能已保存过不安全房型/权益文本；`public/app.js` 在客户报价预览中再次做同口径清理，`travel-channels.js` 在历史卡片显示前归一化。新结果已在服务端清理。
+- 说明：旧的对客安全历史若来自本次修复之前，可能已保存过不安全房型/权益文本；`public/app.js` 在客户报价预览中再次做同口径清理，`travel-channels.js` 在历史卡片显示前也做同口径清理（`7e22343`）。新结果已在服务端清理；已持久化的旧原始 metadata 仍可能需要备份后数据清理/重新查询，不能用客户端显示清理替代数据库处置。
 
 ### 1.3 P1 首次查询后渠道自动停用（未设置 vs 明确关闭）
 
@@ -92,7 +93,7 @@
 - 更新 `docs/round7-travel-channel-integration.md`、`README.md`、`TRAVEL-PROVIDER-EVALUATION.md` 与本交接单；`docs/round7-rework-02.md` 与用户更新的 `docs/round7-rework-01.md` 已纳入实现提交。
 - 第一次返工的全部安全断言（凭据不外发、错误脱敏、沙盒、白名单、角色权限、OAuth 版本、停用/外呼 0、历史脱敏等）保留并继续通过。
 
-## 2. 主要修改位置（`60c2fe8`）
+## 2. 主要修改位置（`60c2fe8` + `7e22343`）
 
 - `supabase/functions/ai-accounting/travel-pricing.ts`：客户渠道名称映射、Directrate 隐藏、对客文本统一判定与清理。
 - `supabase/functions/ai-accounting/travel-comparison.ts`：客户/内部标签映射、客户 offer 文本清理与权益、客户报价 perks、FlyBest 儿童前置拦截、LiteAPI 净价与客户渠道选择过滤。
@@ -102,7 +103,7 @@
 - `supabase/migrations/20261231100000_travel_channel_management.sql`：`preference_configured` 列与升级回填、历史非空结果/真实旅行工具条件、摘要清理范围、幂等重跑。
 - `supabase/functions/ai-accounting/index.ts`：数据库 OAuth 状态进入工具可用性、客户工具 schema 去内部标识、客户工具参数/模型历史归一化；旧 RollingGo 单渠道对客标签。
 - `public/app.js`：普通回答不写空 `travel_results`、报价权益行与预览/复制/导出/图片、报价视图客户文本二次清理。
-- `public/travel-channels.js`：客户/旧历史渠道显示名归一化、Directrate 行/可比组过滤、保留内部视图。
+- `public/travel-channels.js`：客户/旧历史渠道显示名归一化、旧卡片对客文本清理、Directrate 行/可比组过滤、保留内部视图。
 - 测试/脚本：`tests/round7-rework-customer-labels-regression.mjs`（新增）、`tests/round7-rework-preferences-migration-regression.mjs`（新增）、`tests/round7-rework-pricing-isolation-regression.mjs`、`tests/round6-agent-tool-loop-regression.mjs`、`scripts/check-round7-channel-sql.mjs`、`scripts/check-round7-browser.mjs`、`scripts/check-round6-rework-critical.mjs` 及其他 fixture/旧断言更新。
 
 ## 3. 验证记录（最终日志均在仓库外，独立复跑）
@@ -115,7 +116,7 @@
 - **四组隔离 SQL 全部通过**：`rework02-check-reconcile-sql.log`、`rework02-check-round2-sql.log`、`rework02-check-round3-audit-sql.log`、`rework02-check-round7-channel-sql.log`；验证 RLS/令牌权限、OAuth 版本列、`enabled/is_default/preference_configured` 默认 false、管理员旧偏好回填、查询遥测、历史脱敏/旧数据重写、缺键/空数组/普通会话保留、真实旅行工具记录清理与迁移重跑。
 - **类型检查**：`tsc -p tsconfig.round6.json`、`tsc -p tsconfig.round7.json`、Edge Deno shim 类型检查全部 exit 0（`rework02-typecheck-*.log`）；入口/处理器语法检查通过。
 - **浏览器模拟（Edge headless）**：
-  - 第七轮专用：`node scripts/check-round7-browser.mjs` 通过（`rework02-browser-round7.log`）；包括管理面板、11 渠道、四状态、保存/测试/授权、客户/旧历史名称归一化、Directrate 隐藏、可比组过滤和卡片布局。
+  - 第七轮专用：`node scripts/check-round7-browser.mjs` 通过（`rework02-browser-round7.log`）；包括管理面板、11 渠道、四状态、保存/测试/授权、客户/旧历史名称归一化、旧卡片佣金/品牌文本清理与安全占位、Directrate 隐藏、可比组过滤和卡片布局。
   - 原有全量 E2E：`node scripts/check-round2-browser.mjs` 通过（`rework02-browser-existing.log`）；新增 FlyBest 客户报价预览/复制/导出/图片与重开不二次加价断言，原有订单/导入/账号/AI 草稿/权限路径继续通过。
 - `git diff --check`：通过。
 - **第二次返工没有执行真实 OAuth、真实供应商或真实模型联调；没有调用付费渠道。** 第一次返工留存的免 Key 公共只读记录（`rework-live-adapter-check.json/.log`）不是第二次返工新增证据，也不能代替真实 OAuth/权益字段/付费渠道/真实模型的部署后验证。
