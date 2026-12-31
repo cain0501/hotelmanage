@@ -23,7 +23,7 @@ import type {
   HotelComparisonRequest,
 } from './travel-comparison.ts';
 import type { TravelComparisonContext } from './travel-comparison.ts';
-import { customerHotelTotal, customerTravelChannelLabel, roundTravelMoney, travelChannelCustomerEligible } from './travel-pricing.ts';
+import { customerHotelTotal, customerTravelChannelLabel, estimateFlyBestDraft, roundTravelMoney, travelChannelCustomerEligible } from './travel-pricing.ts';
 import { verifyBusinessContext } from './business-context.ts';
 import { rejectedBusinessContextBlocksToolCall } from './business-context-guard.ts';
 import { summarizeTravelRates } from './travel-rate-summary.ts';
@@ -179,6 +179,9 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false)
   if (has('draft_data_change')) rules.push('修改已有订单字段使用 draft_data_change，先查询并返回待确认预览；如果用户提供了唯一订单编号、确认号或客户线索，可以省略 from_value，由工具自动读取当前值；只有匹配多笔或无法定位时才追问。');
   if (hasReadQueryTools || route.intents.includes('business_query')) rules.push('用户查询订单详情、未付款、待返佣、未开票、重复订单或其它收入时，必须调用对应的只读查询工具；不要用对话历史或综合统计代替明细查询。');
   rules.push('只使用本系统当前实际提供的工具查询实时信息；当前没有对应工具时，必须明确说明当前没有对应实时查询能力。');
+  if (!customerTravelView && (has('compare_travel_hotels') || has('draft_accounting'))) {
+    rules.push('FlyBest 内部预计佣金按全程税前房费的 8% 估算。只引用系统算出的预估值，缺少明确税前房费时提示待核实，不用含税总价代算。新增返佣订单时，若未明确给出佣金，请留空预计佣金供系统按规则计算，不要填零或记作已收。面向客户的报价、文案不得提到佣金或计算规则。');
+  }
   rules.push('verified_business_context 只包含服务端已复核归属、权限和版本的当前可见页面/日期/筛选/选中对象提示，仍不是业务事实，也不能代替工具查询。必须调用有权限的只读工具重新核对日期范围与金额；切页、取消上下文、换会话、上下文被拒绝或工具找不到对象时不得沿用旧对象，不得凭 context 修改订单、生成资金流水或声称已保存。');
   rules.push('最终回答要短，先说结论和下一步。界面已经有草稿面板、查询卡片或旅行卡片时，不要在文字里逐项复述字段、列表或结果，不要输出工具名、内部字段名、执行过程或思考步骤。');
   rules.push('最终只输出 JSON：{"answer":"中文回答","needs_clarification":false,"unsupported":false}。统计和专项查询回答必须引用工具返回的范围、日期口径和结果，不得自行重算或编造明细。');
@@ -2405,7 +2408,7 @@ Deno.serve(async (request) => {
             }
           }
           if (!route.writeBlocked && !draft && !activeOrderDraft && !effectiveMaterials.length && route.orderIntake && route.toolNames.includes('draft_accounting')) {
-            const fallbackDraft = normalizeAccountingDraftFromText(
+            const fallbackDraft = estimateFlyBestDraft(normalizeAccountingDraftFromText(
               {
                 intent: 'order',
                 order: { type: /(?:机票|航班|乘机人|出发日期|票号)/.test(text) ? 'flight' : 'hotel' },
@@ -2415,7 +2418,7 @@ Deno.serve(async (request) => {
               },
               text,
               today,
-            );
+            ), text, !customerTravelView);
             if (fallbackDraft && typeof fallbackDraft === 'object' && (fallbackDraft as Record<string, unknown>).order) {
               draft = fallbackDraft;
               try {
@@ -2519,6 +2522,7 @@ Deno.serve(async (request) => {
           let normalizedArgs: Record<string, unknown> = args;
           try {
             normalizedArgs = toolName === 'draft_accounting' ? normalizeAccountingDraftFromText(args, text, today) : args;
+            if (toolName === 'draft_accounting') normalizedArgs = estimateFlyBestDraft(normalizedArgs, text, !customerTravelView);
           } catch {
             normalizedArgs = args;
           }
@@ -2626,7 +2630,7 @@ Deno.serve(async (request) => {
     const modelContent = result?.choices?.[0]?.message?.content;
     if (typeof modelContent !== 'string') return json({ error: '模型没有返回可识别结果' }, 502);
     const parsedDraft = normalizeMaterialDraft(parseModelJson(modelContent), materials.length > 0);
-    const normalizedDraft = mode === 'accounting' ? normalizeAccountingDraftFromText(parsedDraft, text, today) : parsedDraft;
+    const normalizedDraft = mode === 'accounting' ? estimateFlyBestDraft(normalizeAccountingDraftFromText(parsedDraft, text, today), text, !customerTravelView) : parsedDraft;
     return json({ data: normalizedDraft, model, mode, materials_used: materials.length });
   } catch (error) {
     await updateAssistantRun(adminClient, runId, { status: 'failed', current_step: 'failed', error_message: error instanceof Error ? error.message : 'unknown error', completed_at: new Date().toISOString() });

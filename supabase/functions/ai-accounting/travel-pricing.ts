@@ -16,6 +16,46 @@ import type { TravelChannelKind } from './travel-channels.ts';
 import type { TravelOfferPriceBasis } from './travel-adapter-common.ts';
 
 export type TravelPricingAudience = 'internal' | 'customer';
+
+/** Internal only. Never substitute GMV or a tax-inclusive stay total. */
+export function flyBestEstimate(base?: number, currency?: string) {
+  const rate = 8;
+  if (base === undefined || !Number.isFinite(base) || base <= 0 || !currency || !/^[A-Z]{3}$/.test(currency)) {
+    return { commission_estimate_percent: rate };
+  }
+  return { commission_estimate_percent: rate, commission_pretax_total: base,
+    commission_estimate: roundTravelMoney(base * rate / 100), commission_estimate_currency: currency };
+}
+
+// Only explicit, single, whole-stay room subtotals. Never pick a price
+// from a list of alternatives, a nightly amount, or ambiguous currency symbols.
+export function flyBestTextBase(text: string) {
+  const label = /(?:全程税前(?:基础)?房费|税前(?:基础)?房费(?:合计|总额|总计)|(?:pre[- ]?tax room total|room total before tax(?:es)?))/gi;
+  if ((text.match(label) || []).length !== 1) return;
+  const line = text.split(/\r?\n/).map(s => s.trim().replace(/\*\*/g, '')).find(s => s.search(label) === 0);
+  if (!line) return;
+  const value = line.replace(label, '').trim().replace(/^[:：]\s*/, '')
+    .replace(/^([\d,.]+)\s*(?:元|人民币)$/,'CNY $1')
+    .replace(/^([\d,.]+)\s*(CNY|RMB|USD|EUR|GBP|HKD|JPY|SGD|THB)$/i,'$2 $1');
+  const match = value.match(/^(CNY|RMB|人民币|USD|EUR|GBP|HKD|JPY|SGD|THB)\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)$/i);
+  if (!match) return;
+  return { amount:Number(match[2].replace(/,/g,'')), currency:match[1].toUpperCase().replace(/^(RMB|人民币)$/, 'CNY') };
+}
+
+export function estimateFlyBestDraft(draft: Record<string, unknown>, text: string, internal: boolean) {
+  if (!internal || draft.intent !== 'order' || !draft.order || typeof draft.order !== 'object') return draft;
+  const order = draft.order as Record<string, unknown>;
+  if (order.type !== 'hotel' || order.settlement_mode !== 'guest_pay_commission' ||
+      !/^(?:返佣平台|佣金平台|供应商|渠道|预订平台)\s*[:：]\s*flybest\s*$/im.test(text) ||
+      (order.commission_platform && !/^flybest$/i.test(String(order.commission_platform))) ||
+      order.commission_expected != null || order.commission != null || /(?:佣金|返佣)(?:比例|金额|率)|预计佣金|无佣金|不返佣/.test(text)) return draft;
+  const base = flyBestTextBase(text);
+  if (!base || base.currency !== 'CNY') return draft;
+  const expected = flyBestEstimate(base.amount, base.currency).commission_estimate;
+  if (!expected) return draft;
+  return { ...draft, order:{ ...order, commission_expected:expected, commission_platform:'FlyBest' },
+    notes:[...(Array.isArray(draft.notes) ? draft.notes : []), '预计佣金按税前房费 ' + base.amount + ' 元 × 8% 估算，待核对。'] };
+}
 export type TravelCustomerPricingMode = 'same' | 'markup' | 'net_markup' | 'excluded';
 
 export type TravelPricingRule = {

@@ -432,7 +432,8 @@
       const money=(v,c)=>esc(c||'币种未明')+' '+esc(v);
       for(const o of offers){
         const parts=[];
-        if(o.sandbox)parts.push('沙盒测试价');
+        if(o.sandbox)parts.push('沙盒数据');
+        if(id==='liteapi'&&o.total==null)parts.push('未核实净价');
         if(o.summary)parts.push('返回文字摘要');
         if(o.nightly!=null)parts.push(money(o.nightly,o.currency)+'/晚');
         if(o.total!=null)parts.push((o.estimated?'估算总价 ':'总价 ')+money(o.total,o.currency));
@@ -443,7 +444,7 @@
         if(id==='flybest'){
           if(o.commission!=null)parts.push('佣金 '+money(o.commission,o.commissionCurrency));
           if(o.rate!=null)parts.push('佣金率 '+esc(o.rate)+'%');
-          if(o.commission==null&&o.rate==null)parts.push('无可核实佣金');
+          if(o.estimateRate!=null)parts.push(esc(estimateNote(o.estimateRate,o.estimate,o.base,o.estimateCurrency)));
         }
         lines.push(parts.join(' · ')||'未识别价格');
       }
@@ -736,23 +737,27 @@
       parts.push(offer.net_known===true&&typeof offer.net_total==='number'?`净价成本 ${formatMoney(offer.net_total,offer.currency)}`:'净价待核，未推算对客价');
       parts.push('净价采购');
     }else if(offer.price_basis==='perks_rate'){
-      parts.push(offer.commission_known===false?'佣金未提供':typeof offer.commission_amount==='number'?`佣金 ${commissionMoney(offer.commission_amount,offer.commission_currency)}`:typeof offer.commission_rate_percent==='number'?`佣金比例 ${offer.commission_rate_percent}%${offer.commission_basis?`（基数：${offer.commission_basis}）`:''}`:'佣金未提供');
       parts.push('权益价');
     }else if(offer.price_basis==='points_award')parts.push('积分估值，仅内部参考');
     else if(offer.price_basis==='natural_language_reference')parts.push('自然语言参考摘要');
     return parts.join(' · ');
   }
+  function estimateNote(rate,amount,base,currency){
+    return typeof amount==='number'
+      ?`预估 ${commissionMoney(amount,currency)}（税前房费 ${commissionMoney(base,currency)} × ${rate}%）`
+      :`按税前房费 × ${rate}% 预估，待核税前房费`;
+  }
   function commissionCell(row,offer){
     if(row.channel_id==='liteapi')return '不适用（净价采购）';
     if(row.channel_id==='flybest'){
-      if(offer.commission_known===false)return '佣金未提供';
       if(offer.commission_known===true&&typeof offer.commission_amount==='number')return commissionMoney(offer.commission_amount,offer.commission_currency);
-      if(typeof offer.commission_rate_percent==='number')return `比例 ${offer.commission_rate_percent}%${offer.commission_basis?`（${offer.commission_basis}）`:''}`;
+      if(typeof offer.commission_rate_percent==='number')return `比例 ${offer.commission_rate_percent}%`;
+      if(offer.commission_estimate_percent!=null)return estimateNote(offer.commission_estimate_percent,offer.commission_estimate,offer.commission_pretax_total,offer.commission_estimate_currency);
       return '佣金未提供';
     }
     return '未知（未配置规则）';
   }
-  function offerOptionHtml(offer){
+  function offerOptionHtml(offer,internalRow){
     const price=offer.price_kind==='points'
       ? `${formatNumber(offer.points_per_night)} 分/晚`
       : offer.price_kind==='reference_text'
@@ -762,6 +767,7 @@
           : '待核价';
     const lines=[
       offer.room_name||'方案',
+      internalRow?.channel_id==='flybest'?'预计佣金 '+commissionCell(internalRow,offer):'',
       offer.bed_type?`床型 ${offer.bed_type}`:'',
       offer.meal_plan||'',
       offer.cancel_policy||'',
@@ -812,7 +818,7 @@
       const primary=offers[0];
       if(primary.reference_text)references.push({label:row.channel_label,text:primary.reference_text});
       const extras=offers.slice(1);
-      const details=extras.length?`<details class="travel-compare-details"><summary>查看其余 ${extras.length} 个方案</summary><div class="travel-compare-options">${extras.map(offerOptionHtml).join('')}</div></details>`:'';
+      const details=extras.length?`<details class="travel-compare-details"><summary>查看其余 ${extras.length} 个方案</summary><div class="travel-compare-options">${extras.map(o=>offerOptionHtml(o,customerView?null:row)).join('')}</div></details>`:'';
       const sandbox=primary.is_sandbox?'沙盒价格，不承诺真实可订':'';
       const pricingNote=customerView?'':offerPricingNote(primary);
       const allRoomsNote=!customerView&&Number(query.rooms||1)>1&&typeof primary.price_all_rooms_night_price==='number'?`全部房间每晚 ${formatMoney(primary.price_all_rooms_night_price,primary.currency)}`:'';

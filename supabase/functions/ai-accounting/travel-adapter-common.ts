@@ -29,6 +29,8 @@ export type TravelOffer = {
   priceBasis?: TravelOfferPriceBasis;
   /** Explicit internal commission information. Unknown must never become zero. */
   commissionKnown?: boolean;
+  pretaxRoomTotal?: number;
+  pretaxCurrency?: string;
   commissionAmount?: number;
   commissionCurrency?: string;
   commissionRatePercent?: number;

@@ -76,6 +76,8 @@ export async function runTrial(id: string, sample: NonNullable<ReturnType<typeof
     nightly:numeric(o.price_per_night), points:numeric(o.points_total), nightlyPoints:numeric(o.points_per_night),
     copay:numeric(o.cash_copay), sandbox:o.is_sandbox === true, summary:o.price_kind === 'reference_text',
     ...(id === 'flybest' ? { commission:numeric(o.commission_amount), commissionCurrency:currency(o.commission_currency),
-      rate:numeric(o.commission_rate_percent) } : {}),
+      rate:numeric(o.commission_rate_percent), estimate:numeric(o.commission_estimate),
+      estimateRate:numeric(o.commission_estimate_percent), base:numeric(o.commission_pretax_total),
+      estimateCurrency:currency(o.commission_estimate_currency) } : {}),
   })) };
 }

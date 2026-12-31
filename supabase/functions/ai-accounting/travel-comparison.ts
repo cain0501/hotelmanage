@@ -38,6 +38,8 @@ import type {
 } from './travel-adapter-common.ts';
 import {
   customerActivityPrice,
+  flyBestEstimate,
+  flyBestTextBase,
   customerFlightPrice,
   customerHotelTotal,
   customerTravelChannelLabel,
@@ -177,6 +179,10 @@ export type ComparisonOffer = {
   price_note?: string;
   reference_text?: string;
   commission_known?: boolean;
+  commission_estimate_percent?: number;
+  commission_pretax_total?: number;
+  commission_estimate?: number;
+  commission_estimate_currency?: string;
   commission_amount?: number;
   commission_currency?: string;
   commission_rate_percent?: number;
@@ -694,6 +700,11 @@ export function buildInternalHotelOffer(
   label: string,
 ): ComparisonOffer | null {
   const basis = travelChannelInternalBasis(channelId, 'hotel');
+  const textBase = channelId === 'flybest' && offer.priceKind === 'reference_text'
+    ? flyBestTextBase(offer.referenceText || '') : undefined;
+  const estimate = channelId === 'flybest' && !offer.commissionKnown && offer.commissionRatePercent == null
+    ? flyBestEstimate(offer.pretaxRoomTotal ?? textBase?.amount, offer.pretaxCurrency ?? textBase?.currency)
+    : {};
   if (offer.priceKind === 'points') {
     return {
       price_kind: 'points',
@@ -719,6 +730,7 @@ export function buildInternalHotelOffer(
   if (offer.priceKind === 'reference_text') {
     return {
       price_kind: 'reference_text',
+      ...estimate,
       currency: offer.currency,
       price_basis: basis,
       room_name: offer.roomName,
@@ -762,6 +774,7 @@ export function buildInternalHotelOffer(
     inventory_remaining: offer.inventoryRemaining ?? null,
     is_on_request: offer.isOnRequest ?? null,
     is_sandbox: offer.isSandbox === true,
+    ...estimate,
     price_note: neutralizeOfferNote(offer, label),
     ...(offer.netTotalPrice !== undefined ? { net_total: offer.netTotalPrice } : {}),
     ...(offer.netKnown !== undefined ? { net_known: offer.netKnown } : {}),

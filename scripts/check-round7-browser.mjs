@@ -527,6 +527,13 @@ window.open=function(){return null;};
   await viewer.addStyleTag({ path: cssPath });
   await viewer.addScriptTag({ path: jsPath });
   const { hotel, flight, activity } = comparisonSamples();
+  const preview = await viewer.evaluate(h => {
+    const offer = {price_kind:'perks',price_basis:'perks_rate',currency:'CNY',total_price:3000,
+      commission_estimate:200,commission_estimate_percent:8,commission_pretax_total:2500,commission_estimate_currency:'CNY'};
+    h.rows = [{channel_id:'flybest',channel_label:'权益价渠道二',status:'ok',offers:[offer]}];
+    return window.renderAssistantTravelResults([h]);
+  },hotel);
+  assert.match(preview,/预估 ¥200.*税前房费 ¥2,500 × 8%/);
   const rendered = await viewer.evaluate(({ hotel, flight, activity }) => {
     const output = window.renderAssistantTravelResults([hotel, flight, activity]);
     document.getElementById('assistantHost').innerHTML = output;

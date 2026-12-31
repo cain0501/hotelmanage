@@ -1092,6 +1092,22 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
     : typeof freeCancel === 'boolean' ? freeCancel : null;
   const perks = flyBestPerks(record);
   const commission = flyBestCommission(record);
+  const bases = ['pretax_room_total','room_total_before_tax','total_before_tax','totalBeforeTax','pre_tax_total']
+    .filter(key => record[key] != null).map(key => {
+      const raw = record[key];
+      const value = isRecord(raw) ? raw.amount : raw;
+      const code = isRecord(raw) ? asString(raw.currency) || currencyRecord : currencyRecord;
+      if (typeof value === 'number') return {amount:value,currency:code};
+      const match = typeof value === 'string' && value.trim().match(/^(?:([A-Z]{3})\s*)?(\d+(?:\.\d{1,2})?)$/);
+      if (!match || (match[1] && code && match[1] !== code)) return {};
+      return {amount:Number(match[2]),currency:match[1] || code};
+    });
+  const base = bases[0];
+  const baseCurrency = base?.currency || currencyRecord;
+  const verifiedBase = base?.amount && base.amount > 0 && baseCurrency &&
+    (!currencyRecord || baseCurrency === currencyRecord) && (!currency || baseCurrency === currency) &&
+    (total === undefined || base.amount <= total) &&
+    bases.every(b => b.amount === base.amount && (b.currency || currencyRecord) === baseCurrency);
   const rawCancellation = cleanSupplierText(record.cancellation_policy ?? record.cancellationPolicy ?? record.cancel_policy ?? record.cancelPolicy, 200);
   const cancellationPolicy = rawCancellation && !/commission|佣金|返佣|抽成|净价|成本/i.test(rawCancellation)
     ? rawCancellation
@@ -1118,6 +1134,7 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
     hotelName,
     perks,
     commissionKnown: commission.known,
+    ...(verifiedBase ? { pretaxRoomTotal:base.amount, pretaxCurrency:baseCurrency } : {}),
     ...(commission.known && commission.amount !== undefined ? { commissionAmount: commission.amount } : {}),
     ...(commission.currency ? { commissionCurrency: commission.currency } : {}),
     ...(commission.ratePercent !== undefined ? { commissionRatePercent: commission.ratePercent } : {}),

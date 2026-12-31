@@ -11,6 +11,7 @@ import {
 } from '../supabase/functions/ai-accounting/travel-keyed-providers.ts';
 import {
   customerActivityPrice,
+  estimateFlyBestDraft,
   customerFlightPrice,
   customerHotelTotal,
   stayMoneyViews,
@@ -641,6 +642,42 @@ function assertCustomerWhitelist(offer) {
     hotelName: 'Rosewood Guangzhou', city: 'Guangzhou', checkIn: '2027-01-17', checkOut: '2027-01-19', adults: 2, currency: 'CNY',
   }, { accessToken: 'fly_test_token', fetchImpl: routerFetch([mytour, textCommission]) });
   assert.equal(textResult.offers[0].commissionKnown, false, 'commission in natural language must not be guessed');
+
+  const sample = async fields => {
+    const hotel = makeMcpServer({
+      url:'https://ai.flybest.org/mcp',
+      handlers:{sabre_hotel_rates_coded:()=>({rates:[{room_name:'Deluxe',total_price:3000,currency:'CNY',...fields}]})},
+    });
+    const response = await queryFlyBestHotel({
+      hotelName:'Rosewood Guangzhou',city:'Guangzhou',checkIn:'2027-01-17',checkOut:'2027-01-19',adults:2,currency:'CNY',
+    }, {accessToken:'fly_test_token',fetchImpl:routerFetch([mytour,hotel])});
+    const offer = response.offers[0];
+    assert.doesNotMatch(JSON.stringify(buildCustomerHotelOffer(offer,'flybest',2,1)), /commission|pretax|佣金/);
+    return buildInternalHotelOffer(offer,'flybest',2,1,'权益价');
+  };
+  const estimate = await sample({total_before_tax:2500});
+  assert.equal(estimate.commission_estimate,200);
+  assert.equal(estimate.commission_estimate_percent,8);
+  assert.equal(estimate.commission_estimate_currency,'CNY');
+  assert.equal(estimate.total_price,3000);
+  assert.equal(estimate.commission_known,false);
+  assert.equal((await sample({total_before_tax:2500,commission:0})).commission_estimate,undefined);
+  for(const fields of [{},{total_before_tax:'2500 per night'},{total_before_tax:3100},
+    {total_before_tax:{amount:2500,currency:'USD'}},{total_before_tax:2500,pre_tax_total:2400}]){
+    assert.equal((await sample(fields)).commission_estimate,undefined);
+  }
+  const summary = text => buildInternalHotelOffer({priceKind:'reference_text',referenceText:text},'flybest',2,1,'权益价');
+  assert.equal(summary('税前房费合计：USD 1,200.50\n含税总价：USD 1400').commission_estimate,96.04);
+  assert.equal(summary('税前房费合计：USD 200\n税前房费合计：USD 300').commission_estimate,undefined);
+  assert.equal(summary('含税总价：CNY 3000').commission_estimate,undefined);
+  const draft = {intent:'order',order:{type:'hotel',settlement_mode:'guest_pay_commission'}};
+  const text = '返佣平台：FlyBest\n全程税前房费：2500元\n含税总价：3000元';
+  const saved = estimateFlyBestDraft(draft,text,true);
+  assert.equal(saved.order.commission_expected,200);
+  assert.equal(saved.order.commission_received,undefined);
+  assert.equal(estimateFlyBestDraft(draft,text,false),draft);
+  assert.equal(estimateFlyBestDraft(draft,text.replace('2500元','USD 2500'),true),draft);
+  assert.equal(estimateFlyBestDraft(draft,text.replace('FlyBest','LiteAPI'),true),draft);
 }
 
 console.log('Round 7 rework pricing rules, total-authoritative amounts, hotel identity, customer whitelist, sandbox isolation and FlyBest commission tests passed');
