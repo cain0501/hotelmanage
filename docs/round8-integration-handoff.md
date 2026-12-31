@@ -90,7 +90,7 @@ $env:ROUND8_BRANCH = 'round8-integration'
 
 上线前仍需完成/确认：
 
-1. **生产使能配置（测试前置）**：前端与后端均已上线，但生产 `travel_channel_settings` 当前 9 个渠道全部 `enabled=false`、`is_default=false`；11 条 `hotel_profiles` 的新资格字段全部 `unknown`、酒店代码为空。管理员需在渠道管理中启用并设为默认参与要测的现金渠道，才可能返回报价；FlyBest/积分还要补资格/代码与核验时间。部署未修改这些开关和授权。
+1. **生产使能配置（测试前置）**：前端与后端均已上线。生产 `travel_channel_settings` 有 9 行，但 `preference_configured` 全为 `false`，因此当前生效状态按服务端环境默认值计算，而不是按行里的 `enabled=false`：默认现金渠道（RollingGo/Trivago/Skiplagged，受环境开关/凭据影响）可参与，FlyBest/LiteAPI/Directrate/Ctrip 默认不自动参与。11 条 `hotel_profiles` 的新资格字段全部 `unknown`、酒店代码为空，所以 FlyBest/Directrate 默认不会自动调用；要测它们，管理员需在渠道管理里启用并设为默认参与，同时按酒店补齐资格/代码与核验时间。部署未修改这些开关和授权。
 2. **真实后端端到端联调**：`ai-accounting` v60 已部署，但尚未用真实账号完成 JWT/CORS、`travel_quote` SSE 在 Edge/Cloudflare 下的缓冲与断开、真实渠道调用次数、真实 OAuth/API Key、真实模型与历史消息隔离的验证。
 3. **生产迁移状态**：`20261231120000_round8_hotel_intelligence.sql` 已于 2027-01-01 应用，生产 `hotel_profiles` 从 12 列增至 21 列，11 条既有资料保留，两个 CHECK 与 `round8_hotel_profile_verification_guard` 触发器存在，迁移历史版本记为 `20261231120000`。新资格/代码字段仍只能由 service-role 管理接口写入，不能由浏览器直写；实际 RLS/角色权限需要在真实账号写入测试中继续观察。
 4. **真实素材**：真实字体、真实酒店/房型图片及其 CSP/授权链接、真实 CDN 失败回退未验证。
@@ -128,7 +128,7 @@ $env:ROUND8_BRANCH = 'round8-integration'
 - **迁移**：`db push --dry-run` 的直连数据库失败（连接被中断），改用 `supabase db query --file supabase/migrations/20261231120000_round8_hotel_intelligence.sql --remote=onomizgpzhqrmiuqeikf --yes` 成功执行；随后把版本 `20261231120000`、名称 `round8_hotel_intelligence` 记录到 `supabase_migrations.schema_migrations`（`created_by=ds-agent`，`statements` 留空）。
 - **迁移核对（只读查询）**：`hotel_profiles` 原有 12 列 + 新 9 列；`points_eligibility`/`perks_eligibility` 默认 `unknown`；两条 `confirmed` 必须有 `eligibility_verified_at` 的 CHECK 存在；`round8_hotel_profile_verification_guard` 触发器存在；已有 **11 条**资料全部保留且两条资格均为 `unknown`。
 - **未改动**：没有改 9 个渠道的启用/默认状态或授权，没有补酒店资格/代码，没有写订单、流水、会话或历史消息。
-- **当前线上配置现状**：`travel_channel_settings` 的 9 个渠道均 `enabled=false`、`is_default=false`，因此默认查价会因“无可用渠道”不返回报价；需要管理员在渠道管理中自行开启并设为默认参与。FlyBest/积分的资格/代码还需要管理员按酒店补齐。
+- **当前线上配置现状**：`travel_channel_settings` 的 9 行 `preference_configured` 均为 `false`，生效状态使用服务端默认值：默认现金渠道（RollingGo/Trivago/Skiplagged，视环境开关与凭据）可参与，FlyBest/LiteAPI/Directrate/Ctrip 默认不自动参与。11 条 `hotel_profiles` 的新资格字段均为 `unknown`，因此 FlyBest/积分要按需由管理员补充资格并开启默认参与。
 - **证据日志**：`E:\hotelmanage-round7-evidence\round8\deploy-ai-accounting.log`、`apply-round8-migration.log`、`db-push-dry-run.log`。
 
 ## 9. 相关文档

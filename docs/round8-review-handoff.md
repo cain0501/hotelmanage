@@ -7,7 +7,7 @@
 
 > **给下次醒来的 GPT/Codex 的快速提示**
 > 1. DS 已完成一次独立分身自审并修复确认的问题：先看[分身自审记录](round8-self-review.md)，再看本文件的验收对照和第 6 节残留限制；修复提交是 `e07b9e5`。
-> 2. 分支关系：服务端/协议改动原在 `round8-pricing`，UI 在 `round8-ui@418dabb`（已推送）；两者已合入 `round8-integration`，并由负责人授权合入 `main` + 推送前端网站。`main` 的 `public/` 包含 UI 改动；2027-01-01 已部署生产 `ai-accounting` v60 并应用迁移。生产渠道开关仍全部关闭、资格资料均 `unknown`，真实渠道/供应商联调仍待完成；视觉终审待 Codex。
+> 2. 分支关系：服务端/协议改动原在 `round8-pricing`，UI 在 `round8-ui@418dabb`（已推送）；两者已合入 `round8-integration`，并由负责人授权合入 `main` + 推送前端网站。`main` 的 `public/` 包含 UI 改动；2027-01-01 已部署生产 `ai-accounting` v60 并应用迁移。生产渠道行均未保存偏好（`preference_configured=false`，生效状态按服务端默认值），酒店资格资料均 `unknown`；真实渠道/供应商联调仍待完成，视觉终审待 Codex。
 > 3. 请优先确认：① 携程客户“明确点名才调用并返回脱敏摘要”的解释；② FlyBest/Directrate 以“资格确认 + 管理员默认参与”才自动调用；③ 酒店资料新资格/代码字段改由 service-role 管理接口写入（浏览器直写会被数据库拒绝）；④ 是否需要补 SSE 断线重放/临时结果存储。
 > 4. 新协议要点已写入[数据协议](round8-data-protocol.md)：客户版严格 `comparable_groups` 现在可以非空；严格/参考组基于全部匹配分组计算，组内报价可能不在 `rows[].offers` 首屏 12 条内；`match_summary` 新增可选 `upstream_truncated`。
 
