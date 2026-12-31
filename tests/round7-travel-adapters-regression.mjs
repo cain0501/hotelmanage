@@ -356,7 +356,7 @@ function trivagoPayload(price = '¥100', options = {}) {
     handlers: {
       hotels: (args) => {
         assert.equal(args.chain, 'marriott');
-        assert.equal(args.q, 'New York');
+        assert.match(args.q, /New York/);
         return { homes: [], hotels: [
           { code: 'NYCXX', name: 'Another Hotel', city: 'New York' },
           { code: 'NYCED', name: 'The Times Square EDITION', city: 'New York' },
@@ -399,9 +399,11 @@ function trivagoPayload(price = '¥100', options = {}) {
   assert.ok(server.calls.some(call => call.name === 'award'));
   const noCode = await queryDirectRateAward({
     hotelName: 'The Times Square EDITION', city: 'New York', chain: 'marriott', checkIn: DATE_IN, checkOut: DATE_OUT,
-    adults: 2, rooms: 1, currency: 'USD',
+    adults: 2, rooms: 1, childAges: [8], currency: 'USD',
   }, { apiKey: 'dr_test_key', fetchImpl: server.fetchImpl });
-  assert.equal(noCode.status, 'needs_input', 'a city alone must not trigger a paid code-resolution lookup');
+  assert.equal(noCode.status, 'ok', 'chain-known Directrate query resolves the hotel code through the provider hotels tool');
+  assert.equal(noCode.metadata.provider_resolution_used, true);
+  assert.ok(server.calls.some(call => call.name === 'hotels' && /New York/.test(String(call.args?.q || ''))));
   const noChain = await queryDirectRateAward({
     hotelName: 'The Times Square EDITION', city: 'New York', checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, rooms: 1,
   }, { apiKey: 'dr_test_key', fetchImpl: server.fetchImpl });

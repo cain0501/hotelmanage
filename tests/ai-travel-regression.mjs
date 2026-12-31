@@ -35,7 +35,8 @@ assert.match(source, /'以上为当前账号可见的奢隐实时搜索参考价
 assert.match(source, /'average_price 是当前账号可见的每间夜参考均价参考值（税费口径未标明/, 'room-rate results must carry a reference-price disclaimer with an unknown tax basis');
 assert.doesNotMatch(source, /每间夜含税参考均价/, 'RollingGo has no tax-basis field; the legacy prompt must not call the reference price tax-included');
 assert.match(source, /来源为奢隐、查询时间、价格为参考价/, 'assistant prompt must require source, time and reference-price disclosure');
-assert.doesNotMatch(source, /道旅|RollingGo/, 'AI prompts and tool results must not expose the upstream brand');
+assert.match(source, /管理员\/内部视图必须使用真实渠道名：道旅 RollingGo、Trivago/, 'internal admin prompt must use the real channel names');
+assert.match(source, /普通用户和客户报价才使用返回的对客渠道名称/, 'customer-facing views must keep the documented customer channel names');
 assert.doesNotMatch(source, /provider: result\.provider/, 'supplier provider identifiers must not be exposed to the model');
 assert.match(source, /回答不要输出原始 URL、域名或 Markdown 链接/, 'assistant answers must not expose raw booking URLs');
 assert.match(source, /travelToolResultForModel\(toolResult\)/, 'the model must not receive supplier booking or image fields');

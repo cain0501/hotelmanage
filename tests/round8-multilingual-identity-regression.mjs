@@ -16,7 +16,8 @@ import {
   queryFlyBestHotel,
   queryLiteApiHotel,
 } from '../supabase/functions/ai-accounting/travel-keyed-providers.ts';
-import { makeMcpServer, routerFetch } from './support/mcp-fake.mjs';
+import { travelBreakfastCount } from '../supabase/functions/ai-accounting/travel-room-match.ts';
+import { makeMcpServer, routerFetch, textPayload } from './support/mcp-fake.mjs';
 
 const DATE_IN = '2027-03-15';
 const DATE_OUT = '2027-03-17';
@@ -255,6 +256,36 @@ const rosewoodExact = {
   }, { accessToken: 'fly_test_token', fetchImpl: routerFetch([mytour, flybest]) });
   assert.equal(result.status, 'ok');
   assert.equal(result.metadata.resolved_hotel.hotel_code, '324222');
+}
+
+// FlyBest text summaries still contribute their explicit breakfast wording to
+// the meal filter; "含双人早餐" must count as two breakfasts.
+{
+  assert.equal(travelBreakfastCount(undefined, '权益价摘要：含双人早餐、Wi-Fi、视房态升级'), 2);
+  const mytour = makeMcpServer({
+    url: 'https://mytour.travel/mcp',
+    handlers: {
+      find_hotel: () => ({ count: 1, candidates: [{ aid: 'AI-1', name: 'Rosewood Guangzhou', city: 'Guangzhou', gds: { sabre: 'RW 324222' } }] }),
+    },
+  });
+  const flybest = makeMcpServer({
+    url: 'https://ai.flybest.org/mcp',
+    handlers: {
+      sabre_hotel_rates_coded: () => textPayload('Virtuoso 权益价摘要：含双人早餐、Wi-Fi、视房态升级，约 ¥3,358/晚，1 月 9 日 16:00 前可免费取消。'),
+    },
+  });
+  const result = await runTravelHotelComparison({
+    hotelName: '广州瑰丽酒店', hotelNameEn: 'Rosewood Guangzhou', city: 'Guangzhou',
+    checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, rooms: 1, currency: 'CNY', channels: ['flybest'],
+  }, {
+    env: env({ FLYBEST_ACCESS_TOKEN: 'flybest_synthetic_token' }),
+    rows: [{ channel_id: 'flybest', preference_configured: true, enabled: true, is_default: true }],
+    fetchImpl: routerFetch([mytour, flybest]),
+  });
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].status, 'ok');
+  assert.equal(result.rows[0].offers[0].price_kind, 'reference_text');
+  assert.equal(result.rows[0].offers[0].breakfast_count, 2, 'the text summary is counted as double breakfast');
 }
 
 console.log('Round 8 multilingual identity regression passed: duplicate alias profiles collapse, English/Chinese city + name matching, custom provider ids are not reused across suppliers, and Trivago/Skiplagged/LiteAPI/FlyBest accept profile aliases');

@@ -3076,7 +3076,7 @@ function assistantVisibleQueryResults(metadata){
 }
 function assistantDisplayContent(message,metadata){
   const content=String(message?.content||'');
-  if(metadata?.intent!=='accounting_draft')return content;
+  if(metadata?.intent!=='accounting_draft')return internalTravelChannelText(content,metadata);
   if(content.length<300&&!/草稿字段|仍需你在表单|重复性检查/.test(content))return content;
   const checks=Array.isArray(metadata?.query_results)?metadata.query_results.filter(item=>String(item?.kind||'')==='order_detail'):[];
   const hasDuplicate=checks.some(item=>Number(item?.matched_count||0)>0);
@@ -3084,6 +3084,18 @@ function assistantDisplayContent(message,metadata){
   const label=/订单/.test(content)?'订单草稿':'草稿';
   const duplicateNote=hasDuplicate?'发现可能重复的订单，请在下方核对。':onlyEmptyChecks?'未发现重复订单。':'';
   return `已生成${label}，尚未保存。${duplicateNote}请在下方草稿和表单中核对并补齐缺失字段，最终由你手动保存。`;
+}
+function internalTravelChannelText(value,metadata){
+  let text=String(value??'');
+  const travelResults=Array.isArray(metadata?.travel_results)?metadata.travel_results:[];
+  if(!travelResults.some(item=>item&&item.customer_pricing!==true&&item.redacted!==true))return text;
+  if(typeof canFeature==='function'&&!canFeature('travel.raw_price'))return text;
+  const model=window.Round8QuoteModel;
+  if(!model?.channelLabelText)return text;
+  for(const label of ['奢隐主渠道','公开住宿价渠道一','公开住宿价渠道二','权益价渠道二','权益价渠道一','净价渠道','积分渠道','独立授权渠道一']){
+    if(text.includes(label))text=text.split(label).join(model.channelLabelText(label,false));
+  }
+  return text;
 }
 function assistantDraftArtifact(draft,draftId){
   if(!draft||typeof draft!=='object'||!aiDraftIntents.has(String(draft.intent||'')))return null;

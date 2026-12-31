@@ -1095,10 +1095,12 @@
     window.renderAssistantTravelResults=function(results){
       if(!Array.isArray(results)||!results.length)return '';
       const normalizedResults=results.map(normalizeCustomerTravelResult).filter(Boolean);
-      const legacy=normalizedResults.filter(item=>item&&typeof item==='object'&&LEGACY_TRAVEL_KINDS.has(String(item.kind||'')));
+      const redacted=normalizedResults.filter(item=>item&&item.redacted===true);
+      const inactive=normalizedResults.filter(item=>item&&item.redacted!==true);
+      const legacy=inactive.filter(item=>item&&typeof item==='object'&&LEGACY_TRAVEL_KINDS.has(String(item.kind||'')));
       const legacyHtml=legacy.length?previousRenderTravel(legacy):'';
       const latest=new Map();
-      for(const item of normalizedResults){
+      for(const item of inactive){
         if(!item||typeof item!=='object')continue;
         const kind=String(item.kind||'');
         if(CHANNEL_COMPARE_KINDS.includes(kind))latest.set(kind,item);
@@ -1108,7 +1110,8 @@
       if(latest.has('flight_channel_comparison'))parts.push(renderFlightChannelComparison(latest.get('flight_channel_comparison')));
       if(latest.has('activity_channel_comparison'))parts.push(renderActivityChannelComparison(latest.get('activity_channel_comparison')));
       const channelHtml=parts.length?`<div class="assistant-travel assistant-travel-channels" aria-label="旅行多渠道比价">${parts.join('')}</div>`:'';
-      return `${legacyHtml}${channelHtml}`;
+      const redactedHtml=redacted.length?`<div class="travel-compare-empty">历史旅行报价已隐藏，请按当前账号权限重新查询。</div>`:'';
+      return `${legacyHtml}${redactedHtml}${channelHtml}`;
     };
   }
 

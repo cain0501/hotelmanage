@@ -111,12 +111,12 @@ const travelCustomerPromptRules = travelSearchEnabled
 const travelComparisonBaseRules = travelChannelQueryEnabled
   ? [
     '旅行多源查询均为只读：酒店实时价格/比价调用 compare_travel_hotels，机票调用 search_travel_flights，玩乐体验调用 search_travel_activities。用户只问某个服务时不要顺便查询其他服务。不得锁价、预订、支付、取消，也不得写入订单、GMV、成本、收款、返佣或供应商付款。',
-    'compare_travel_hotels 默认使用管理员启用并设为默认参与比价的渠道；用户明确指定渠道时，channels 只能传用户点名的那几个渠道，不能擅自加入被排除的渠道。用户说“全部渠道”时可传 ["all"]；普通默认比价不要传 channels。没有提供酒店集团时不要猜 directrate_chain，能明确判断集团时才传；直接积分查价缺集团时该行会提示补充输入。',
-    '海外奢华酒店默认同时比较已启用的主渠道、公开价、净价和权益价；能从酒店/上下文明确判断酒店集团时，再带上积分房。主渠道参考价是券前参考价，后台券后可能略低，不得自行改价或承诺更低。积分房可用内部基准辅助判断：每万分万豪按约 ¥400、洲际约 ¥330、凯悦约 ¥1,000 折算；只能在确实返回积分方案时使用，必须说明是按内部基准估算，不能把基准当成供应商报价或现金承诺。',
+    'compare_travel_hotels 默认使用管理员启用并设为默认参与比价的渠道；用户明确指定渠道时，channels 只能传用户点名的那几个渠道，不能擅自加入被排除的渠道。用户说“全部渠道”时可传 ["all"]；普通默认比价不要传 channels。酒店英文名能确定时务必传 hotel_name_en（如 Sheraton Guangzhou Hotel、Rosewood Guangzhou），系统会用它解析境外渠道和酒店代码；不确定就不要编造。内部比价时，只要能明确判断酒店属于万豪/希尔顿/凯悦/洲际等已支持集团，就传 directrate_chain（喜来登/万豪/瑞吉=marriott、希尔顿/华尔道夫=hilton、凯悦=hyatt、洲际=ihg 等），用户没提积分时也可以传，系统会自动解析酒店代码并查积分房，不需要用户先保存酒店资料或提供代码；不能确定集团时不要猜。',
+    '海外奢华酒店默认同时比较已启用的主渠道、公开价、净价和权益价；能从酒店/上下文明确判断酒店集团时，由系统带上积分房（Directrate）。主渠道参考价是券前参考价，后台券后可能略低，不得自行改价或承诺更低。积分房可用内部基准辅助判断：每万分万豪按约 ¥400、洲际约 ¥330、凯悦约 ¥1,000 折算；只能在确实返回积分方案时使用，必须说明是按内部基准估算，不能把基准当成供应商报价或现金承诺。',
     '先核对再比较：只有 comparable_groups 中房型名称、床型、餐食、取消、税费口径和币种完全一致的报价组才可直接说最低。其它渠道只能并列展示各自条件和价格，不得宣称全网最低、比别家便宜或节省金额。不能把抽成前、含佣、净价、权益价、积分价值或自然语言摘要素性混为同一种价格。',
     '每个渠道返回行都必须保留：查不到、缺日期、缺酒店集团/代码、缺授权、服务暂停或明确停用的行，要如实说明不能查询及原因，不能静默省略、补造价格或拿别的酒店/日期代替。沙盒价格不承诺真实可订；没有库存字段或库存未确认时必须标注。',
     '日期必须使用用户明确给出的入住/离店或出发/返程日期；不要自行改日期或人数。用户只给酒店名但没有可检索日期时，先用一句话追问日期和入住人数；用户明确没有日期时才可以说明默认口径，但多渠道稳定比价必须有日期。酒店名不确定时不要编造酒店代码。',
-    '回答保持简洁：优先给条件对齐后的简短结论和需要补充的信息，不要逐项复述所有卡片，不要输出原始 URL、域名、Markdown 链接、内部渠道 id、工具名、执行过程或密钥。只使用返回结果中的中性渠道名称，不要把工具参数映射或内部枚举里的服务品牌名说给用户。旅行报价查询结果不是订单，也不能用于经营统计。',
+    '回答保持简洁：优先给条件对齐后的简短结论和需要补充的信息，不要逐项复述所有卡片，不要输出原始 URL、域名、Markdown 链接、内部渠道 id、工具名、执行过程或密钥。管理员/内部视图必须使用真实渠道名：道旅 RollingGo、Trivago、Skiplagged、LiteAPI / Nuitée、FlyBest、Directrate、携程问道；不要用“奢隐主渠道”“公开住宿价渠道一/二”“权益价渠道二”“净价渠道”等内部选路代号替代渠道名。普通用户和客户报价才使用返回的对客渠道名称。旅行报价查询结果不是订单，也不能用于经营统计。',
   ]
   : [];
 
@@ -544,15 +544,16 @@ if (travelChannelQueryEnabled) {
     type: 'function',
     function: {
       name: 'compare_travel_hotels',
-      description: '按具体酒店和入住日期做多源只读比价。默认查询管理员已启用并设为默认参与比价的渠道，每个渠道保留一行（包含查不到、缺输入、缺授权或服务暂停）；只有条件完全对齐的 comparable_groups 才能比较最低价，其余不得宣称最低。用户明确点名渠道时才传 channels 且只能包含被点名的渠道，普通默认比价不要传 channels。结果只作参考，不锁价、不预订、不写入订单。积分房需要酒店集团，能明确判断时传 directrate_chain，否则可省略并等待补充；本工具不会猜集团。',
+      description: '按具体酒店和入住日期做多源只读比价。默认查询管理员已启用并设为默认参与比价的渠道，每个渠道保留一行（包含查不到、缺输入、缺授权或服务暂停）；只有条件完全对齐的 comparable_groups 才能比较最低价，其余不得宣称最低。用户明确点名渠道时才传 channels 且只能包含被点名的渠道，普通默认比价不要传 channels。酒店英文名能明确判断时传 hotel_name_en，用于境外渠道和酒店代码解析。酒店属于已支持集团且集团能明确判断时传 directrate_chain，系统会自动解析 Directrate 酒店代码并查积分房，不需要用户先保存酒店资料或提供代码。结果只作参考，不锁价、不预订、不写入订单；本工具不会猜集团。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         required: ['hotel_name', 'check_in', 'check_out'],
         properties: {
           hotel_name: { type: 'string', description: '具体酒店名称，例如「广州瑰丽酒店」；不要传城市名或泛称' },
+          hotel_name_en: { type: 'string', description: '酒店的英文名/国际名，例如 Sheraton Guangzhou Hotel、Rosewood Guangzhou。能确定时务必提供，用于境外渠道和酒店代码解析；不确定就不要编造。' },
           city: { type: 'string', description: '城市名；公开价渠道和积分代码解析需要城市，请尽量提供英文城市名（如 Guangzhou、Shanghai、New York）' },
-          country: { type: 'string', description: '用户市场/酒店国家的 ISO 两位代码；未指定时公开价渠道默认使用 CN 市场，不代表酒店一定在中国' },
+          country: { type: 'string', description: '酒店所在国家的 ISO 两位代码，例如中国 CN、美国 US。请尽量提供；未提供时公开价渠道和净价渠道默认使用 CN 市场' },
           check_in: { type: 'string', description: '入住日期 YYYY-MM-DD' },
           check_out: { type: 'string', description: '退房日期 YYYY-MM-DD，必须晚于入住' },
           adults: { type: 'integer', description: '每间房成人数，默认 2' },
@@ -563,15 +564,15 @@ if (travelChannelQueryEnabled) {
           channels: {
             type: 'array',
             items: { type: 'string', enum: ['rollinggo', 'trivago', 'skiplagged', 'liteapi', 'flybest', 'directrate', 'ctrip', 'mytour', 'all'] },
-            description: '仅当用户明确指定渠道时传入，只能包含用户点名的渠道；不能排除渠道时不要传。用户说全部渠道可传 ["all"]。用户若用中文渠道名，按此内部映射：主渠道/奢隐主渠道=rollinggo，公开住宿价渠道一=trivago，公开住宿价渠道二=skiplagged，净价渠道=liteapi，权益价渠道二=flybest，积分渠道=directrate，独立授权渠道一=ctrip，权益价渠道一=mytour（仅身份解析）。这些 ID 和服务品牌映射只供内部选路，不要向用户展示。',
+            description: '仅当用户明确指定渠道时传入，只能包含用户点名的渠道；不能排除渠道时不要传。用户说全部渠道可传 ["all"]。用户若用中文渠道名，按此内部映射：主渠道/奢隐主渠道=rollinggo，公开住宿价渠道一=trivago，公开住宿价渠道二=skiplagged，净价渠道=liteapi，权益价渠道二=flybest，积分渠道=directrate，独立授权渠道一=ctrip，权益价渠道一=mytour（仅身份解析）。这些 ID 只用于选路，不要输出内部 ID；对客视图使用对客名称，管理员内部视图使用真实渠道名。',
           },
           room_keyword: { type: 'string', description: '用户明确指定房型特征时传入，如「双卧」「套房」「海景」「大床」；仅用于筛选展示，不会把不同房型当作同条件。' },
           directrate_chain: {
             type: 'string',
             enum: ['marriott', 'hilton', 'hyatt', 'ihg', 'wyndham', 'choice', 'radisson', 'iprefer', 'melia', 'premierinn', 'bestwestern', 'booking', 'expedia', 'hotelscom', 'ctrip', 'agoda'],
-            description: '积分房渠道所需的酒店集团 ID；仅当能从用户问题或酒店名明确判断集团时传入，不能猜测。',
+            description: '积分房渠道所需的酒店集团 ID；仅当能从用户问题或酒店名明确判断集团时传入（如喜来登/万豪=marriott、希尔顿=hilton、凯悦=hyatt、洲际=ihg），不能猜测。内部比价时只要集团明确就请传入，即使没有特别提积分；系统会自动解析酒店代码并查积分房。',
           },
-          directrate_hotel_code: { type: 'string', description: '用户已提供或酒店资料已核实的 Directrate 酒店代码；没有就不要编造。系统不会仅凭城市自动解析并消耗 credits，缺少代码时请补充或等待资料核实。' },
+          directrate_hotel_code: { type: 'string', description: '用户已提供或酒店资料已核实的 Directrate 酒店代码；没有就不要编造。未提供时系统会自动通过 Directrate 的酒店检索解析代码。' },
         },
       },
     },
@@ -1360,6 +1361,7 @@ function buildHotelComparisonRequest(args: Record<string, unknown>): HotelCompar
   const channels = travelStringList(args.channels);
   return {
     hotelName: hotelName.slice(0, 200),
+    ...(String(args.hotel_name_en || '').trim() ? { hotelNameEn: String(args.hotel_name_en).trim().slice(0, 200) } : {}),
     ...(String(args.city || '').trim() ? { city: String(args.city).trim().slice(0, 120) } : {}),
     ...(String(args.country || '').trim() ? { country: String(args.country).trim().toUpperCase().slice(0, 2) } : {}),
     checkIn: stay.checkIn,

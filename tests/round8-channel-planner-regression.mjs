@@ -106,10 +106,21 @@ const stRegis = {
     flybest: { enabled: true, isDefault: true },
     directrate: { enabled: true, isDefault: true },
   }), undefined);
-  assert.deepEqual(selectedIds(unknown), ['rollinggo', 'skiplagged', 'trivago']);
-  assert.equal(skipped(unknown, 'flybest').reason_code, 'eligibility_unknown');
-  assert.equal(skipped(unknown, 'directrate').reason_code, 'eligibility_unknown');
+  assert.deepEqual(selectedIds(unknown), ['flybest', 'rollinggo', 'skiplagged', 'trivago'], 'internal admin view may query FlyBest without a pre-saved eligibility flag');
+  assert.equal(skipped(unknown, 'flybest')?.reason_code, undefined);
+  assert.equal(skipped(unknown, 'directrate').reason_code, 'missing_points_chain');
   assert.equal(skipped(unknown, 'ctrip').reason_code, 'not_requested');
+}
+
+// Owner policy: internal admin queries may use the enabled points channel
+// whenever the chain is known; the provider code is resolved by the adapter.
+{
+  const pointsUnknown = planFor(withDefaultCash({ directrate: { enabled: true, isDefault: true } }), undefined, {
+    directrateChain: 'marriott',
+  });
+  assert.equal(selectedIds(pointsUnknown).includes('directrate'), true, 'known chain + enabled/default Directrate must be selected even when eligibility/code are not pre-saved');
+  const customerUnknown = planFor(withDefaultCash(), undefined, {}, true);
+  assert.equal(selectedIds(customerUnknown).includes('flybest'), false, 'customer view still requires confirmed benefits eligibility');
 }
 
 // A02: unknown eligibility really produces zero adapter traffic when only
@@ -157,8 +168,8 @@ const stRegis = {
   const missingPointsCode = planFor(withDefaultCash(), {
     ...stRegis, directrateHotelCode: undefined,
   }, { hotelName: 'The St. Regis Guangzhou', channels: ['directrate'] });
-  assert.deepEqual(selectedIds(missingPointsCode), []);
-  assert.equal(skipped(missingPointsCode, 'directrate').reason_code, 'missing_points_code');
+  assert.deepEqual(selectedIds(missingPointsCode), ['directrate'], 'missing code is resolved by the Directrate adapter instead of being skipped');
+  assert.equal(skipped(missingPointsCode, 'directrate')?.reason_code, undefined);
 
   const mixedAllUnknown = planFor(withDefaultCash(), rosewood, { channels: ['all', 'not-a-real-channel'] });
   assert.deepEqual(selectedIds(mixedAllUnknown), []);
@@ -216,8 +227,8 @@ const stRegis = {
 // keeps the existing internal Ctrip behavior.
 {
   const defaultFlyBestUnknown = planFor(withDefaultCash({ flybest: { enabled: true, isDefault: true } }), undefined);
-  assert.equal(selectedIds(defaultFlyBestUnknown).includes('flybest'), false);
-  assert.equal(skipped(defaultFlyBestUnknown, 'flybest').reason_code, 'eligibility_unknown');
+  assert.equal(selectedIds(defaultFlyBestUnknown).includes('flybest'), true);
+  assert.equal(skipped(defaultFlyBestUnknown, 'flybest')?.reason_code, undefined);
 
   const internalCtripDefault = planFor(withDefaultCash({ ctrip: { enabled: true, isDefault: true } }), rosewood);
   assert.equal(selectedIds(internalCtripDefault).includes('ctrip'), true, 'internal admin default keeps its explicit admin opt-in');

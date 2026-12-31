@@ -531,6 +531,13 @@ button.r8-hotel-photo { cursor: zoom-in; }
   font-size: 10.5px;
   line-height: 1.5;
 }
+.r8-filter-note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--r8-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
 .r8-truncated-note {
   margin: 0;
   color: #7A5D2E;
@@ -1687,6 +1694,7 @@ button.r8-hotel-photo { cursor: zoom-in; }
 }
 .r8-blocked strong { display: block; color: var(--r8-green); font-size: 11.5px; }
 .r8-blocked-copy { margin: 3px 0 0; color: var(--r8-muted); font-size: 10.5px; line-height: 1.55; }
+.r8-history-redacted { width: auto; margin: 8px 0; }
 
 /* ── Direct quote sheet ────────────────────────────────────── */
 .r8-quote-sheet {

@@ -11,6 +11,7 @@ import {
   asNumber,
   asString,
   assertBusinessSuccess,
+  bestHotelNameMatchScore,
   cleanSupplierText,
   decideHotelMatch,
   elapsed,
@@ -55,6 +56,8 @@ export type LiteApiHotelInput = {
 
 export type DirectRateAwardInput = {
   hotelName: string;
+  /** English/alias names used to resolve the Directrate hotel code. */
+  hotelNameAliases?: string[];
   city?: string;
   country?: string;
   chain?: string;
@@ -567,7 +570,10 @@ export async function queryLiteApiHotel(
     const args: Record<string, unknown> = {
       hotelName: supplierHotelName,
       ...(input.city ? { cityName: input.city } : {}),
-      ...(input.country ? { countryCode: String(input.country).toUpperCase().slice(0, 2) } : {}),
+      // LiteAPI uses cityName + countryCode as its location search. The
+      // product's default market is China when the model did not supply a
+      // country; international queries should provide their own ISO code.
+      countryCode: String(input.country || 'CN').toUpperCase().slice(0, 2),
       checkin: input.checkIn,
       checkout: input.checkOut,
       occupancies,
@@ -648,6 +654,49 @@ const DIRECTRATE_CHAINS = new Set([
   'premierinn', 'bestwestern', 'booking', 'expedia', 'hotelscom', 'ctrip', 'agoda',
 ]);
 
+type DirectRateHotelCandidate = {
+  code: string;
+  name: string;
+  brand?: string;
+  city?: string;
+};
+
+/**
+ * Resolve the chain's hotel code from its own hotels tool. This is an explicit
+ * read-only lookup (one Directrate search credit) performed only after the
+ * user's hotel query selected Directrate; the owner accepted that cost.
+ */
+async function findDirectRateHotelCandidates(
+  client: McpHttpClient,
+  chain: string,
+  query: string,
+): Promise<DirectRateHotelCandidate[]> {
+  const result = await client.callTool('hotels', { chain, q: query, limit: 5 });
+  const payload = assertBusinessSuccess(extractMcpJson(result, 'Directrate'), 'Directrate');
+  const rows = Array.isArray(payload)
+    ? payload
+    : isRecord(payload) && Array.isArray(payload.hotels)
+      ? payload.hotels
+      : isRecord(payload) && Array.isArray(payload.results)
+        ? payload.results
+        : isRecord(payload) && Array.isArray(payload.items)
+          ? payload.items
+          : isRecord(payload) && Array.isArray(payload.data)
+            ? payload.data
+            : [];
+  return rows.filter(isRecord).flatMap((row) => {
+    const code = asString(row.code) || asString(row.hotel_code) || asString(row.hotelCode);
+    const name = asString(row.name) || asString(row.hotel_name) || asString(row.hotelName);
+    if (!code || !name) return [];
+    return [{
+      code,
+      name,
+      brand: asString(row.brand) || undefined,
+      city: asString(row.city) || asString(row.city_name) || undefined,
+    }];
+  });
+}
+
 export async function queryDirectRateAward(
   input: DirectRateAwardInput,
   options: { apiKey: string; fetchImpl?: typeof fetch; timeoutMs?: number },
@@ -677,13 +726,41 @@ export async function queryDirectRateAward(
   }
   try {
     const client = compactMcp(DIRECTRATE_URL, { 'x-api-key': options.apiKey }, options.fetchImpl, options.timeoutMs ?? 35000);
-    const hotelCode = asString(input.hotelCode);
+    let hotelCode = asString(input.hotelCode);
+    let providerResolutionUsed = false;
     if (!hotelCode) {
-      return needsInputResult(
-        'directrate',
-        startedAt,
-        'Directrate 积分房需要已验证的酒店代码（directrate_hotel_code）；未提供时不会按城市自动解析并消耗 credits，请先核实酒店资料或补充酒店代码。',
-      );
+      const supplierHotelName = pickSupplierHotelName(input.hotelName, input.hotelNameAliases);
+      const query = input.city && !supplierHotelName.toLowerCase().includes(input.city.toLowerCase())
+        ? `${supplierHotelName}, ${input.city}`
+        : supplierHotelName;
+      const candidates = await findDirectRateHotelCandidates(client, chain, query);
+      const aliases = [supplierHotelName, ...(input.hotelNameAliases || [])];
+      const scored = candidates
+        .map(candidate => ({
+          candidate,
+          score: bestHotelNameMatchScore(input.hotelName, candidate.name, aliases),
+        }))
+        .sort((left, right) => right.score - left.score);
+      const best = scored[0];
+      const second = scored[1];
+      if (!best || best.score < 0.8) {
+        return needsInputResult(
+          'directrate',
+          startedAt,
+          candidates.length
+            ? `Directrate 未匹配到目标酒店代码（返回 ${candidates.length} 家候选）；请确认酒店英文名或集团，或直接提供 Directrate 酒店代码。`
+            : 'Directrate 未按酒店名/城市找到酒店代码；请确认酒店英文名或集团，或直接提供 Directrate 酒店代码。',
+        );
+      }
+      if (second && Math.abs(best.score - second.score) < 0.05) {
+        return needsInputResult(
+          'directrate',
+          startedAt,
+          `Directrate 匹配到多家相近酒店（${candidates.slice(0, 5).map(candidate => candidate.name).join('、')}）；请确认具体酒店或提供 Directrate 酒店代码。`,
+        );
+      }
+      hotelCode = best.candidate.code;
+      providerResolutionUsed = true;
     }
     const occupancy = {
       adults,
@@ -780,7 +857,7 @@ export async function queryDirectRateAward(
       chain,
       hotel_code: hotelCode,
       hotel_name: hotelName,
-      provider_resolution_used: false,
+      provider_resolution_used: providerResolutionUsed,
       credits_charged: creditsCharged,
       note: 'Directrate 积分房只读参考；积分房会消耗账户 credits。',
     });

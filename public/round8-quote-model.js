@@ -22,6 +22,18 @@
   };
   const PROGRAM_LABELS = { marriott: '万豪', ihg: 'IHG', hyatt: '凯悦', hilton: '希尔顿' };
   const ROLE_LABELS = { cash: '现金', benefits: '权益', points: '积分', helper: '辅助核实' };
+  const INTERNAL_CHANNEL_DISPLAY = {
+    rollinggo: '道旅 RollingGo', trivago: 'Trivago', skiplagged: 'Skiplagged',
+    liteapi: 'LiteAPI / Nuitée', flybest: 'FlyBest', directrate: 'Directrate',
+    ctrip: '携程问道', mytour: 'SVAMI / MyTour', kiwi: 'Kiwi', viator: 'Viator',
+    '主渠道': '道旅 RollingGo', '奢隐主渠道': '道旅 RollingGo',
+    '公开住宿价渠道一': 'Trivago', '海外公开价': 'Trivago',
+    '公开住宿价渠道二': 'Skiplagged',
+    '净价渠道': 'LiteAPI / Nuitée', '海外优惠价': 'LiteAPI / Nuitée',
+    '权益价渠道二': 'FlyBest', '高端权益价': 'FlyBest',
+    '权益价渠道一': 'SVAMI / MyTour',
+    '积分渠道': 'Directrate', '独立授权渠道一': '携程问道',
+  };
   const FLAG_LABELS = {
     tax_included_unknown: '税费未标明', inventory_unknown: '库存未确认',
     on_request_unknown: '确认状态未知', on_request: '需人工确认', is_sandbox: '沙盒价格',
@@ -30,6 +42,11 @@
   const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
   const text = value => String(value ?? '').trim();
+  function channelLabelText(value, customer = false) {
+    const label = text(value);
+    if (customer) return label;
+    return INTERNAL_CHANNEL_DISPLAY[label] || INTERNAL_CHANNEL_DISPLAY[label.toLowerCase()] || label;
+  }
   const number = value => {
     if (value === null || value === undefined || value === '') return null;
     const parsed = Number(value);
@@ -311,11 +328,12 @@
     const pointsPerNight = number(offer?.points_per_night);
     const isPoints = offer?.price_kind === 'points';
     const internal = result?.customer_pricing !== true;
+    const channelLabel = text(row?.channel_label || row?.channel_id);
     return {
       id: text(offer?.offer_id),
       rowId: text(row?.row_id),
       rowIndex, offerIndex,
-      channelLabel: text(row?.channel_label || row?.channel_id),
+      channelLabel: internal ? channelLabelText(channelLabel, false) : channelLabel,
       channelId: internal ? text(row?.channel_id) : '',
       rowStatus: text(row?.status || 'ok'),
       rowMessage: text(row?.message),
@@ -609,6 +627,7 @@
 
   global.Round8QuoteModel = {
     BED_LABELS, CANCEL_LABELS, STATUS_LABELS, PRICE_BASIS_LABELS, PROGRAM_LABELS, ROLE_LABELS, FLAG_LABELS,
+    channelLabelText,
     text, number, formatMoney, formatNumber, formatDate, formatDateTime, computeNights, hashString,
     safeImageUrl, isRound8Result, normalizeQuery, hotelName, hotelIdentity, hotelImageUrl, resultScope,
     queryFromResult, sanitizeResultForAudience, offerView, rowOffers, strictLowestIds, groupOffers,

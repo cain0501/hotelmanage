@@ -235,13 +235,14 @@ function mergeConfirmedHotelProfiles(profiles: ConfirmedHotelProfile[]): Confirm
 }
 
 export function findConfirmedHotelProfile(
-  input: Pick<HotelComparisonRequest, 'hotelName' | 'city'>,
+  input: Pick<HotelComparisonRequest, 'hotelName' | 'city' | 'hotelNameEn'>,
   profiles: ConfirmedHotelProfile[] | undefined,
 ): ConfirmedHotelProfile | undefined {
   if (!Array.isArray(profiles) || !profiles.length) return undefined;
+  const queryNames = [input.hotelName, input.hotelNameEn].filter(Boolean) as string[];
   const matches = profiles.filter((profile) => {
     const names = [profile.hotelName, profile.hotelNameEn, ...(profile.aliases || [])].filter(Boolean) as string[];
-    const nameMatched = names.some(name => hotelNameMatchScore(input.hotelName, name) >= 0.9);
+    const nameMatched = queryNames.some(queryName => names.some(name => hotelNameMatchScore(queryName, name) >= 0.9));
     if (!nameMatched) return false;
     if (!input.city || !profile.city) return true;
     if (cityNamesCompatible(input.city, profile.city)) return true;
@@ -265,6 +266,8 @@ export function findConfirmedHotelProfile(
 
 export type HotelComparisonRequest = {
   hotelName: string;
+  /** Optional English/alias name supplied by the model for identity resolution. */
+  hotelNameEn?: string;
   city?: string;
   country?: string;
   checkIn: string;
@@ -875,7 +878,6 @@ export function planHotelComparisonChannels(
   const mode = base.mode;
   const flyBestSupported = !(Number(input.children || 0) > 0 || (input.childAges?.length || 0) > 0 || Number(input.rooms || 1) > 1);
   const pointsChain = String(input.directrateChain || profile?.loyaltyProgram || '').trim();
-  const pointsCode = String(input.directrateHotelCode || profile?.directrateHotelCode || '').trim();
 
   for (const view of views) {
     const role = hotelChannelRole(view);
@@ -925,15 +927,22 @@ export function planHotelComparisonChannels(
         addSkipped(view, role, 'unsupported_conditions');
         continue;
       }
-      if (eligibility.benefits === 'confirmed') {
-        if (mode === 'default' && !view.isDefault) {
-          addSkipped(view, role, 'not_default');
-          continue;
-        }
-        addSelected(view, role, mode === 'all' ? 'all_eligible' : 'eligible_benefits');
-      } else {
-        addSkipped(view, role, eligibility.benefits === 'not_applicable' ? 'eligibility_not_applicable' : 'eligibility_unknown');
+      if (eligibility.benefits === 'not_applicable') {
+        addSkipped(view, role, 'eligibility_not_applicable');
+        continue;
       }
+      // Internal/admin view may query FlyBest from its own verified rates
+      // without a pre-saved eligibility flag. Customer view still requires a
+      // confirmed hotel-level eligibility before automatic perks queries.
+      if (customerView && eligibility.benefits !== 'confirmed') {
+        addSkipped(view, role, 'eligibility_unknown');
+        continue;
+      }
+      if (mode === 'default' && !view.isDefault) {
+        addSkipped(view, role, 'not_default');
+        continue;
+      }
+      addSelected(view, role, mode === 'all' ? 'all_eligible' : 'eligible_benefits');
       continue;
     }
 
@@ -957,12 +966,7 @@ export function planHotelComparisonChannels(
       }
       if (isRequested) {
         if (!pointsChain) addSkipped(view, role, 'missing_points_chain');
-        else if (!pointsCode) addSkipped(view, role, 'missing_points_code');
         else addSelected(view, role, 'explicit_request');
-        continue;
-      }
-      if (eligibility.points !== 'confirmed') {
-        addSkipped(view, role, 'eligibility_unknown');
         continue;
       }
       if (mode === 'default' && !view.isDefault) {
@@ -971,10 +975,6 @@ export function planHotelComparisonChannels(
       }
       if (!pointsChain) {
         addSkipped(view, role, 'missing_points_chain');
-        continue;
-      }
-      if (!pointsCode) {
-        addSkipped(view, role, 'missing_points_code');
         continue;
       }
       addSelected(view, role, mode === 'all' ? 'all_eligible' : 'eligible_points');
@@ -1361,7 +1361,12 @@ export function buildInternalHotelOffer(
     : {};
   const offerId = travelOfferId(channelId, offer, idSalt);
   const bedClass = travelOfferBedClass(offer);
-  const breakfastCount = travelOfferBreakfastCount(offer);
+  // FlyBest sometimes returns a text summary instead of structured rates.
+  // Its explicit meal wording (for example "含双人早餐") is still useful for
+  // the meal filter; parse only the meal phrase, never the price or room text.
+  const breakfastCount = offer.priceKind === 'reference_text'
+    ? (travelOfferBreakfastCount(offer) ?? travelBreakfastCount(undefined, offer.referenceText))
+    : travelOfferBreakfastCount(offer);
   const cancellationClass = travelOfferCancellationClass(offer);
   if (offer.priceKind === 'points') {
     return {
@@ -1662,10 +1667,12 @@ async function runHotelAdapter(
   const adults = Math.trunc(input.adults || 2);
   const hotelNameAliases = context.hotelProfile
     ? Array.from(new Set([
+        input.hotelNameEn,
         context.hotelProfile.hotelNameEn,
         ...(context.hotelProfile.aliases || []),
       ].map(name => String(name || '').trim()).filter(name => name && name !== input.hotelName)))
-    : [];
+    : Array.from(new Set([input.hotelNameEn]
+      .map(name => String(name || '').trim()).filter(name => name && name !== input.hotelName)));
   switch (view.id) {
     case 'rollinggo':
       return queryRollingGoHotel(input, {
@@ -1726,6 +1733,7 @@ async function runHotelAdapter(
     case 'directrate':
       return queryDirectRateAward({
         hotelName: input.hotelName,
+        hotelNameAliases,
         city: input.city,
         country: input.country,
         chain: input.directrateChain || context.hotelProfile?.loyaltyProgram,

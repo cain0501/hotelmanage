@@ -205,7 +205,12 @@
     const location = [query.city, query.country].filter(Boolean).join(' · ') || '城市待确认';
     const retrieved = M.formatDateTime(result.retrieved_at || '');
     const activeRows = M.activeChannels(result);
-    const withOffers = activeRows.filter(row => Array.isArray(row.offers) && row.offers.length).length;
+    const offerRows = activeRows.filter(row => Array.isArray(row.offers) && row.offers.length);
+    const withOffers = offerRows.length;
+    const offerChannelNames = Array.from(new Set(offerRows
+      .map(row => M.channelLabelText(String(row.channel_label || row.channel_id || '渠道').trim(), customer))
+      .filter(Boolean)));
+    const filterPrefix = filtersActive(viewState.filters) ? '筛选前 ' : '';
     const childText = query.children
       ? `${query.children} 位儿童${query.child_ages.length ? `（${query.child_ages.join('、')} 岁）` : '（年龄未返回）'}`
       : '';
@@ -250,7 +255,7 @@
         </div>
         <div class="r8-hero-meta">
           <span>${icon('clock', 'r8-icon r8-inline-icon')}${retrieved ? `取价 ${esc(retrieved)}` : '取价时间待返回'}</span>
-          <span>${activeRows.length ? `${withOffers} 家渠道有报价` : '等待渠道报价'}</span>
+          <span>${activeRows.length ? esc(`${filterPrefix}${withOffers} 家渠道有报价${offerChannelNames.length ? `：${offerChannelNames.join('、')}` : ''}`) : '等待渠道报价'}</span>
           ${query.room_keyword ? `<span class="r8-keyword">房型关键词：${esc(query.room_keyword)}</span>` : ''}
         </div>
         <div class="r8-hotel-info-panel" data-r8-hotel-info-panel ${viewState.infoOpen ? '' : 'hidden'}>
@@ -542,7 +547,8 @@
   function renderFailureRow(row, options) {
     const { internal, scope } = options;
     const status = String(row.status || 'error');
-    const label = String(row.channel_label || row.channel_id || '渠道');
+    const rawLabel = String(row.channel_label || row.channel_id || '渠道');
+    const label = internal ? M.channelLabelText(rawLabel, false) : rawLabel;
     let message = String(row.message || '').trim();
     if (!message) message = M.statusLabel(status);
     if (status === 'not_found') message = `${message}${message.includes('无房') || message.includes('售罄') ? '' : '（未匹配到该酒店，不代表该酒店无房或售罄）'}`;
@@ -738,7 +744,7 @@
     const planKey = `plan:${scope}`;
     const planOpen = viewState.detailsOpen.has(planKey);
     const planHtml = skipped.length
-      ? `<details class="r8-plan-notes" data-r8-details="${esc(planKey)}" ${planOpen ? 'open' : ''}><summary data-r8-focus="plan:${esc(scope)}">${icon('info', 'r8-icon r8-inline-icon')}<span>查询范围与跳过说明 · ${skipped.length} 家</span>${icon('chevron', 'r8-icon r8-chevron')}</summary><ul>${skipped.map(item => `<li><span><b>${esc(item.channel_label || item.channel_id || '渠道')}</b><em>${esc(M.roleLabel(item.role))}</em></span><span>${esc(item.reason || '本次未查询该渠道。')}</span></li>`).join('')}</ul></details>`
+      ? `<details class="r8-plan-notes" data-r8-details="${esc(planKey)}" ${planOpen ? 'open' : ''}><summary data-r8-focus="plan:${esc(scope)}">${icon('info', 'r8-icon r8-inline-icon')}<span>查询范围与跳过说明 · ${skipped.length} 家</span>${icon('chevron', 'r8-icon r8-chevron')}</summary><ul>${skipped.map(item => `<li><span><b>${esc(M.channelLabelText(item.channel_label || item.channel_id || '渠道', result?.customer_pricing === true))}</b><em>${esc(M.roleLabel(item.role))}</em></span><span>${esc(item.reason || '本次未查询该渠道。')}</span></li>`).join('')}</ul></details>`
       : '';
     return `<footer class="r8-board-foot">
       <div class="r8-foot-line">${icon('shield', 'r8-icon r8-inline-icon')}<span>只读参考：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。</span></div>
@@ -775,7 +781,7 @@
     let html = '';
     if (hasOffers) {
       html += renderControls(result, query, scope, viewState, {});
-      html += `<div class="r8-result-meta"><div class="r8-result-count" role="status">${esc(countText)}</div>${truncated ? `<div class="r8-truncated-note">${upstreamTruncated ? '供应商提示其返回方案已截断，以下不是该渠道的全部方案。' : '返回结果可能已截断，当前展示为接口返回的部分方案。'}</div>` : ''}</div>`;
+      html += `<div class="r8-result-meta"><div class="r8-result-count" role="status">${esc(countText)}</div>${filtered ? `<div class="r8-filter-note">筛选只影响当前展示：早餐、床型或退改信息未返回的方案不会出现在对应筛选条件下；顶部“筛选前”数字是完整结果。</div>` : ''}${truncated ? `<div class="r8-truncated-note">${upstreamTruncated ? '供应商提示其返回方案已截断，以下不是该渠道的全部方案。' : '返回结果可能已截断，当前展示为接口返回的部分方案。'}</div>` : ''}</div>`;
       if (selectedHidden) html += `<div class="r8-selection-hidden">${icon('info', 'r8-icon r8-inline-icon')}<span>已选方案被当前筛选隐藏，选择仍然保留。</span><button type="button" class="r8-text-button" data-r8-clear-filters data-r8-focus="clear-hidden:${esc(scope)}">清空条件</button></div>`;
       if (query.room_keyword && allOffers.length) {
         const keyword = query.room_keyword.toLowerCase();
@@ -787,8 +793,15 @@
         html += renderRoomGroup(first, { scope, result, customer, viewState, strictIds, selectedId: selected.selectedId });
         if (others.length) {
           const otherOfferCount = others.reduce((sum, group) => sum + group.representatives.length + group.extras.length, 0);
+          const firstChannelLabels = new Set(first.allItems.map(item => item.view.channelLabel).filter(Boolean));
+          const hiddenChannels = Array.from(new Set(others
+            .flatMap(group => group.allItems.map(item => item.view.channelLabel))
+            .filter(label => label && !firstChannelLabels.has(label))));
+          const hiddenChannelNote = hiddenChannels.length
+            ? `（含 ${hiddenChannels.slice(0, 3).join('、')}${hiddenChannels.length > 3 ? ' 等' : ''}）`
+            : '';
           html += `<div class="r8-other-rooms">
-            <button type="button" class="r8-other-toggle" data-r8-other-rooms data-r8-focus="other-rooms:${esc(scope)}" aria-expanded="${viewState.otherRoomsOpen ? 'true' : 'false'}">${icon('chevron', `r8-icon r8-chevron${viewState.otherRoomsOpen ? ' is-open' : ''}`)}<span>${viewState.otherRoomsOpen ? '收起其他房型' : `其他 ${others.length} 个房型`}</span><span class="r8-other-count">${otherOfferCount} 个方案</span></button>
+            <button type="button" class="r8-other-toggle" data-r8-other-rooms data-r8-focus="other-rooms:${esc(scope)}" aria-expanded="${viewState.otherRoomsOpen ? 'true' : 'false'}">${icon('chevron', `r8-icon r8-chevron${viewState.otherRoomsOpen ? ' is-open' : ''}`)}<span>${esc(viewState.otherRoomsOpen ? '收起其他房型' : `其他 ${others.length} 个房型${hiddenChannelNote}`)}</span><span class="r8-other-count">${otherOfferCount} 个方案</span></button>
             ${viewState.otherRoomsOpen ? others.map(group => renderRoomGroup(group, { scope, result, customer, viewState, strictIds, selectedId: selected.selectedId, secondary: true })).join('') : ''}
           </div>`;
         }
@@ -1837,14 +1850,20 @@
       try { renderAssistantConversation(); } catch {}
     }
   }
+  function renderRedactedHistory(entries) {
+    const note = entries.map(item => String(item?.note || '').trim()).find(Boolean)
+      || '含内部旅行价格、佣金或估值的历史结果已隐藏，请按当前账号权限重新查询。';
+    return `<div class="r8-blocked r8-history-redacted" role="status">${icon('shield', 'r8-icon r8-status-icon')}<div><strong>历史报价已隐藏</strong><div class="r8-blocked-copy">${esc(note)} 如需查看最新价格，请重新发送同一查询。</div></div></div>`;
+  }
   function installHooks() {
     const previousRender = window.renderAssistantTravelResults;
     window.renderAssistantTravelResults = function (results, context = {}) {
       if (!Array.isArray(results) || !results.length) return typeof previousRender === 'function' ? previousRender.apply(this, arguments) : '';
-      const newHotelResults = results.filter(item => M.isRound8Result(item));
-      if (!newHotelResults.length) return typeof previousRender === 'function' ? previousRender.apply(this, arguments) : '';
-      const others = results.filter(item => !newHotelResults.includes(item));
-      const hotelHtml = renderHotelResults(newHotelResults, context || {});
+      const redactedResults = results.filter(item => item && (item.redacted === true || item.travel_history_redacted === true));
+      const newHotelResults = results.filter(item => !redactedResults.includes(item) && M.isRound8Result(item));
+      const others = results.filter(item => !newHotelResults.includes(item) && !redactedResults.includes(item));
+      let hotelHtml = redactedResults.length ? renderRedactedHistory(redactedResults) : '';
+      if (newHotelResults.length) hotelHtml += renderHotelResults(newHotelResults, context || {});
       const otherHtml = others.length && typeof previousRender === 'function' ? previousRender.call(this, others, context) : '';
       return `${hotelHtml}${otherHtml}`;
     };

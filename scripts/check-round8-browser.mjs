@@ -503,7 +503,7 @@ async function scenarioInternalDesktop() {
     assert.equal(await page.locator('.r8-offer.is-selected').count(), 1);
 
     // Benefits and internal commission are in the row details, not the customer view.
-    const benefitsOffer = page.locator('.r8-offer').filter({ hasText: '权益价渠道二' }).first();
+    const benefitsOffer = page.locator('.r8-offer').filter({ hasText: 'FlyBest' }).first();
     assert.match(normalize(await benefitsOffer.innerText()), /预计佣金 ¥312/, 'internal commission type/amount is visible in the collapsed row');
     assert.equal(await benefitsOffer.locator('.r8-badge-soft').count(), 0, 'the duplicate 权益价 badge is suppressed');
     await benefitsOffer.locator('details.r8-offer-details > summary').click();
@@ -966,7 +966,7 @@ async function scenarioMobile360Live() {
     assert.equal(confirmedSelection.r8OfferId, events[4].row.offers[0].offer_id);
     assert.equal(await page.locator('.assistant-message .r8-offer').count(), 2);
     assert.equal(await page.locator('.assistant-message .r8-failure-row').count(), 1, 'the failed channel must be a visible row and not hide the two successful rows');
-    assert.match(await textOf(page, '.assistant-message .r8-failure-row'), /公开住宿价渠道二/);
+    assert.match(await textOf(page, '.assistant-message .r8-failure-row'), /Skiplagged/);
     assert.equal(await page.locator('.assistant-message .r8-progress').count(), 0, 'the saved final card need not keep a live progress bar');
     assert.equal(await page.locator('.assistant-message .r8-incomplete').count(), 0);
     assert.equal((await directQuoteCallIds(page)).length, 1, 'completion must not automatically retry');
