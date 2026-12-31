@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-31T15:50:48.320Z",
-  "branch": "round8-integration",
+  "generatedAt": "2026-12-31T16:11:03.153Z",
+  "branch": "main",
   "fixtures": {
     "directory": "tests/fixtures/round8",
     "files": 8,
@@ -20,14 +20,14 @@
   "clock": "2026-12-31T15:20:00.000Z",
   "timing": {
     "firstRow": {
-      "simulatedFetchToFirstResultMs": 433.3,
-      "firstResultArrivalToSelectableMs": 19.5
+      "simulatedFetchToFirstResultMs": 433.8,
+      "firstResultArrivalToSelectableMs": 18.9
     },
     "finalResult": {
       "finalResultArrivalToSavedCardMs": 19.8
     },
     "timeout": {
-      "abortedAfterMs": 907.1
+      "abortedAfterMs": 914.1
     }
   },
   "screenshots": [
@@ -59,6 +59,8 @@
     "A/B overlap: two requests, B final does not contain A, late A preserves B",
     "timeout: no automatic retry; previous safe row retained and marked incomplete",
     "unsupported direct-quote mode: travel_quote 404 followed by one chat request, no duplicate user message",
+    "legacy backend 400 text validation is treated as unsupported mode and falls back once without duplicating the user message",
+    "new form search without a resolved city is routed to the AI chat once; the city field is hidden and never required",
     "server error: one travel_quote request, error reply, no retry"
   ]
 }

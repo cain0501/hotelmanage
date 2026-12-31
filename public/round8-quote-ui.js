@@ -1016,7 +1016,7 @@
     field.classList.toggle('is-invalid', Boolean(invalid));
   }
   function resetFormInvalid() {
-    for (const id of ['round8QuoteHotel', 'round8QuoteCity', 'round8QuoteCheckIn', 'round8QuoteCheckOut', 'round8QuoteRooms', 'round8QuoteAdults', 'round8QuoteChildren', 'round8QuoteChildAges']) setFieldInvalid(id, false);
+    for (const id of ['round8QuoteHotel', 'round8QuoteCheckIn', 'round8QuoteCheckOut', 'round8QuoteRooms', 'round8QuoteAdults', 'round8QuoteChildren', 'round8QuoteChildAges']) setFieldInvalid(id, false);
   }
   function setFormStatus(message, kind = '') {
     const node = byId('round8QuoteFormStatus');
@@ -1089,7 +1089,7 @@
       composer.value = '';
       if (typeof syncAiComposerHeight === 'function') { try { syncAiComposerHeight(); } catch {} }
     }
-    const focusOrder = ['round8QuoteHotel', 'round8QuoteCity', 'round8QuoteCheckIn', 'round8QuoteCheckOut'];
+    const focusOrder = ['round8QuoteHotel', 'round8QuoteCheckIn', 'round8QuoteCheckOut'];
     const firstEmpty = focusOrder.find(id => !field(id).value) || 'round8QuoteHotel';
     setTimeout(() => {
       const node = field(firstEmpty);
@@ -1126,7 +1126,6 @@
     };
     const checks = [
       ['round8QuoteHotel', query.hotel_name, '请填写酒店名称'],
-      ['round8QuoteCity', query.city, '请填写城市'],
       ['round8QuoteCheckIn', query.check_in, '请选择入住日期'],
       ['round8QuoteCheckOut', query.check_out, '请选择离店日期'],
     ];
@@ -1146,7 +1145,7 @@
     }
     return { ok: true, query };
   }
-  function handleQuoteFormSubmit(event) {
+  async function handleQuoteFormSubmit(event) {
     event.preventDefault();
     // Enter/double-click can fire two submits before the sheet hides.
     const now = Date.now();
@@ -1167,6 +1166,25 @@
     const userText = quoteUserText(query);
     const source = ui.formSource;
     closeQuoteForm();
+    // City is never asked from the user. A resolved city (for example from an
+    // existing result/refresh) can still use the direct SSE quote. For a new
+    // search the AI model resolves city + hotel identity from the natural
+    // language, then calls the same comparison tools.
+    if (!query.city && source !== 'refresh') {
+      if (typeof saveAssistantMessage === 'function') {
+        try { await saveAssistantMessage('user', userText, {}, conversationId, currentUser.id); } catch {}
+      }
+      if (typeof runAssistantChat === 'function') {
+        await runAssistantChat(userText, '', {
+          conversationId,
+          userId: currentUser.id,
+          epoch: typeof sessionEpoch !== 'undefined' ? sessionEpoch : 0,
+        });
+      } else {
+        setAppStatus('酒店城市待 AI 识别，请稍后重试。', 'error');
+      }
+      return;
+    }
     startDirectQuote({
       query, userText, conversationId, userId: currentUser.id,
       epoch: typeof sessionEpoch !== 'undefined' ? sessionEpoch : 0,
@@ -1351,7 +1369,11 @@
   }
   function looksLikeUnsupportedDirectQuote(status, message) {
     if (status === 404 || status === 405) return true;
-    return status === 400 && /travel_quote|unknown mode|invalid mode|unsupported mode|不支持的\s*mode|未知.*mode|不支持.*模式/i.test(String(message || ''));
+    // Before the Round 8 function is deployed, the old handler ignores
+    // `mode: travel_quote` and validates the (absent) `text` field, returning
+    // this generic 400. Treat that legacy response as unsupported so the page
+    // keeps the old chat fallback instead of showing a misleading form error.
+    return status === 400 && /travel_quote|unknown mode|invalid mode|unsupported mode|不支持的\s*mode|未知.*mode|不支持.*模式|请输入\s*1\s*到\s*2000\s*字的内容/i.test(String(message || ''));
   }
   async function showDirectError(live, message) {
     const safe = String(message || '查价未完成，请稍后再试。');

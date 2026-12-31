@@ -85,10 +85,11 @@ $env:ROUND8_BRANCH = 'round8-integration'
 2. UI 第八轮实现、20 张截图、UI 交接单（`round8-ui@418dabb`）。
 3. 两端已在 `round8-integration` 合并，70/70 单测、三套 typecheck、四组 SQL、三套浏览器回归全部通过；该分支已推送并合入 `main`，用于前端网站测试。
 4. 新协议的客户 `match_summary`、`on_request` 参考标记、供应商截断提示已在 UI 侧适配并有测试。
+5. 2027-01-01 线上测试后的补充修复：旧后端 400 文本校验响应会回退到旧 AI 对话；城市字段不再显示/不要求用户填写，新搜索由 AI 解析城市和酒店（详见第 7 节）。
 
 上线前仍需完成/确认：
 
-1. **前端网站发布**：负责人已授权把 `round8-integration` 合并到 `main` 并推送，GitHub Pages 将发布 `public/` 前端；打开 [网站](https://cain0501.github.io/hotelmanage/) 登录即可测试新界面。生产后端函数、数据库迁移仍未部署，所以线上新查价接口仍会走旧对话回退；完整后端联调和生产发布仍需 Codex/负责人确认。
+1. **前端网站发布**：`round8-integration` 已合并到 `main` 并推送，GitHub Pages 发布 `public/` 前端；打开 [网站](https://cain0501.github.io/hotelmanage/) 登录即可测试新界面。生产后端函数、数据库迁移仍未部署，所以线上直接询价仍会回退旧对话查价；完整后端联调和生产发布仍需 Codex/负责人确认。
 2. **真实后端联调**：真实 JWT/CORS、`travel_quote` SSE 在 Edge/Cloudflare 下的缓冲与断开、真实渠道调用次数、真实 OAuth/API Key、真实模型与历史消息隔离。UI 在接口 404/405 或不支持 mode 时会回退旧对话路径，但真实后端必须部署并保持字段约定。
 3. **生产迁移**：`20261231120000_round8_hotel_intelligence.sql` 尚未应用；生产 `hotel_profiles` 的 RLS/角色权限、触发器行为需核实。新资格/代码字段只能由 service-role 管理接口写入，不能由浏览器直写。
 4. **真实素材**：真实字体、真实酒店/房型图片及其 CSP/授权链接、真实 CDN 失败回退未验证。
@@ -103,7 +104,23 @@ $env:ROUND8_BRANCH = 'round8-integration'
 - 只回退 UI 实现：在 `round8-ui` 上回退 `de174c7`（随后回退文档提交），或由集成负责人在合并提交上反向回退；不要只删新 JS/CSS 而保留 `index.html` 引用。
 - 后端回退参考 `round8-review-handoff.md` 与 `round8-self-review.md`；迁移是纯增量，但含 CHECK/触发器，回滚时按交接文档处理。
 
-## 7. 相关文档
+## 7. 2027-01-01 线上测试后的修复
+
+前端发布后，真实网站上直接询价暴露了两个兼容问题，均已修复并推送 `main`：
+
+1. **旧后端不识别 `travel_quote`**：生产旧的 `ai-accounting` 把请求当成普通文本，返回 400“请输入 1 到 2000 字的内容”。前端现在把这种旧后端响应也识别为“直接询价接口尚未上线”，自动回退现有 AI 对话查价，不再把该文本错误显示成查价失败。
+2. **城市不应要求用户填写**：移除查价表单里的可见“城市”输入（保留隐藏内部值用于刷新/已定位场景）。新搜索未解析出城市时，前端将“广州瑰丽”等自然语言请求交给 AI 对话，由模型识别城市与酒店后再调用查价工具；仅当城市已由已有结果/刷新流程确定时，才直接调用 `travel_quote` SSE。表单文案也改为“城市由 AI 自动识别”。
+
+补充验证（`main` 上）：
+
+- Node 全套测试：70/70 通过（`main-city-ai-unit-2.log`）。
+- 第八轮浏览器回归：新增“旧后端 400 回退”和“无城市字段时表单转 AI 对话、用户消息不重复”场景，全部通过（`main-city-ai-browser-3.log`）。
+- 第七轮浏览器回归与既有全量浏览器 E2E：通过（`main-city-ai-browser-round7.log`、`main-city-ai-browser-existing.log`）。
+- 前端语法检查（`round8-quote-ui.js`、`app.js`、回归脚本）：exit 0。
+
+生产后端仍未部署：这台机器有 Supabase CLI（`C:\Users\Administrator\AppData\Local\supabase\supabase.exe`），但未登录且没有 `SUPABASE_ACCESS_TOKEN`；`supabase login` 无法在非交互式环境中自动完成。需要负责人在本机登录 Supabase 或提供可用部署方式，之后才能部署 `ai-accounting` 函数和迁移，完整测试新的后端查价。
+
+## 8. 相关文档
 
 - [服务端复审交接](round8-review-handoff.md)
 - [服务端分身自审记录](round8-self-review.md)

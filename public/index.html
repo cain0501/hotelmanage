@@ -714,13 +714,13 @@
                     <div>
                       <p class="r8-kicker">ROOM RATE ENQUIRY</p>
                       <h3 class="r8-sheet-title" id="round8QuoteSheetTitle">酒店查价</h3>
-                      <p class="r8-sheet-copy">核对酒店、城市和入住条件后直接查询。条件不全时只补缺项；只读参考，不锁价、不预订。</p>
+                      <p class="r8-sheet-copy">输入酒店名称或搜索词，城市由 AI 自动识别。核对入住条件后查询；只读参考，不锁价、不预订。</p>
                     </div>
                     <button type="button" class="r8-sheet-close" id="round8QuoteSheetClose" aria-label="关闭查价表单">×</button>
                   </header>
                   <div class="r8-sheet-grid">
-                    <label class="r8-sheet-field is-wide">酒店名称<input id="round8QuoteHotel" name="hotel_name" type="text" autocomplete="organization" placeholder="如：Rosewood Guangzhou" required /></label>
-                    <label class="r8-sheet-field">城市<input id="round8QuoteCity" name="city" type="text" autocomplete="address-level2" placeholder="如：Guangzhou" required /></label>
+                    <label class="r8-sheet-field is-wide">酒店名称 / 搜索词<input id="round8QuoteHotel" name="hotel_name" type="text" autocomplete="organization" placeholder="如：广州瑰丽 / Rosewood Guangzhou" required /></label>
+                    <input id="round8QuoteCity" name="city" type="hidden" value="" />
                     <label class="r8-sheet-field">入住日期<input id="round8QuoteCheckIn" name="check_in" type="date" required /></label>
                     <label class="r8-sheet-field">离店日期<input id="round8QuoteCheckOut" name="check_out" type="date" required /></label>
                     <label class="r8-sheet-field is-narrow">间数<input id="round8QuoteRooms" name="rooms" type="number" min="1" max="8" step="1" inputmode="numeric" value="1" /></label>

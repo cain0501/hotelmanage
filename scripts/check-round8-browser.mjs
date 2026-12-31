@@ -174,6 +174,7 @@ function installQuoteTestNetwork() {
     state.calls.push(call);
     if (body.mode === 'travel_quote') {
       if (state.travelBehavior === 'unsupported') return json({ error: 'Unsupported mode: travel_quote' }, 404);
+      if (state.travelBehavior === 'legacy_text_error') return json({ error: '请输入 1 到 2000 字的内容' }, 400);
       if (state.travelBehavior === 'server_error') return json({ error: '查价服务暂时不可用，请稍后重试。' }, 503);
       let controllerRef = null;
       const stream = new ReadableStream({
@@ -858,8 +859,13 @@ async function scenarioMobile360Live() {
     await page.waitForSelector('#round8QuoteSheet:not([hidden])');
     assert.equal(normalize(await page.locator('#round8QuoteSheetTitle').innerText()), '酒店查价');
     assert.equal(await page.locator('#round8QuoteCurrency').inputValue(), 'CNY', 'currency must never default silently to an unknown code');
+    assert.equal(await page.locator('#round8QuoteCity').getAttribute('type'), 'hidden', 'city is an internal value, not a user field');
+    assert.equal(await page.locator('#round8QuoteCity').isVisible(), false);
+    assert.equal(await page.locator('#round8QuoteCity').getAttribute('required'), null, 'city must never be required from the user');
     await page.fill('#round8QuoteHotel', 'Rosewood Guangzhou');
-    await page.fill('#round8QuoteCity', 'Guangzhou');
+    // Simulate a city already resolved by AI/refresh so this scenario can keep
+    // exercising the direct travel_quote SSE path.
+    await page.evaluate(() => { document.getElementById('round8QuoteCity').value = 'Guangzhou'; });
     await page.fill('#round8QuoteCheckIn', '2027-06-01');
     // Submit with the checkout missing: the sheet stays open and marks the field.
     await page.locator('#round8QuoteFormSubmit').click();
@@ -1337,6 +1343,43 @@ async function scenarioSyntheticEdges() {
   assertNoPageErrors(app, 'synthetic edge cases');
 }
 
+async function scenarioCityInferenceThroughAi() {
+  const convId = 'conv-city-ai';
+  const app = await openApp({
+    viewport: { width: 700, height: 900 },
+    features: INTERNAL_FEATURES,
+    conversations: [conversation(convId, '城市识别', 30)],
+    messages: [],
+    aiSettings: AI_SETTINGS,
+  });
+  const { page } = app;
+  try {
+    await page.locator('#round8QuoteEntry').click();
+    await page.waitForSelector('#round8QuoteSheet:not([hidden])');
+    assert.equal(await page.locator('#round8QuoteCity').getAttribute('type'), 'hidden');
+    assert.equal(await page.locator('#round8QuoteCity').isVisible(), false, 'the user must not be asked to fill city');
+    assert.equal(await page.locator('#round8QuoteCity').getAttribute('required'), null);
+    await page.fill('#round8QuoteHotel', '广州瑰丽');
+    await page.fill('#round8QuoteCheckIn', '2027-06-01');
+    await page.fill('#round8QuoteCheckOut', '2027-06-03');
+    await page.locator('#round8QuoteFormSubmit').click();
+    await page.waitForFunction(() => window.__r8Net.chatCalls.length === 1);
+    await page.waitForFunction(() => document.getElementById('aiAccountingStatus')?.textContent.includes('回答完成'));
+    const modes = await page.evaluate(() => window.__r8Net.calls.map(call => call.mode));
+    assert.deepEqual(modes, ['chat'], 'a new search without city must let the AI resolve hotel/city, not call travel_quote with a blank city');
+    const chatCall = await page.evaluate(() => window.__r8Net.chatCalls[0]);
+    assert.match(chatCall.text, /广州瑰丽/);
+    assert.match(chatCall.text, /2027-06-01/);
+    assert.match(chatCall.text, /2027-06-03/);
+    assert.equal(await page.locator('.assistant-message.user').count(), 1, 'form-to-AI handoff saves the natural-language request once');
+    assert.equal(await page.locator('.assistant-message.assistant').count(), 1);
+    assert.equal(await page.locator('#round8QuoteSheet').evaluate(element => element.hidden), true);
+  } finally {
+    await app.context.close();
+  }
+  assertNoPageErrors(app, 'city inference through AI');
+}
+
 async function scenarioConcurrencyAndFallback() {
   const queryA = {
     hotel_name: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
@@ -1487,6 +1530,23 @@ async function scenarioConcurrencyAndFallback() {
     assert.equal(await fallbackPage.locator('.assistant-message.assistant').count(), 1);
     assert.equal(await fallbackPage.locator('.r8-quote-board').count(), 0);
 
+    // A still-old production function does not know travel_quote and validates
+    // the absent `text` field. That exact legacy 400 must also fall back
+    // instead of showing "请输入 1 到 2000 字的内容" as a pricing error.
+    await fallbackPage.evaluate(() => { window.__r8Net.travelBehavior = 'legacy_text_error'; });
+    await fallbackPage.evaluate(({ query, conversationId }) => {
+      window.Round8QuoteEntry.startDirectQuote({
+        query, userText: '请查旧后端接口', conversationId, userId: currentUser.id, epoch: sessionEpoch,
+        requestId: 'r8-legacy-backend', source: 'legacy-backend-test',
+      }).catch(() => {});
+    }, { query: queryA, conversationId: fallbackConv });
+    await fallbackPage.waitForFunction(() => window.__r8Net.chatCalls.length === 2);
+    await fallbackPage.waitForFunction(() => document.querySelectorAll('.assistant-message.assistant').length === 2);
+    assert.equal(await fallbackPage.locator('.r8-live-message').count(), 0, 'legacy 400 fallback removes the live card');
+    assert.equal(await fallbackPage.locator('.assistant-message.user').count(), 2, 'legacy fallback must not duplicate the user message');
+    assert.equal(await fallbackPage.evaluate(() => window.__r8Net.calls.map(call => call.mode).join(',')), 'travel_quote,chat,travel_quote,chat');
+    assert.equal(await fallbackPage.locator('.assistant-message.assistant').last().innerText().then(text => text.includes('查价未完成')), false);
+
     // A real server failure is shown as an error reply and is not retried.
     await fallbackPage.evaluate(() => { window.__r8Net.travelBehavior = 'server_error'; });
     await fallbackPage.evaluate(({ query, conversationId }) => {
@@ -1495,14 +1555,14 @@ async function scenarioConcurrencyAndFallback() {
         requestId: 'r8-server-error', source: 'error-test',
       }).catch(() => {});
     }, { query: queryA, conversationId: fallbackConv });
-    await fallbackPage.waitForFunction(() => document.querySelectorAll('.assistant-message.assistant').length === 2 && document.querySelector('.assistant-message.assistant:last-of-type')?.innerText.includes('查价未完成'));
+    await fallbackPage.waitForFunction(() => document.querySelectorAll('.assistant-message.assistant').length === 3 && document.querySelector('.assistant-message.assistant:last-of-type')?.innerText.includes('查价未完成'));
     assert.match(normalize(await fallbackPage.locator('.assistant-message.assistant').last().innerText()), /查价服务暂时不可用/);
     assert.match(await textOf(fallbackPage, '#aiAccountingStatus'), /查价服务暂时不可用/);
     assert.equal(await fallbackPage.locator('.r8-live-message').count(), 0);
     await fallbackPage.waitForTimeout(150);
     const finalCalls = await fallbackPage.evaluate(() => window.__r8Net.calls.map(call => call.mode));
-    assert.deepEqual(finalCalls, ['travel_quote', 'chat', 'travel_quote']);
-    assert.equal(await fallbackPage.evaluate(() => window.__r8Net.chatCalls.length), 1);
+    assert.deepEqual(finalCalls, ['travel_quote', 'chat', 'travel_quote', 'chat', 'travel_quote']);
+    assert.equal(await fallbackPage.evaluate(() => window.__r8Net.chatCalls.length), 2);
   } finally {
     await fallbackApp.context.close();
   }
@@ -1520,6 +1580,8 @@ async function runRound8BrowserSuite() {
   console.log('[round8-ui] mobile points/filter/selection scenario passed');
   await scenarioMobile360Live();
   console.log('[round8-ui] 360px direct-quote form / stream / timeout scenario passed');
+  await scenarioCityInferenceThroughAi();
+  console.log('[round8-ui] natural-language hotel search routes through AI for city/hotel resolution without a visible city field');
   await scenarioCustomerAllFixtures();
   console.log('[round8-ui] all four customer fixtures scenario passed');
   await scenarioMultiHotel();
@@ -1553,6 +1615,8 @@ try {
       'A/B overlap: two requests, B final does not contain A, late A preserves B',
       'timeout: no automatic retry; previous safe row retained and marked incomplete',
       'unsupported direct-quote mode: travel_quote 404 followed by one chat request, no duplicate user message',
+      'legacy backend 400 text validation is treated as unsupported mode and falls back once without duplicating the user message',
+      'new form search without a resolved city is routed to the AI chat once; the city field is hidden and never required',
       'server error: one travel_quote request, error reply, no retry',
     ],
   }, null, 2));
