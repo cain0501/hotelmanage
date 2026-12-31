@@ -82,7 +82,7 @@
 - `ai-accounting` 已重新部署为版本 43（ACTIVE，2026-12-28 08:34 UTC），本地 `npm test` 27/27 通过。
 - 仍未验证：登录后的 AI 工作台端到端（模型实际触发旅行工具、回答带来源/查询时间/参考价声明、卡片渲染、图片 CDN、H5 跳转、移动端）；2.0 OAuth 闭环（锁价、下单、查单、取消）仍未接入。
 
-## 2026-12-31 更新：第七轮 Muse 多源旅行只读接入
+## 2026-12-31 更新：第七轮 Muse 多源旅行只读接入（初版，已被下方返工更新覆盖）
 
 已把 Muse 技能包中的 11 个连接器整理为奢隐自己的服务端只读接入，不再要求通过 Muse 的凭据代理调用：
 
@@ -94,7 +94,7 @@
 - FlyBest 授权：`supabase/functions/travel-channel-oauth` 使用 OAuth 2.1 + PKCE + 动态公共客户端注册；令牌仅存服务端专用表。
 - 数据库：`20261231100000_travel_channel_management.sql`（管理员偏好、测试/查询遥测、服务端 OAuth 状态/令牌表）。
 - 所有查询仍为只读参考价，不锁价、不预订、不支付。Trip Deals 真实工具列表为空，标记服务暂停；携程问道只作为自然语言参考；LiteAPI 沙盒标记；不同条件只在精确可比组内排名。
-- 本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。
+- 初版本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。**返工后的最终验证（56/56 等）见下方返工更新。**
 - 上线前待办：执行迁移；重新部署 `ai-accounting`；部署 `admin-travel-channels` 与 `travel-channel-oauth --no-verify-jwt`；管理员在页面完成 FlyBest OAuth 并逐个测试 Keyed 渠道。生产 Keyed 调用尚未由本代理执行。
 - 详细说明、费用提醒和验收边界见 `docs/round7-travel-channel-integration.md`。
 
