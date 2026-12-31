@@ -39,10 +39,12 @@
 
 1. 在 Supabase SQL Editor 执行最新的 `supabase-schema.sql`，会一并创建 AI 设置、会话、上下文、待确认任务和专业知识库表。
 2. 部署 `supabase/functions/ai-accounting` Edge Function。
-3. 在 Supabase Edge Function Secrets 中设置 `AI_API_KEY`，不要把 API Key 写进前端或 GitHub。
-4. 网站登录后打开“AI 工作台”，填写接口地址、模型名称并启用。
-5. 输入自然语言，AI 会区分经营查询、记账请求和一般/专业知识问题；涉及保存时仍先生成草稿。
-6. 在“专业知识库”中先保存酒店规则草稿，点击“发布使用”后 AI 才会检索该知识。
-7. 在 Supabase SQL Editor 执行 `supabase/assistant-memory-migration.sql`，启用 AI 记忆表；“AI 记忆”页面中的内容只有手动保存或对话确认后才会生效。
+3. 在 Supabase Edge Function Secrets 中设置 `AI_USER_KEY_ENCRYPTION_SECRET`（用于加密每个用户保存的模型 API Key），并保留 `AI_API_KEY` 仅作为管理员账号的兜底 Key；不要把任何 Key 写进前端或 GitHub。
+4. 重新部署 `supabase/functions/ai-accounting`。首次保存个人 Key 时会自动创建私有 Storage bucket `ai-user-keys`，不要把它设为 public。
+5. 管理员在“用户管理 → 权限”中给普通用户分配“AI 工作台”和“模型配置”权限。
+6. 普通用户登录后在“设置 → 模型配置”里粘贴自己的 API Key、填写模型名并勾选启用；普通用户没有配置个人 Key 时不会使用全局 `AI_API_KEY`。
+7. 输入自然语言，AI 会区分经营查询、记账请求和一般/专业知识问题；涉及保存时仍先生成草稿。
+8. 在“专业知识库”中先保存酒店规则草稿，点击“发布使用”后 AI 才会检索该知识。
+9. 在 Supabase SQL Editor 执行 `supabase/assistant-memory-migration.sql`，启用 AI 记忆表；“AI 记忆”页面中的内容只有手动保存或对话确认后才会生效。
 
-默认按 OpenAI 兼容接口调用，DeepSeek 可填写 `https://api.deepseek.com`。模型配置只保存接口地址、模型名和开关，密钥由 Edge Function Secret 管理。
+默认按 OpenAI 兼容接口调用，DeepSeek 可填写 `https://api.deepseek.com`。每个用户自己的 API Key 使用 AES-GCM 加密后存放在服务端私有 Storage，不会回显到浏览器；管理员未配置个人 Key 时才使用后台默认 Key。

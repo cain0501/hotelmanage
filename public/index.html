@@ -493,7 +493,7 @@
           <p>工作台状态</p>
           <small id="cloudStatus">云端同步准备中</small>
           <small id="currentUserEmail"></small>
-          <small class="app-version">版本 20261230-132</small>
+          <small class="app-version">版本 20261231-136</small>
           <button class="text-button sidebar-action" id="migrateLocalData" type="button">上传本地数据</button>
           <button class="text-button sidebar-action" id="signOut" type="button">退出登录</button>
         </div>
@@ -761,10 +761,12 @@
                         <form id="aiSettingsForm" class="ai-settings-form">
                            <label>接口类型<select id="aiProvider"><option value="openai-compatible">OpenAI 兼容接口</option><option value="deepseek">DeepSeek</option><option value="custom">自定义接口（需后台白名单）</option></select></label>
                            <label>接口地址<input id="aiBaseUrl" type="url" readonly aria-readonly="true" placeholder="https://api.openai.com/v1" /></label>
+                           <label>个人 API Key<input id="aiApiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" placeholder="粘贴你自己的 API Key" /></label>
+                           <p class="ai-security-note" role="status"><span id="aiApiKeyStatus">正在读取个人 API Key…</span> <button type="button" class="text-button" id="aiApiKeyClear" hidden>清除</button></p>
                           <label>模型名称<input id="aiModel" placeholder="gpt-4o-mini" /></label>
                           <label>温度<input id="aiTemperature" type="number" min="0" max="0.5" step="0.1" /></label>
                           <label class="ai-toggle"><input id="aiEnabled" type="checkbox" />启用一句话记账</label>
-                          <p class="ai-security-note">API Key 不保存在浏览器。部署 Edge Function 后，在 Supabase Secrets 中设置 <code>AI_API_KEY</code>。</p>
+                          <p class="ai-security-note">每个账号使用自己保存的 API Key，只用于自己的 AI 请求，不会和其他用户共用。Key 仅保存在服务端私有存储，不回显到页面；管理员未配置个人 Key 时使用后台默认 Key。</p>
                           <div class="ai-entry-actions"><span id="aiSettingsStatus" class="ai-status" role="status"></span><button class="button primary" type="submit">保存配置</button></div>
                          </form>
                        </section>
@@ -1048,7 +1050,7 @@
 <script src="hotels.js?v=123"></script>
 <script src="operations.js?v=121"></script>
 <script src="journal.js?v=122"></script>
-<script src="app.js?v=20261230-135"></script>
+<script src="app.js?v=20261231-136"></script>
     <script src="dusk-motion.js?v=20261230-117"></script>
   </body>
 </html>

@@ -25,6 +25,13 @@ import type { KnowledgeMatch, KnowledgeRow } from './knowledge-retrieval.ts';
 import { callBusinessSummary, callIncomeQuery, callOrderQuery, normalizeQueryDate } from './order-query.ts';
 import { DRAFT_WRITE_TOOL_NAMES, routeChatRequest } from './chat-routing.ts';
 import type { ChatRoute } from './chat-routing.ts';
+import {
+  clearUserAiKey,
+  getUserAiKeyStatus,
+  loadUserAiKey,
+  normalizeUserAiApiKey,
+  saveUserAiKey,
+} from './user-ai-key.ts';
 
 const travelSearchEnabled = isTravelProviderConfigured();
 let travelProviderInstance: TravelProvider | null = null;
@@ -1668,17 +1675,45 @@ Deno.serve(async (request) => {
   if (profileError) return json({ error: '\u8d26\u6237\u6743\u9650\u6570\u636e\u6682\u672a\u53ef\u7528' }, 503);
   if (userError || !user) return json({ error: '\u767b\u5f55\u5df2\u8fc7\u671f\uff0c\u8bf7\u91cd\u65b0\u767b\u5f55' }, 401);
   if (!profile || profile.account_status !== 'approved') return json({ error: '\u8bf7\u5148\u7b49\u5f85\u7ba1\u7406\u5458\u5ba1\u6838\u901a\u8fc7' }, 403);
-  const { data: hasAiFeature, error: featureError } = await userClient.rpc('has_feature', { required_feature: 'ai.use' });
-  if (featureError) return json({ error: 'AI feature permission unavailable' }, 503);
-  if (!hasAiFeature) return json({ error: '\u5f53\u524d\u8d26\u6237\u672a\u88ab\u5206\u914d AI \u5de5\u4f5c\u53f0\u6743\u9650' }, 403);
-  const { data: canViewRawTravelPrice, error: travelPricePermissionError } = await userClient.rpc('has_feature', { required_feature: TRAVEL_RAW_PRICE_FEATURE });
-  if (travelPricePermissionError) return json({ error: '旅行报价权限数据暂不可用' }, 503);
-  const customerTravelView = !canViewRawTravelPrice;
-  if (userError || !user) return json({ error: '登录已过期，请重新登录' }, 401);
+  const userKeySecret = Deno.env.get('AI_USER_KEY_ENCRYPTION_SECRET') || '';
 
   try {
     const body = await request.json();
     const mode = String(body?.mode || 'accounting');
+    if (mode === 'get_ai_key_status' || mode === 'save_ai_key' || mode === 'clear_ai_key') {
+      const { data: canManageAiSettings, error: managePermissionError } = await userClient.rpc('has_feature', { required_feature: 'settings.manage' });
+      if (managePermissionError) return json({ error: '模型配置权限数据暂不可用' }, 503);
+      if (!canManageAiSettings) return json({ error: '当前账号未被分配模型配置权限' }, 403);
+      if (!adminClient) return json({ error: '服务端未配置个人 Key 存储' }, 503);
+      if (mode === 'get_ai_key_status') {
+        try {
+          return json({ data: await getUserAiKeyStatus(adminClient, user.id) });
+        } catch (error) {
+          return json({ error: `读取个人 API Key 状态失败：${error instanceof Error ? error.message : '未知错误'}` }, 500);
+        }
+      }
+      if (mode === 'clear_ai_key') {
+        try {
+          return json({ data: await clearUserAiKey(adminClient, user.id) });
+        } catch (error) {
+          return json({ error: `清除个人 API Key 失败：${error instanceof Error ? error.message : '未知错误'}` }, 500);
+        }
+      }
+      const normalizedKey = normalizeUserAiApiKey((body as Record<string, unknown>)?.api_key);
+      if (!normalizedKey.ok) return json({ error: normalizedKey.error }, 400);
+      if (!userKeySecret) return json({ error: '服务端尚未配置个人 Key 加密口令' }, 503);
+      try {
+        return json({ data: await saveUserAiKey(adminClient, user.id, normalizedKey.key, userKeySecret) });
+      } catch (error) {
+        return json({ error: `保存个人 API Key 失败：${error instanceof Error ? error.message : '未知错误'}` }, 500);
+      }
+    }
+    const { data: hasAiFeature, error: featureError } = await userClient.rpc('has_feature', { required_feature: 'ai.use' });
+    if (featureError) return json({ error: 'AI feature permission unavailable' }, 503);
+    if (!hasAiFeature) return json({ error: '当前账号未被分配 AI 工作台权限' }, 403);
+    const { data: canViewRawTravelPrice, error: travelPricePermissionError } = await userClient.rpc('has_feature', { required_feature: TRAVEL_RAW_PRICE_FEATURE });
+    if (travelPricePermissionError) return json({ error: '旅行报价权限数据暂不可用' }, 503);
+    const customerTravelView = !canViewRawTravelPrice;
     const text = String(body?.text || '').trim();
     const materials = materialContext(body as Record<string, unknown>);
     const materialAction = String(body?.material_action || '').trim();
@@ -1712,8 +1747,24 @@ Deno.serve(async (request) => {
       .eq('user_id', user.id)
       .maybeSingle();
     if (settings && settings.enabled === false) return json({ error: 'AI 功能尚未启用，请先在模型配置中启用' }, 400);
-    const apiKey = Deno.env.get('AI_API_KEY');
-    if (!apiKey) return json({ error: '后台尚未配置 AI_API_KEY' }, 503);
+    let personalApiKey = '';
+    let personalApiKeyError = '';
+    if (adminClient) {
+      try {
+        personalApiKey = await loadUserAiKey(adminClient, user.id, userKeySecret);
+      } catch (error) {
+        personalApiKeyError = error instanceof Error ? error.message : '读取个人 API Key 失败';
+      }
+    } else if (profile.role !== 'admin') {
+      personalApiKeyError = '服务端未配置个人 Key 存储';
+    }
+    const globalApiKey = Deno.env.get('AI_API_KEY') || '';
+    const apiKey = personalApiKey || (profile.role === 'admin' ? globalApiKey : '');
+    if (!apiKey) {
+      if (personalApiKeyError) return json({ error: `读取个人 API Key 失败：${personalApiKeyError}` }, 503);
+      if (profile.role === 'admin') return json({ error: '后台尚未配置 AI_API_KEY' }, 503);
+      return json({ error: '请先在设置 → 模型配置中填写并保存你自己的 API Key' }, 400);
+    }
     const baseUrl = safeBaseUrl(settings?.base_url || '');
     const model = settings?.model || Deno.env.get('AI_MODEL') || 'gpt-4o-mini';
     const temperature = Math.min(0.5, Math.max(0, Number(settings?.temperature ?? 0.1)));

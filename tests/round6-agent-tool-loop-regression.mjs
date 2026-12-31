@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import { saveUserAiKey } from '../supabase/functions/ai-accounting/user-ai-key.ts';
 
 /**
  * This regression runs the real supabase/functions/ai-accounting handler in
@@ -23,7 +24,8 @@ registerHooks({
 const env = {
   SUPABASE_URL: 'http://supabase.round6.test',
   SUPABASE_ANON_KEY: 'test-anon-key',
-  SUPABASE_SERVICE_ROLE_KEY: '',
+  SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
+  AI_USER_KEY_ENCRYPTION_SECRET: 'round6-user-key-encryption-secret',
   AI_API_KEY: 'test-model-key',
   AI_MODEL: 'controlled-model',
   AI_ALLOWED_HOSTS: 'api.openai.com',
@@ -65,7 +67,8 @@ const incomes = [
 const baseState = (overrides = {}) => ({
   user: { id: 'user-a' }, profile: { user_id: 'user-a', role: 'staff', account_status: 'approved' },
   settings: { user_id: 'user-a', base_url: 'https://api.openai.com/v1', model: 'controlled-model', temperature: 0, enabled: true },
-  deniedFeatures: [], orders, incomes, assistant_memories: [], rpcCalls: [], writes: [], drafts: [], source: 'live', ...overrides,
+  deniedFeatures: [], orders, incomes, assistant_memories: [], rpcCalls: [], writes: [], drafts: [], source: 'live',
+  storage: new Map(), buckets: new Set(), userApiKeySeeded: false, lastModelAuthorization: '', ...overrides,
 });
 
 function resolveTable(table, state, query) {
@@ -87,6 +90,38 @@ function resolveTable(table, state, query) {
   }
   if (query.mode === 'one') return rows[0] || null;
   return query.limit === null ? rows : rows.slice(0, query.limit);
+}
+
+function makeStorage(state) {
+  return {
+    async getBucket(name) {
+      return state.buckets.has(name)
+        ? { data: { id: name }, error: null }
+        : { data: null, error: { statusCode: '404', message: 'Bucket not found' } };
+    },
+    async createBucket(name) {
+      state.buckets.add(name);
+      return { data: { id: name }, error: null };
+    },
+    from(name) {
+      return {
+        async upload(path, body) {
+          const text = typeof body === 'string' ? body : await body.text();
+          state.storage.set(path, text);
+          return { data: { path }, error: null };
+        },
+        async download(path) {
+          const text = state.storage.get(path);
+          if (text === undefined) return { data: null, error: { statusCode: '404', message: 'Object not found' } };
+          return { data: { text: async () => text }, error: null };
+        },
+        async remove(paths) {
+          for (const path of paths) state.storage.delete(path);
+          return { data: [], error: null };
+        },
+      };
+    },
+  };
 }
 
 function makeClient(state) {
@@ -168,6 +203,7 @@ function makeClient(state) {
       }
       throw new Error(`Unexpected RPC in round-6 harness: ${name}`);
     },
+    storage: makeStorage(state),
   };
 }
 
@@ -184,6 +220,7 @@ const jsonResponse = (payload, status = 200, headers = {}) => new Response(JSON.
 globalThis.fetch = async (input, options = {}) => {
   const url = String(input);
   if (url === 'https://api.openai.com/v1/chat/completions') {
+    currentRun.state.lastModelAuthorization = options.headers?.Authorization || options.headers?.authorization || '';
     const payload = JSON.parse(String(options.body || '{}'));
     currentRun.state.modelRequests.push(payload);
     if (String(payload.messages?.[0]?.content || '').includes('材料建单强制规则')) {
@@ -214,10 +251,22 @@ globalThis.fetch = async (input, options = {}) => {
   throw new Error(`Unexpected network call in round-6 handler regression: ${url}`);
 };
 
-async function runScenario({ state, body, toolCalls = [], finalFromTools, finalAnswer, materialFallbackDraft = null }) {
-  state.modelRequests = []; state.mcpCalls = [];
+async function runScenario({ state, body, toolCalls = [], finalFromTools, finalAnswer, materialFallbackDraft = null, seedUserKey = true }) {
+  state.modelRequests = []; state.mcpCalls = []; state.lastModelAuthorization = '';
   globalThis.__round6CreateSupabaseClient = () => makeClient(state);
+  if (seedUserKey && !state.userApiKeySeeded) {
+    await saveUserAiKey({ storage: makeStorage(state) }, state.user.id, 'test-user-key', env.AI_USER_KEY_ENCRYPTION_SECRET);
+    state.userApiKeySeeded = true;
+  }
   currentRun = { state, toolCalls, finalFromTools, finalAnswer, materialFallbackDraft };
+  const response = await handler(new Request('http://localhost/functions/v1/ai-accounting', {
+    method: 'POST', headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }));
+  return { response, body: await response.json(), state };
+}
+
+async function invokeHandler(state, body) {
+  globalThis.__round6CreateSupabaseClient = () => makeClient(state);
   const response = await handler(new Request('http://localhost/functions/v1/ai-accounting', {
     method: 'POST', headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }));
@@ -278,6 +327,7 @@ const cases = [];
   });
   const request = state.modelRequests[0];
   assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.equal(result.state.lastModelAuthorization, 'Bearer test-user-key', 'a normal user must use their own saved API Key instead of the global key');
   assert.ok(toolNames(request).includes('get_order_detail'));
   assert.ok(!toolNames(request).includes('draft_accounting'));
   const verified = parseLastUser(request).verified_business_context;
@@ -824,6 +874,53 @@ for (const prefix of ['新增前先查重，不要录入', '这单录过吗']) {
   }
   assert.deepEqual(failures, [], failures.join('\n'));
   console.log('Recheck-5: empty field lines no longer consume the next instruction; 27 phrasings with LF/CRLF, Chinese/ASCII colons, other empty fields, both model behaviours, field-value control, allowed new-order controls and active-draft supplement all pass');
+}
+
+// Per-user AI API keys: save/status/clear never return the plaintext key,
+// normal users use only their own key, and the global key is admin-only fallback.
+{
+  const state = baseState();
+  const saved = await invokeHandler(state, { mode: 'save_ai_key', api_key: 'sk-user-owned-12345678' });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.data.configured, true);
+  assert.equal(saved.body.data.last4, '5678');
+  assert.equal(JSON.stringify(saved.body).includes('sk-user-owned-12345678'), false, 'the saved key must never be returned to the browser');
+  const storedRecord = [...state.storage.values()][0];
+  assert.equal(storedRecord.includes('sk-user-owned-12345678'), false, 'the stored API key record must be encrypted');
+  const status = await invokeHandler(state, { mode: 'get_ai_key_status' });
+  assert.equal(status.response.status, 200, JSON.stringify(status.body));
+  assert.equal(status.body.data.configured, true);
+  assert.equal(status.body.data.last4, '5678');
+  const chat = await runScenario({ state, body: baseBody('查一下本页', null), seedUserKey: false });
+  assert.equal(chat.response.status, 200, JSON.stringify(chat.body));
+  assert.equal(chat.state.lastModelAuthorization, 'Bearer sk-user-owned-12345678', 'the staff chat must use the saved personal key');
+  const cleared = await invokeHandler(state, { mode: 'clear_ai_key' });
+  assert.equal(cleared.response.status, 200, JSON.stringify(cleared.body));
+  assert.equal(cleared.body.data.configured, false);
+  const afterClear = await runScenario({ state, body: baseBody('再查一次', null), seedUserKey: false });
+  assert.equal(afterClear.response.status, 400);
+  assert.match(afterClear.body.error, /请先在设置/);
+  assert.equal(afterClear.state.modelRequests.length, 0, 'no model request may be made after the personal key is cleared');
+}
+{
+  const denied = baseState({ deniedFeatures: ['settings.manage'] });
+  const result = await invokeHandler(denied, { mode: 'save_ai_key', api_key: 'sk-denied-12345678' });
+  assert.equal(result.response.status, 403);
+  assert.match(result.body.error, /模型配置/);
+  assert.equal(denied.storage.size, 0, 'a denied key save must not write to the private bucket');
+}
+{
+  const noKey = baseState();
+  const result = await runScenario({ state: noKey, body: baseBody('没有自己的 Key 时不能使用 AI', null), seedUserKey: false });
+  assert.equal(result.response.status, 400);
+  assert.match(result.body.error, /请先在设置/);
+  assert.equal(result.state.modelRequests.length, 0, 'a normal user without a personal key must not fall back to the global key');
+}
+{
+  const adminState = baseState({ profile: { user_id: 'user-a', role: 'admin', account_status: 'approved' } });
+  const result = await runScenario({ state: adminState, body: baseBody('管理员使用后台默认 Key', null), seedUserKey: false });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.equal(result.state.lastModelAuthorization, 'Bearer test-model-key', 'the admin fallback must keep using the global AI_API_KEY');
 }
 
 assert.equal(cases.length, 6);

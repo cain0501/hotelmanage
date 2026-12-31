@@ -92,6 +92,7 @@ let otherIncomeLink = 'all';
 let otherIncomeSearch = '';
 let AI_SETTINGS_STORAGE_KEY='qizhang-ai-settings-draft-guest';
 let aiSettings = { provider:'openai-compatible', baseUrl:'https://api.openai.com/v1', model:'gpt-4o-mini', temperature:0.1, enabled:false };
+let aiKeyState = { configured:false, last4:'', updatedAt:'', error:'' };
 let aiDraft = null;
 let aiDraftMatch = { status: 'new', candidates: [], order: null, selectedId: '' };
 let assistantPendingAction = null;
@@ -391,23 +392,58 @@ const mergeLedgerTransaction = row => {
   else ledgerTransactions=[next,...ledgerTransactions];
   return next;
 };
+function renderAiKeyStatus(){
+  const status=byId('aiApiKeyStatus'),clear=byId('aiApiKeyClear'),input=byId('aiApiKey');
+  if(!status)return;
+  if(aiKeyState.error){status.textContent=`个人 API Key 状态读取失败：${aiKeyState.error}`;status.className='ai-status error';}
+  else if(aiKeyState.configured){status.textContent=`个人 API Key 已配置（尾号 ${aiKeyState.last4||'****'}）`;status.className='ai-status success';}
+  else if(currentProfile?.role==='admin'){status.textContent='未配置个人 API Key，将使用后台默认 Key';status.className='ai-status';}
+  else {status.textContent='未配置个人 API Key，使用 AI 前请先填写';status.className='ai-status';}
+  if(clear)clear.hidden=!aiKeyState.configured;
+  if(input)input.placeholder=aiKeyState.configured?'已保存个人 API Key，留空保持不变':'粘贴你自己的 API Key';
+}
 function syncAiSettingsForm(){
   if(!byId('aiProvider'))return;
   byId('aiProvider').value=aiSettings.provider||'openai-compatible';byId('aiBaseUrl').value=aiSettings.baseUrl||'';byId('aiModel').value=aiSettings.model||'';byId('aiTemperature').value=aiSettings.temperature??0.1;byId('aiEnabled').checked=Boolean(aiSettings.enabled);byId('aiConfigStatus').textContent=aiSettings.enabled?'已启用':'未启用';
   const modelLabel=byId('aiTopbarModelLabel'),modelPill=byId('aiTopbarModelStatus');
   if(modelLabel)modelLabel.textContent=aiSettings.enabled?'模型已启用':'模型未启用';
   if(modelPill)modelPill.classList.toggle('is-off',!aiSettings.enabled);
+  renderAiKeyStatus();
+}
+async function requestAiUserKey(action,apiKey=''){
+  if(!supabaseClient||!currentUser)throw new Error('请先登录云端账户');
+  const {data:sessionData}=await supabaseClient.auth.getSession();
+  const response=await fetch(`${SUPABASE_URL}/functions/v1/ai-accounting`,{method:'POST',headers:{Authorization:`Bearer ${sessionData.session?.access_token||''}`,'Content-Type':'application/json'},body:JSON.stringify({mode:action,...(apiKey?{api_key:apiKey}:{})})});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.error||'个人 API Key 操作失败');
+  return result.data||{};
+}
+async function loadAiUserKeyStatus(){
+  if(!currentUser||!supabaseClient||!canFeature('settings.manage'))return;
+  const userId=currentUser.id,epoch=sessionEpoch;
+  try{const data=await requestAiUserKey('get_ai_key_status');if(!isSessionCurrent(userId,epoch))return;aiKeyState={configured:Boolean(data.configured),last4:String(data.last4||''),updatedAt:String(data.updated_at||''),error:''};}
+  catch(error){if(!isSessionCurrent(userId,epoch))return;aiKeyState={configured:false,last4:'',updatedAt:'',error:error.message||'读取失败'};}
+  renderAiKeyStatus();
 }
 const aiIntentText=intent=>({order:'新增订单',other_income:'其它收入',other_expense:'其它支出',payment:'登记收款',commission:'登记返佣',unknown:'待确认'})[intent]||'待确认';
 async function loadAiSettings(){
   if(!currentUser||!supabaseClient)return;
   const userId=currentUser.id,epoch=sessionEpoch;
   try{const {data,error}=await supabaseClient.from('ai_settings').select('provider,base_url,model,temperature,enabled').eq('user_id',userId).maybeSingle();if(error)throw error;if(!isSessionCurrent(userId,epoch))return;if(data){aiSettings={provider:data.provider||'openai-compatible',baseUrl:data.base_url||'https://api.openai.com/v1',model:data.model||'gpt-4o-mini',temperature:Number(data.temperature??0.1),enabled:Boolean(data.enabled)};localStorage.removeItem(AI_SETTINGS_STORAGE_KEY);}else{const draft=JSON.parse(localStorage.getItem(AI_SETTINGS_STORAGE_KEY)||'null');if(draft)aiSettings={...aiSettings,...draft};}syncAiSettingsForm();}catch(error){if(!isSessionCurrent(userId,epoch))return;byId('aiConfigStatus').textContent='AI配置读取失败';console.warn('AI settings unavailable',error.message);}
+  if(isSessionCurrent(userId,epoch))void loadAiUserKeyStatus();
 }
 async function saveAiSettings(){
-  const status=byId('aiSettingsStatus'),button=byId('aiSettingsForm').querySelector('button[type="submit"]');button.disabled=true;status.textContent='正在保存…';status.className='ai-status';
+  const status=byId('aiSettingsStatus'),button=byId('aiSettingsForm').querySelector('button[type="submit"]'),keyInput=byId('aiApiKey');
+  const apiKey=keyInput?.value.trim()||'';
+  button.disabled=true;status.textContent='正在保存…';status.className='ai-status';
   aiSettings={provider:byId('aiProvider').value,baseUrl:byId('aiBaseUrl').value.trim()||'https://api.openai.com/v1',model:byId('aiModel').value.trim()||'gpt-4o-mini',temperature:Math.min(.5,Math.max(0,Number(byId('aiTemperature').value||.1))),enabled:byId('aiEnabled').checked};localStorage.setItem(AI_SETTINGS_STORAGE_KEY,JSON.stringify(aiSettings));
-  try{if(!cloudReady||!currentUser)throw new Error('请先登录云端账户');const {data,error}=await supabaseClient.from('ai_settings').upsert({user_id:currentUser.id,provider:aiSettings.provider,base_url:aiSettings.baseUrl,model:aiSettings.model,temperature:aiSettings.temperature,enabled:aiSettings.enabled},{onConflict:'user_id'}).select('provider,base_url,model,temperature,enabled').single();if(error)throw error;aiSettings={provider:data.provider,baseUrl:data.base_url,model:data.model,temperature:Number(data.temperature),enabled:Boolean(data.enabled)};syncAiSettingsForm();status.textContent='配置已保存并同步到云端';status.className='ai-status success';}catch(error){status.textContent=`云端保存失败：${error.message}，已保留本机草稿`;status.className='ai-status error';}finally{button.disabled=false;}
+  try{if(!cloudReady||!currentUser)throw new Error('请先登录云端账户');const {data,error}=await supabaseClient.from('ai_settings').upsert({user_id:currentUser.id,provider:aiSettings.provider,base_url:aiSettings.baseUrl,model:aiSettings.model,temperature:aiSettings.temperature,enabled:aiSettings.enabled},{onConflict:'user_id'}).select('provider,base_url,model,temperature,enabled').single();if(error)throw error;aiSettings={provider:data.provider,baseUrl:data.base_url,model:data.model,temperature:Number(data.temperature),enabled:Boolean(data.enabled)};syncAiSettingsForm();}
+  catch(error){status.textContent=`云端保存失败：${error.message}，已保留本机草稿`;status.className='ai-status error';button.disabled=false;return;}
+  if(apiKey){
+    try{const data=await requestAiUserKey('save_ai_key',apiKey);aiKeyState={configured:Boolean(data.configured),last4:String(data.last4||''),updatedAt:String(data.updated_at||''),error:''};if(keyInput)keyInput.value='';renderAiKeyStatus();status.textContent='配置和个人 API Key 已保存';status.className='ai-status success';}
+    catch(error){status.textContent=`模型配置已保存，但个人 API Key 保存失败：${error.message}`;status.className='ai-status error';}
+  }else{status.textContent='配置已保存并同步到云端';status.className='ai-status success';}
+  button.disabled=false;
 }
 const assistantConversationStorageKey=()=>`qizhang-assistant-conversation-${currentUser?.id||'guest'}`;
 const assistantStatusText=status=>({draft:'草稿',published:'已发布',expired:'已过期',archived:'已废弃'})[status]||status||'草稿';
@@ -1085,6 +1121,9 @@ function clearSessionScopedState(){
   realtimeSync=createSessionRealtimeSync();
   aiDraft=null;
   aiDraftMatch={status:'new',candidates:[],order:null,selectedId:''};
+  aiKeyState={configured:false,last4:'',updatedAt:'',error:''};
+  const aiApiKeyInput=byId('aiApiKey');
+  if(aiApiKeyInput)aiApiKeyInput.value='';
   assistantPendingAction=null;
   assistantMaterials=[];
   assistantMessages=[];
@@ -2157,6 +2196,14 @@ byId('recoveryForm').addEventListener('submit',event=>{event.preventDefault();up
 byId('changePasswordForm').addEventListener('submit',event=>{event.preventDefault();changePassword();});
 byId('adminCreateUserForm').addEventListener('submit',event=>{event.preventDefault();createAdminUser();});
 byId('aiSettingsForm').addEventListener('submit',event=>{event.preventDefault();saveAiSettings();});
+byId('aiApiKeyClear')?.addEventListener('click',async()=>{
+  if(!currentUser||!supabaseClient)return;
+  if(!window.confirm('确定清除已保存的个人 API Key 吗？'))return;
+  const button=byId('aiApiKeyClear');button.disabled=true;
+  try{const data=await requestAiUserKey('clear_ai_key');aiKeyState={configured:Boolean(data.configured),last4:'',updatedAt:'',error:''};const input=byId('aiApiKey');if(input)input.value='';renderAiKeyStatus();byId('aiSettingsStatus').textContent='个人 API Key 已清除';byId('aiSettingsStatus').className='ai-status success';}
+  catch(error){byId('aiSettingsStatus').textContent=`清除个人 API Key 失败：${error.message}`;byId('aiSettingsStatus').className='ai-status error';}
+  finally{button.disabled=false;}
+});
 byId('memoryForm')?.addEventListener('submit',saveManualMemory);
 byId('assistantHistorySearch')?.addEventListener('input',event=>{assistantHistoryQuery=event.target.value;renderAssistantConversationHistory();});
 byId('detailDialog')?.addEventListener('close',()=>{selectedOrderId=null;renderAssistantBusinessContext();});
