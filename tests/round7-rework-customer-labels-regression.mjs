@@ -180,6 +180,11 @@ const context = {
   rows: explicitRows,
   flybestToken: { accessToken: 'fly_test_token', expiresAt: '2099-01-01T00:00:00.000Z' },
   fetchImpl: countedFetch,
+  confirmedHotelProfiles: [{
+    hotelName: 'Rosewood Guangzhou', city: 'Guangzhou',
+    pointsEligibility: 'confirmed', perksEligibility: 'confirmed',
+    loyaltyProgram: 'marriott', directrateHotelCode: 'GZ001',
+  }],
 };
 const byLabel = rows => new Map(rows.map(row => [row.channel_label, row]));
 const PUBLIC_LABELS = ['奢隐', '海外公开价', '海外优惠价', '高端权益价'];
@@ -410,6 +415,8 @@ function assertNoInternal(value, message) {
   };
   const raw = await queryLiteApiHotel(input, { apiKey: 'lite_synthetic_key', fetchImpl: explicitNetServer.fetchImpl });
   assert.equal(raw.status, 'ok');
+  const liteRateCall = explicitNetServer.calls.find(call => call.name === 'post_hotels_rates');
+  assert.equal(liteRateCall.args.maxRatesPerHotel, 100, 'LiteAPI must not cap at five rates before local matching');
   assert.equal(raw.offers[0].totalPrice, 1000, 'the supplier-stated net is used directly');
   assert.equal(raw.offers[0].netKnown, true);
   assert.equal('commissionKnown' in raw.offers[0], false, 'LiteAPI net-price procurement does not calculate commission');

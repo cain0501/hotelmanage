@@ -15,6 +15,7 @@
   "mode": "travel_quote",
   "request_id": "客户端可选，建议 UUID；未提供则服务端生成",
   "conversation_id": "当前会话 ID，可省略或为 null",
+  "refresh_channels": ["trivago"],
   "query": {
     "hotel_name": "Rosewood Guangzhou",
     "city": "Guangzhou",
@@ -35,6 +36,8 @@
 ```
 
 - `query` 的字段与 `compare_travel_hotels` 工具参数同名；`channels` 仅用于用户明确点名，普通默认查询不要传。
+- `query` 在拼接默认值前先做严格校验：`rooms` 1-10、`adults` 1-16、`children` 0-8、儿童年龄 0-17 且必须为整数；`channels` 最多 10 个且未知渠道名直接 400；`currency` 必须为三位 ISO 代码。越界值、非整数、超长渠道列表等不会被静默夹到上限。
+- `refresh_channels` 可选，仅内部字段，用于“刷新该渠道”场景：值为内部 `channel_id` 数组，命中的渠道跳过本次短缓存并重新取价，不影响其它渠道；客户视图可传但客户渠道无法借此访问未授权的内部渠道。
 - 响应为 `text/event-stream`，每个事件一行 `data: <JSON>\n\n`，不使用命名 `event:` 字段，事件类型在 JSON 的 `type`。心跳使用 SSE 注释 `: keepalive\n\n`。
 - 需要有效登录、已审核账号和 AI 使用权限。普通用户（没有 `travel.raw_price`）得到客户裁剪结果；有权限的管理员/员工得到内部结果。权限读取失败、无可用对客渠道或参数无效时，在开始流之前返回普通 JSON 错误（HTTP 400/401/403/503）。
 - 直接询价不经过模型，不产生 AI 回复文本。Codex 可在对话中直接调用该 mode 展示真实分批进度，再把完成结果作为该条消息的旅行卡片；模型聊天路径仍返回相同最终 `hotel_channel_comparison` 结构（见 1.2）。
@@ -42,6 +45,15 @@
 ### 1.2 模型工具路径
 
 `compare_travel_hotels` 的工具结果继续使用 `travel_reference.kind = "hotel_channel_comparison"`，最终结构与直接询价的 `query_completed.result` 相同（内部或客户裁剪取决于当前用户权限）。模型路径目前是一次性返回最终快照；直接询价 mode 提供真实分批事件。两者共用同一套渠道规划、适配器、价格、权限和稳定标识实现。
+
+### 1.3 短缓存与并发合并
+
+- 直接 `travel_quote` 入口对成功、非沙盒的渠道取价结果做**实例内**短缓存，默认 TTL 10 分钟、上限 500 条；缓存仅存在于当前 Edge worker 内存，实例重启或换实例后不保留，跨实例不共享，也不持久化。
+- 缓存 key 包含调用者账号与内部/客户视图（`scopeId`）、渠道及配置状态、酒店/日期/入住人数/间数/儿童/币种/筛选/渠道点名与酒店资料资格字段。不同账号、内部与客户视图、不同查询条件互不共享。
+- 同一 key 的并发请求会合并为一次供应商调用，后到者复用同一 Promise；失败的调用和沙盒结果不缓存。
+- 模型工具路径不做跨请求短缓存（`ttlMs: 0`），只保留并发合并，避免聊天上下文中的旧价被长时间复用；`ttlMs<=0` 时不读取任何已写入的缓存条目。
+- 缓存命中时仍返回完整 `row`，内部行 `cache_hit: true`、`planning.cache.hits` 记录渠道 id，`retrieved_at` 为实际取价时间，不是本次点击时间；`planning.cache.misses` 记录本次实际发起的渠道。客户版不下发 `cache_hit` 或 `planning`。
+- `refresh_channels` 只删除并刷新指定内部渠道，其它渠道仍可复用缓存；缓存只是成本优化，不是价格库存保证，下单前仍须重新确认。
 
 ## 2. SSE 事件
 
@@ -120,7 +132,7 @@
 - `plan` 仅内部版完整返回。客户版 `plan` 只有 `mode` 和 `selected: [{ channel_label, role }]`，不含 `channel_id`、`skipped`、`helpers`、资格或任何不可见渠道数量。
 - `role`：`cash` 现金、`benefits` 权益、`points` 积分、`helper` 辅助。
 - `selection`（内部）：`default_cash`、`eligible_benefits`、`eligible_points`、`explicit_request`、`all_eligible`。
-- `reason_code`（内部）：`not_requested`、`disabled`、`missing_authorization`、`missing_credentials`、`config_unavailable`、`eligibility_unknown`、`eligibility_not_applicable`、`unsupported_conditions`、`helper_not_needed`、`budget_not_available`。
+- `reason_code`（内部）：`not_requested`、`not_default`、`disabled`、`missing_authorization`、`missing_credentials`、`unavailable`、`not_implemented`、`config_unavailable`、`eligibility_unknown`、`eligibility_not_applicable`、`missing_points_chain`、`missing_points_code`、`unsupported_conditions`、`helper_not_needed`、`customer_hidden`、`budget_not_available`。
 - `helpers` 仅列出确需执行的辅助（当前只有 MyTour 身份解析）；已验证 Sabre 编码时为空。MyTour 不产生价格行。
 
 ### 2.2 `channel_started`
@@ -201,7 +213,9 @@
 
 | 字段 | 范围 | 含义 |
 |---|---|---|
-| `rows[].row_id` | 两者 | 本次结果内稳定的行标识；客户版是不透明哈希，不解析、不跨请求拼接内部渠道 |
+| `rows[].row_id` | 两者 | 本次结果内稳定的行标识；使用每次请求随机盐生成的不透明哈希，跨请求不可关联，不解析、不跨请求拼接内部渠道 |
+| `rows[].match_summary` | 两者 | 该渠道本次返回的匹配统计：`total_offers`、`matched_offers`、`returned_offers`、`room_type_count`、`matched_room_type_count`、`returned_room_count`、`truncated`、`keyword`、`keyword_matched`、`fallback_used`；关键词未命中时 `keyword_matched=false` 且 `fallback_used=true`，保留全部方案。空/失败响应且无返回方案时 `keyword_matched=null`、`fallback_used=false`，不冒充关键词未命中。供应商明确标记了自身的行数截断时还会出现 `upstream_truncated: true`（与本地 `truncated` 分开） |
+| `rows[].cache_hit` | 仅内部 | 本次行是否复用短缓存或合并了同一并发请求；客户版不下发该内部计数 |
 | `offers[].offer_id` | 两者 | 本次结果内稳定的方案标识；同一来源的 `customer_quotes[].offer_id` 可对应 |
 | `offers[].bed_class` | 两者安全值 | `two_bedroom`、`king`、`twin`、`double`、`single`、`unknown`；由房型/床型文字保守判断 |
 | `offers[].breakfast_count` | 两者安全值 | `0`、`1`、`2`、`4`、`null`；未知绝不填 0 |
@@ -222,7 +236,7 @@
 | `offers[].points_fees` | 内部 | 额外费用；缺失不填 |
 | `offers[].points_program` | 内部 | 积分计划/集团 id（如 marriott、ihg、hyatt） |
 | `offers[].points_value_basis` | 内部 | 固定字符串 `same_condition_cash_minus_copay_and_fees`，表示估值口径 |
-| `comparable_groups[]` | 两者 | 原有严格可比组；新增组内报价 `offer_id` |
+| `comparable_groups[]` | 两者 | 原有严格可比组；客户版同样可产生非空严格组（使用对客总价口径）。组内报价带 `offer_id`、`row_id` 和渠道安全名；客户版不返回真实 `channel_id` |
 | `comparable_groups[].offers[].offer_id` | 两者 | 对应方案标识 |
 | `reference_groups` | 两者 | 参考比较，**不是严格最低价**；另见第 4 节 |
 | `customer_quotes[].offer_id` | 内部 | 对应客户版 offer 的稳定标识，便于从具体方案生成客户报价 |
@@ -231,12 +245,16 @@
 
 所有新增字段在客户结果中只能出现安全白名单字段（`row_id`、`offer_id`、`bed_class`、`breakfast_count`、`cancellation_class`、安全报价字段）。`commission_*`、积分估值、`price_basis` 的内部口径、`planning`、内部错误、沙盒标记和供应商文本永远不进入客户结果。
 
+严格组和参考组基于渠道本次**全部匹配并按条件分组后的完整方案**计算，而 `rows[].offers` 只展示前 12 条（单渠道旧工具 60 条）。因此组内 `offer_id` 可能不在该行首屏 `offers` 数组里；Codex 必须以组内对象展示或提示展开，并用 `offer_id`/`row_id` 绑定，不能因为首屏没出现就判断不是最低或忽略该组。`rows[].match_summary.truncated` 仍只表示本地展示是否截断。
+
 ### 3.1 空值与未知
 
 - 价格/税费/库存/取消条件缺失一律不填零：相应数字字段省略或 `null`；`tax_included` 只能是 `true`、`false` 或 `null`。
 - `tax_included: null` 表示供应商没有给出可核实的税费口径；`inventory_status: "unknown"` 表示库存未确认，不等于无房。
 - `breakfast_count: null` 表示餐食份数未知，不参与“无早/双早”同条件分组。
 - `cancellation_class: "unknown"` 不参与取消大类相同的参考比较。
+- `match_summary` 的计数来自供应商本次返回；`total_offers` 不是酒店真实总房型数，`truncated:false` 也不能推断“酒店没有更多方案”。
+- `upstream_truncated: true` 仅表示供应商自己声明还截断了行；没有该字段不代表供应商一定返回了全部方案（例如供应商不提供截断标志）。
 - 缺少现金对照、全程积分或补款/额外费用时，不计算积分每万分价值，不用 0 代替。
 - FlyBest 只有含税总价时，`commission_estimate_percent` 仍可为 8，但不能出现 `commission_estimate`；不得用含税总价 × 8%。
 - 状态行无结果时 `offers: []`；`not_found` 不等于售罄或无房。
@@ -244,6 +262,7 @@
 ### 3.2 稳定标识
 
 - `row_id` 和 `offer_id` 是服务端生成的字符串，只用于本次结果和事件去重/绑定，不按数组下标绑定。Codex 不要解析 ID。
+- 同一次请求内 `channel_started`/`channel_result`/`query_completed` 及 `customer_quotes` 引用共享同一组 ID；请求之间重新随机加盐，同一渠道在不同请求中 ID 不同，不能用于跨请求关联。
 - 内部版可通过 `row.channel_id` 识别渠道；客户版不得从 ID 反推/展示渠道 ID。
 - `customer_quotes[].offer_id` 与对应客户版 `offers[].offer_id` 相同，重开/复制/导出只复用该客户报价，不重新加价。
 
@@ -280,7 +299,7 @@
 ```
 
 - 严格 `comparable_groups` 继续保留原有保守条件，只有它们能叫“最低价”。`reference_groups` 必须与严格组分开显示，并标明“参考比较”。
-- 参考组允许未知税费/库存，但必须在组内 offer 的 `flags` 标出 `tax_included_unknown`、`inventory_unknown`、`on_request_unknown`、`is_sandbox` 等；未知税费不得当作零。
+- 参考组允许未知税费/库存，但必须在组内 offer 的 `flags` 标出 `tax_included_unknown`、`inventory_unknown`、`on_request_unknown`，已知需人工确认时标 `on_request`；未知税费不得当作零。已知库存余量低于本次请求间数、或沙盒/身份不明/异常报价不进入参考组。
 - 参考组不包含积分、自然语言摘要、未返回房型/床型、未知早餐份数、未知取消大类或明显异常报价；内部参考组按价格口径分列（渠道参考/公开价/权益价），客户参考组使用对客总价口径。
 - 内部参考组 offer 含 `channel_id` 与 `price_basis`；客户参考组不含这两个字段，只含公开渠道名和客户可比较的摘要字段。
 - 参考组至少需要两个不同渠道；没有足够条件时返回空数组，不强行制造比较。
@@ -327,12 +346,19 @@
 
 - `compare_travel_hotels` 返回的最终对象新增上述字段，但保留 `kind`、`rows`、`comparable_groups`、`customer_quotes`。客户版仍只含安全字段；`travelToolResultForModel` 继续移除预订 URL、图片等，并保持内部/客户隔离。
 - 旧单渠道 `get_travel_hotel_rates` 的 `rates[]` 继续保留原字段和 60 条摘要上限；新增匹配/分组使用同一套房型/床型/早餐/取消判定，并增加 `keyword_matched`、`fallback_used`、匹配/原始计数等说明。旧页面不需要解析新卡片字段。
+- 旧单渠道工具只在其主渠道已启用、可用且被管理员设为**默认参与查询**时开放；否则模型只能通过 `compare_travel_hotels` 按点名范围查询。旧工具仍保留原有单渠道返回结构。
 - 机票、活动工具不读取酒店计划；酒店工具不调用 Kiwi、Viator、携程问道（除非明确点名并经允许）。`Directrate` 永远不为普通用户调用/显示。
+- 渠道选择的共同规则：默认查询自动加入“适用 + 启用 + 已授权 + 管理员设为默认参与 + 酒店资格已确认（或该渠道无需资格）”的渠道；仅启用但非默认的权益/积分渠道不会自动调用，明确点名可查询（`not_applicable` 仍跳过）。全部渠道(`all`)可包含已启用且符合资格的渠道，但未知名称会直接失败，不会扩大为全部。Directrate 在内部也必须同时具备集团/积分计划和已验证的酒店代码才会调用，不会仅凭城市自动解析消耗 credits。
+- 携程问道（内部 `ctrip`、`独立授权渠道一`）是自然语言参考，不是结构化报价：
+  - 默认查询内部不自动补查携程；仅在管理员已设为默认/启用或内部明确点名时按既有规则调用，`plan.skipped` 给出 `not_requested`。
+  - 客户版默认和 `all` 都不自动调用携程（即使管理员把它设为默认）。只有客户**明确点名**携程/问道（`channels` 含 `ctrip` 或对应中文渠道名）且渠道可用时才调用并返回该行。
+  - 客户行只保留脱敏后的 `reference_text` 摘要、`price_kind: "reference_text"`、渠道安全名与“非结构化可订报价”的 `price_note`；其它供应商品牌、佣金/净价/成本/利润用词会被移除或替换。该行没有 `total_price`、`price_per_night`，不进入 `comparable_groups`、`reference_groups` 或 `customer_quotes`，不能被当作结构化报价生成客户报价。
+  - 内部行保留中性化后的来源摘要（原始供应品牌按其它渠道内部标签替换）以及内部渠道标识；佣金/成本口径仍只在内部字段中出现。
 - `public/` 不在此协议修改范围；Codex 消费本协议并负责 UI。
 
 ## 7. 第一批对齐后的待确认项
 
 1. `reference_groups` 的字段名和是否同时用于内部/客户视图（本协议暂定两者都有，内部按价格口径分列，客户按对客总价）。
 2. `travel_quote` 模式下 Codex 是否复用现有 `ai-accounting` 的 JWT/CORS；本协议暂定复用。
-3. 酒店资料库新字段（集团、积分计划、权益/积分资格、Sabre/酒店代码、核验时间）由后续酒店资料库编辑 UI 写入；未确认资格默认 `unknown`，默认查询不会盲查积分/权益接口。
+3. 酒店资料库新字段（集团、积分计划、权益/积分资格、Sabre/酒店代码、核验时间）默认 `unknown`/空；`confirmed` 必须同时有 `eligibility_verified_at`。这些字段会触发付费查询，因此只能由服务端管理员能力（service role/后台 SQL）写入；账号主人通过 REST 更新普通资料字段可以，但不能改写资格、核验时间或供应商代码（数据库触发器和 CHECK 约束会拒绝）。后续酒店资料库编辑 UI 必须走管理员服务端接口，不能直接由浏览器写入这些字段。默认查询不会盲查积分/权益接口。
 4. 任何字段改名先同步，再同时更新样例与测试。

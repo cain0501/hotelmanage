@@ -131,6 +131,10 @@ export type TravelRate = {
   inventoryRemaining?: number;
   roomInfo?: TravelRoomInfo;
   expiresAt?: string;
+  /** Derived by the shared room matcher; optional for raw supplier rates. */
+  bedClass?: 'two_bedroom' | 'king' | 'twin' | 'double' | 'single' | 'unknown';
+  breakfastCount?: number | null;
+  cancellationClass?: 'non_refundable' | 'free_cancel' | 'conditional' | 'unknown';
 };
 
 export type TravelBooking = {

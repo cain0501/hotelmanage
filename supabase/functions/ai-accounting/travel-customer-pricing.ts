@@ -1,5 +1,6 @@
 import type { TravelHotel, TravelRate } from './travel-provider.ts';
 import { customerTravelText } from './travel-pricing.ts';
+import { travelRateBedClass, travelRateBreakfastCount, travelRateCancellationClass } from './travel-room-match.ts';
 
 export const TRAVEL_RAW_PRICE_FEATURE = 'travel.raw_price';
 export const CUSTOMER_TRAVEL_MARKUP_RATE = 0.07;
@@ -87,6 +88,9 @@ export function shapeTravelRateResult(rate: TravelRate, customerPricing: boolean
     currency: rate.currency,
     meal_plan: mealPlan,
     meal_amount: rate.mealAmount,
+    bed_class: rate.bedClass ?? travelRateBedClass(rate),
+    breakfast_count: rate.breakfastCount ?? travelRateBreakfastCount(rate),
+    cancellation_class: rate.cancellationClass ?? travelRateCancellationClass(rate),
     cancel_policy: cancellationPolicy,
     is_on_request: typeof rate.isOnRequest === 'boolean' ? rate.isOnRequest : null,
     inventory_status: inventoryKnown ? 'known' : 'unknown',

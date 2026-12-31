@@ -265,7 +265,20 @@
             "price_note": "公开住宿价只读参考；税费口径由广告商返回，最终以广告商页面为准。",
             "hotel_name": "The St. Regis Guangzhou"
           }
-        ]
+        ],
+        "cache_hit": false,
+        "match_summary": {
+          "total_offers": 1,
+          "matched_offers": 1,
+          "returned_offers": 1,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
       }
     },
     {
@@ -311,7 +324,20 @@
             "price_note": "Skiplagged 酒店公开价只读参考；税费与库存可能未返回。",
             "hotel_name": "The St. Regis Guangzhou"
           }
-        ]
+        ],
+        "cache_hit": false,
+        "match_summary": {
+          "total_offers": 1,
+          "matched_offers": 1,
+          "returned_offers": 1,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
       }
     },
     {
@@ -357,7 +383,20 @@
             "price_note": "只读券前参考价，不是锁定价；后台券后可能略低。未返回库存余量时库存未确认。",
             "hotel_name": "The St. Regis Guangzhou"
           }
-        ]
+        ],
+        "cache_hit": false,
+        "match_summary": {
+          "total_offers": 1,
+          "matched_offers": 1,
+          "returned_offers": 1,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
       }
     },
     {
@@ -412,7 +451,20 @@
             "commission_estimate_currency": "CNY",
             "commission_estimate_note": "预计佣金按全程税前房费 CNY 1,700 × 8% 预估，不是平台承诺或已到账。"
           }
-        ]
+        ],
+        "cache_hit": false,
+        "match_summary": {
+          "total_offers": 1,
+          "matched_offers": 1,
+          "returned_offers": 1,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
       }
     },
     {
@@ -472,7 +524,20 @@
             "points_program": "marriott",
             "points_value_basis": "same_condition_cash_minus_copay_and_fees"
           }
-        ]
+        ],
+        "cache_hit": false,
+        "match_summary": {
+          "total_offers": 1,
+          "matched_offers": 1,
+          "returned_offers": 1,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
       }
     },
     {
@@ -538,7 +603,20 @@
                 "price_note": "只读券前参考价，不是锁定价；后台券后可能略低。未返回库存余量时库存未确认。",
                 "hotel_name": "The St. Regis Guangzhou"
               }
-            ]
+            ],
+            "cache_hit": false,
+            "match_summary": {
+              "total_offers": 1,
+              "matched_offers": 1,
+              "returned_offers": 1,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
           },
           {
             "row_id": "row_0d6c3860551659bc",
@@ -575,7 +653,20 @@
                 "price_note": "公开住宿价只读参考；税费口径由广告商返回，最终以广告商页面为准。",
                 "hotel_name": "The St. Regis Guangzhou"
               }
-            ]
+            ],
+            "cache_hit": false,
+            "match_summary": {
+              "total_offers": 1,
+              "matched_offers": 1,
+              "returned_offers": 1,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
           },
           {
             "row_id": "row_02fb5f236d382b7c",
@@ -612,7 +703,20 @@
                 "price_note": "Skiplagged 酒店公开价只读参考；税费与库存可能未返回。",
                 "hotel_name": "The St. Regis Guangzhou"
               }
-            ]
+            ],
+            "cache_hit": false,
+            "match_summary": {
+              "total_offers": 1,
+              "matched_offers": 1,
+              "returned_offers": 1,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
           },
           {
             "row_id": "row_3d11da872121c0eb",
@@ -658,7 +762,20 @@
                 "commission_estimate_currency": "CNY",
                 "commission_estimate_note": "预计佣金按全程税前房费 CNY 1,700 × 8% 预估，不是平台承诺或已到账。"
               }
-            ]
+            ],
+            "cache_hit": false,
+            "match_summary": {
+              "total_offers": 1,
+              "matched_offers": 1,
+              "returned_offers": 1,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
           },
           {
             "row_id": "row_6b13b05f37235bce",
@@ -709,7 +826,20 @@
                 "points_program": "marriott",
                 "points_value_basis": "same_condition_cash_minus_copay_and_fees"
               }
-            ]
+            ],
+            "cache_hit": false,
+            "match_summary": {
+              "total_offers": 1,
+              "matched_offers": 1,
+              "returned_offers": 1,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
           }
         ],
         "comparable_groups": [],

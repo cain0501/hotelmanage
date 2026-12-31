@@ -175,7 +175,19 @@
             "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
             "is_customer_price": true
           }
-        ]
+        ],
+        "match_summary": {
+          "total_offers": 1,
+          "matched_offers": 1,
+          "returned_offers": 1,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
       }
     },
     {
@@ -192,7 +204,19 @@
         "status": "unavailable",
         "message": "该渠道当前不可用或未返回对客报价。",
         "retrieved_at": "2027-01-01T00:00:01.200Z",
-        "offers": []
+        "offers": [],
+        "match_summary": {
+          "total_offers": 0,
+          "matched_offers": 0,
+          "returned_offers": 0,
+          "room_type_count": 0,
+          "matched_room_type_count": 0,
+          "returned_room_count": 0,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
       }
     },
     {
@@ -234,7 +258,19 @@
             "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
             "is_customer_price": true
           }
-        ]
+        ],
+        "match_summary": {
+          "total_offers": 1,
+          "matched_offers": 1,
+          "returned_offers": 1,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
       }
     },
     {
@@ -294,7 +330,19 @@
                 "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
                 "is_customer_price": true
               }
-            ]
+            ],
+            "match_summary": {
+              "total_offers": 1,
+              "matched_offers": 1,
+              "returned_offers": 1,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
           },
           {
             "row_id": "row_0d6c3860551659bc",
@@ -327,7 +375,19 @@
                 "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
                 "is_customer_price": true
               }
-            ]
+            ],
+            "match_summary": {
+              "total_offers": 1,
+              "matched_offers": 1,
+              "returned_offers": 1,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
           },
           {
             "row_id": "row_02fb5f236d382b7c",
@@ -335,7 +395,19 @@
             "status": "unavailable",
             "message": "该渠道当前不可用或未返回对客报价。",
             "retrieved_at": "2027-01-01T00:00:01.200Z",
-            "offers": []
+            "offers": [],
+            "match_summary": {
+              "total_offers": 0,
+              "matched_offers": 0,
+              "returned_offers": 0,
+              "room_type_count": 0,
+              "matched_room_type_count": 0,
+              "returned_room_count": 0,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
           }
         ],
         "comparable_groups": [],
