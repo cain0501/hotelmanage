@@ -638,47 +638,67 @@ export async function queryViatorActivities(
 
 export async function findMyTourHotel(
   input: { hotelName: string; city?: string; limit?: number },
-  options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+  options: { fetchImpl?: typeof fetch; timeoutMs?: number; attempts?: number } = {},
 ): Promise<AdapterResult<HotelIdentityMatch>> {
   const startedAt = nowMs();
   const hotelName = asString(input.hotelName);
   if (!hotelName) return needsInputResult('mytour', startedAt, '需要酒店名称才能解析酒店身份');
   try {
     const client = clientFor(MYTOUR_URL, options.fetchImpl, options.timeoutMs ?? 20000);
+    // SVAMI/MyTour frequently closes a connection mid-request. The MUSE flow
+    // retries the identity lookup, so do not turn one dropped connection into
+    // "hotel not found". The query parameter is the hotel name (q); the city is
+    // supplied inside q when needed rather than as a separate filter.
     const args: Record<string, unknown> = {
       q: hotelName,
       limit: clampInt(input.limit, 10, 1, 50),
     };
-    if (asString(input.city)) args.city = input.city;
-    const payload = assertBusinessSuccess(extractMcpJson(await client.callTool('find_hotel', args), 'MyTour'), 'MyTour');
-    if (!isRecord(payload)) throw new Error('MyTour 返回格式无法识别');
-    const candidates = Array.isArray(payload.candidates) ? payload.candidates.filter(isRecord) : [];
-    if (!candidates.length) return notFoundResult('mytour', startedAt, 'MyTour 未找到匹配的酒店身份');
-    const mapped = candidates.map((item) => {
-      const gds = isRecord(item.gds) ? item.gds : {};
-      const sabre = asString(gds.sabre);
-      const parts = sabre ? sabre.split(/\s+/) : [];
-      const chainCode = parts.length >= 2 ? parts[0] : undefined;
-      const hotelCode = parts.length >= 2 ? parts.slice(1).join(' ') : undefined;
-      return {
-        name: asString(item.name) || '',
-        city: asString(item.city),
-        country: asString(item.country),
-        aid: asString(item.aid),
-        sabreCode: sabre,
-        chainCode,
-        hotelCode,
-        url: safeHttpUrl(item.url),
-        matchedOn: Array.isArray(item.matched_on) ? item.matched_on.filter(entry => typeof entry === 'string') : undefined,
-      } satisfies HotelIdentityMatch;
-    }).filter(item => item.name)
-      .map(item => ({ item, score: hotelNameMatchScore(hotelName, item.name) }))
-      .sort((a, b) => b.score - a.score)
-      .map(entry => entry.item);
-    return okResult('mytour', startedAt, mapped, {
-      result_count: candidates.length,
-      note: 'SVAMI/MyTour 只做酒店身份和 GDS 代码解析，不返回价格。',
-    });
+    const attempts = Math.max(1, Math.min(4, Math.trunc(Number(options.attempts) || 3)));
+    let lastError: unknown;
+    let lastEmpty = false;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        const payload = assertBusinessSuccess(extractMcpJson(await client.callTool('find_hotel', args), 'MyTour'), 'MyTour');
+        if (!isRecord(payload)) throw new Error('MyTour 返回格式无法识别');
+        const candidates = Array.isArray(payload.candidates) ? payload.candidates.filter(isRecord) : [];
+        if (candidates.length) {
+          const mapped = candidates.map((item) => {
+            const gds = isRecord(item.gds) ? item.gds : {};
+            const sabre = asString(gds.sabre);
+            const parts = sabre ? sabre.split(/\s+/).filter(Boolean) : [];
+            const chainCode = parts.length >= 2 && /^[A-Za-z0-9]{2,3}$/.test(parts[0]) ? parts[0].toUpperCase() : undefined;
+            const hotelCode = parts.length >= 2 ? parts[1] : undefined;
+            return {
+              name: asString(item.name) || '',
+              city: asString(item.city),
+              country: asString(item.country),
+              aid: asString(item.aid),
+              sabreCode: sabre,
+              chainCode,
+              hotelCode,
+              url: safeHttpUrl(item.url),
+              matchedOn: Array.isArray(item.matched_on) ? item.matched_on.filter(entry => typeof entry === 'string') : undefined,
+            } satisfies HotelIdentityMatch;
+          }).filter(item => item.name)
+            .map(item => ({ item, score: hotelNameMatchScore(hotelName, item.name) }))
+            .sort((a, b) => b.score - a.score)
+            .map(entry => entry.item);
+          return okResult('mytour', startedAt, mapped, {
+            result_count: candidates.length,
+            attempts: attempt,
+            note: 'SVAMI/MyTour 只做酒店身份和 GDS 代码解析，不返回价格。',
+          });
+        }
+        lastEmpty = true;
+      } catch (error) {
+        lastError = error;
+      }
+      if (attempt < attempts) await new Promise(resolve => setTimeout(resolve, 250 * attempt));
+    }
+    if (lastEmpty) {
+      return notFoundResult('mytour', startedAt, 'MyTour/SVAMI 未找到匹配的酒店身份（已重试）', { attempts });
+    }
+    throw lastError instanceof Error ? lastError : new Error('MyTour 查询失败');
   } catch (error) {
     return failureResult('mytour', startedAt, safeTravelHint('MyTour', error), undefined, safeTravelDiagnostic(error));
   }

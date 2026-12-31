@@ -1318,7 +1318,11 @@ export function buildInternalHotelOffer(
   label: string,
   idSalt = '',
 ): ComparisonOffer | null {
-  const basis = travelChannelInternalBasis(channelId, 'hotel');
+  // FlyBest can return ordinary public (BAR/public) rows alongside advisor
+  // partner rows. A public row must be labelled 公开价 internally, not 权益价.
+  const basis = channelId === 'flybest' && offer.priceKind === 'cash'
+    ? 'public_price'
+    : travelChannelInternalBasis(channelId, 'hotel');
   const textBase = channelId === 'flybest' && offer.priceKind === 'reference_text'
     ? flyBestTextBase(offer.referenceText || '') : undefined;
   const rawEstimateBase = offer.pretaxRoomTotal ?? textBase?.amount;
@@ -1347,16 +1351,17 @@ export function buildInternalHotelOffer(
     commission_estimate?: number;
     commission_estimate_currency?: string;
   } = channelId === 'flybest' && offer.commissionKnown !== true
-    ? flyBestEstimate(estimateBase, estimateCurrency)
+    ? flyBestEstimate(estimateBase, estimateCurrency, offer.flyBestEstimateRate === 9 ? 9 : 8)
     : {};
+  const estimateRate = offer.flyBestEstimateRate === 9 ? 9 : 8;
   const estimateWithNote = Object.keys(estimate).length
     ? {
         ...estimate,
         commission_estimate_note: estimate.commission_pretax_total !== undefined
-          ? `预计佣金按全程税前房费 ${estimate.commission_estimate_currency || estimateCurrency} ${estimate.commission_pretax_total} × 8% 预估，不是平台承诺或已到账。`
+          ? `预计佣金按全程税前房费 ${estimate.commission_estimate_currency || estimateCurrency} ${estimate.commission_pretax_total} × ${estimateRate}% 预估${estimateRate === 9 ? '（全款/预订时付清）' : ''}，不是平台承诺或已到账。`
           : currencyMismatch
-            ? '税前房费币种与报价币种不一致，按税前房费 × 8% 预估，待核税前房费'
-            : '按税前房费 × 8% 预估，待核税前房费',
+            ? `税前房费币种与报价币种不一致，按税前房费 × ${estimateRate}% 预估，待核税前房费`
+            : `按税前房费 × ${estimateRate}% 预估，待核税前房费${estimateRate === 9 ? '（全款/预订时付清）' : ''}`,
       }
     : {};
   const offerId = travelOfferId(channelId, offer, idSalt);
@@ -1504,6 +1509,10 @@ export function buildCustomerHotelOffer(
     };
   }
   if (!travelChannelCustomerEligible(channelId, 'hotel')) return null;
+  // FlyBest's customer channel is the advisor benefit channel. Public/BAR rows
+  // returned beside a partner rate must never be presented as 权益价 to a
+  // customer; they stay internal-only comparison data.
+  if (channelId === 'flybest' && offer.priceKind !== 'perks') return null;
   if (offer.priceKind !== 'cash' && offer.priceKind !== 'perks') return null;
   if (offer.isSandbox === true) return null;
   if (!offer.currency) return null;

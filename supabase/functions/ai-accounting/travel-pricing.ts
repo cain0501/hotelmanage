@@ -18,8 +18,8 @@ import type { TravelOfferPriceBasis } from './travel-adapter-common.ts';
 export type TravelPricingAudience = 'internal' | 'customer';
 
 /** Internal only. Never substitute GMV or a tax-inclusive stay total. */
-export function flyBestEstimate(base?: number, currency?: string) {
-  const rate = 8;
+export function flyBestEstimate(base?: number, currency?: string, ratePercent = 8) {
+  const rate = ratePercent === 9 ? 9 : 8;
   if (base === undefined || !Number.isFinite(base) || base <= 0 || !currency || !/^[A-Z]{3}$/.test(currency)) {
     return { commission_estimate_percent: rate };
   }

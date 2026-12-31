@@ -462,6 +462,7 @@
       <div class="r8-offer-main">
         <div class="r8-offer-channel">
           <span class="r8-channel-name">${esc(view.channelLabel)}</span>
+          ${view.ratePlanName ? `<span class="r8-channel-caption">方案：${esc(view.ratePlanName)}</span>` : ''}
           <div class="r8-channel-badges">
             ${strictLowest ? '<span class="r8-badge r8-badge-strict">组内最低</span>' : ''}
             ${view.priceKind === 'perks' && view.priceBasisLabel !== '权益价' ? '<span class="r8-badge r8-badge-soft">权益价</span>' : ''}

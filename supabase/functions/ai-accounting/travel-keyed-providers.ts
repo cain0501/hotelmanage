@@ -31,6 +31,7 @@ import {
 import type { AdapterResult, TravelOffer } from './travel-adapter-common.ts';
 import { findMyTourHotel } from './travel-keyless-providers.ts';
 import { safeTravelDiagnostic, safeTravelHint, TravelProviderError } from './travel-errors.ts';
+import { travelBreakfastCount } from './travel-room-match.ts';
 
 const LITEAPI_URL = 'https://mcp.connect.nuitee.com/api/mcp';
 const DIRECTRATE_URL = 'https://api.directrate.dev/mcp';
@@ -1228,87 +1229,385 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
   };
 }
 
-type FlyBestHotelCandidate = {
-  name: string;
-  chainCode: string;
-  hotelCode: string;
-  sabreCode?: string;
+type FlyBestTextBlock = {
+  index: number;
+  planName: string;
+  lines: string[];
 };
 
-function flyBestCountryName(code: string | undefined): string {
-  const value = (asString(code) || '').toUpperCase();
-  if (!value) return '';
-  try {
-    return new Intl.DisplayNames(['en'], { type: 'region' }).of(value) || value;
-  } catch {
-    return value;
-  }
-}
+type FlyBestTextOfferMeta = {
+  offers: TravelOffer[];
+  rateBlocks: number;
+  unbookableSkipped: number;
+  noPriceSkipped: number;
+  advertisedRates: number;
+  truncated: boolean;
+  advisorRates: number;
+  publicRates: number;
+};
 
-function flyBestHotelCandidatesFromPayload(payload: unknown): FlyBestHotelCandidate[] {
-  const rows = Array.isArray(payload)
-    ? payload
-    : isRecord(payload)
-      ? [payload.hotels, payload.results, payload.properties, payload.data]
-          .find((value): value is unknown[] => Array.isArray(value)) || []
-      : [];
-  return rows.filter(isRecord).flatMap((raw): FlyBestHotelCandidate[] => {
-    const data = isRecord(raw.hotel) ? { ...raw.hotel, ...raw } : raw;
-    const name = asString(data.hotel_name) || asString(data.name) || asString(data.hotelName) || asString(data.title);
-    let chainCode = asString(data.chain_code) || asString(data.chainCode) || asString(data.chain);
-    let hotelCode = asString(data.hotel_code) || asString(data.hotelCode) || asString(data.code);
-    const sabreCode = asString(data.sabre_code) || asString(data.sabreCode) || asString(data.sabre) || '';
-    const combined = sabreCode.match(/^([A-Za-z0-9]{2,3})\s*[:\- ]?\s*(\d{1,8})$/);
-    if (combined) {
-      chainCode = chainCode || combined[1].toUpperCase();
-      hotelCode = hotelCode || combined[2];
+function flyBestTextBlocks(text: string): { header: string[]; blocks: FlyBestTextBlock[] } {
+  const header: string[] = [];
+  const blocks: FlyBestTextBlock[] = [];
+  let current: FlyBestTextBlock | null = null;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    const match = line.match(/^\[(\d+)\]\s+(.+)$/);
+    if (match) {
+      if (current) blocks.push(current);
+      current = { index: Number(match[1]), planName: match[2].trim(), lines: [] };
+    } else if (current) {
+      current.lines.push(line);
+    } else {
+      header.push(line);
     }
-    if (!name || !chainCode || !hotelCode) return [];
-    return [{
-      name,
-      chainCode: chainCode.toUpperCase(),
-      hotelCode,
-      ...(sabreCode ? { sabreCode } : { sabreCode: `${chainCode.toUpperCase()} ${hotelCode}` }),
-    }];
-  });
+  }
+  if (current) blocks.push(current);
+  return { header, blocks };
 }
 
-function flyBestHotelCandidatesFromText(text: string): FlyBestHotelCandidate[] {
-  const candidates: FlyBestHotelCandidate[] = [];
-  for (const line of String(text || '').split(/\r?\n/)) {
-    // Example row from FlyBest:
-    //   106952  Sheraton Guangzhou Hotel   5.0★   3.71mi [SI] CNY 1,283 ... 👤Marriott Bonvoy
-    const match = line.match(/^\s*(\d{2,})\s+(.+?)\s+\d[\d.]*★\s+.*?\[([A-Za-z0-9]{2,4})\]/);
-    if (!match) continue;
-    const chainCode = match[3].toUpperCase();
-    candidates.push({
-      hotelCode: match[1],
-      name: match[2].trim(),
-      chainCode,
-      sabreCode: `${chainCode} ${match[1]}`,
+function flyBestNumber(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const parsed = Number(value.replace(/,/g, ''));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function flyBestDeadlineLabel(value: string): string {
+  const match = value.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?(?:\.\d+)?(Z|[+-]\d{2}:\d{2})?$/);
+  if (!match) return value;
+  const zone = match[3] === 'Z' ? 'UTC' : match[3] ? `UTC${match[3]}` : '当地时间';
+  return `${match[1]} ${match[2]}（${zone}）`;
+}
+
+function flyBestBenefitLabels(items: string[], fullRaw: string): string[] {
+  const text = `${items.join('\n')}\n${fullRaw}`.toUpperCase();
+  const labels: string[] = [];
+  const add = (value: string) => {
+    const clean = value.trim();
+    if (clean && !labels.includes(clean)) labels.push(clean);
+  };
+  if (/BREAKFAST/.test(text)) {
+    const count = travelBreakfastCount(undefined, text);
+    add(count === 2 ? '每日双人早餐' : count === 4 ? '每日四人早餐' : '早餐');
+  }
+    const credit = /HOTEL CREDIT/.test(text)
+      || /FOOD & BEVERAGE CREDIT|SERVICES CREDIT|DINING CREDIT/.test(text)
+      || /(?:\$|£|€)\s*\d[\d,]*\s*(?:[A-Z &/]{0,30})CREDIT/.test(text);
+  if (credit) {
+    const symbolMatch = fullRaw.match(/(?:\$|£|€)\s*(\d[\d,]*(?:\.\d+)?)/);
+    const codeMatch = fullRaw.match(/\b(USD|GBP|EUR|CNY|HKD|SGD|JPY|AUD|CAD|CHF|THB|KRW)\s*(\d[\d,]*(?:\.\d+)?)/i);
+    const currencySymbols: Record<string, string> = { USD: '$', GBP: '£', EUR: '€', CNY: '¥', HKD: 'HK$', JPY: '¥', SGD: 'S$', AUD: 'A$', CAD: 'C$' };
+    const amount = symbolMatch
+      ? symbolMatch[0].trim()
+      : codeMatch
+        ? `${currencySymbols[codeMatch[1].toUpperCase()] || `${codeMatch[1].toUpperCase()} `}${codeMatch[2]}`
+        : '';
+    const kinds: string[] = [];
+    if (/FOOD|BEVERAGE|DINING/.test(text)) kinds.push('餐饮');
+    if (/SPA/.test(text)) kinds.push('SPA');
+    const kind = kinds.length ? kinds.join('/') : '消费';
+    const perRoomStay = /PER ROOM/.test(text) && /PER STAY/.test(text) ? '（每间每次入住）' : '';
+    add(amount ? `${amount} ${kind}额度${perRoomStay}` : '酒店消费额度（金额未列明）');
+  }
+  if (/WIFI|WIRELESS INTERNET|HIGH SPEED INTERNET|INTERNET CONNECTION/.test(text)) add('免费 WiFi');
+  if (/UPGRADE/.test(text)) {
+    add(/ALREADY REFLECTED/.test(text) ? '房型升级（已体现在价格中，套房不适用）' : '视房态升级房型');
+  }
+  if (/EARLY CHECK-IN/.test(text) && /LATE CHECK-OUT/.test(text)) add('视房态提前入住/延迟退房');
+  else if (/EARLY CHECK-IN/.test(text)) add('视房态提前入住');
+  else if (/LATE CHECK-OUT/.test(text)) add('视房态延迟退房');
+  if (/WELCOME/.test(text)) add('欢迎礼遇及欢迎信');
+  if (/LUXURIOUS ACCOMMODATIONS/.test(text)) add('豪华住宿');
+  // Keep genuinely unknown benefit items, but do not turn a room description
+  // (some programme rows only echo the room text) into a benefit.
+  for (const item of items) {
+    const cleaned = cleanSupplierText(item, 160);
+    if (!cleaned) continue;
+    const upper = cleaned.toUpperCase();
+    if (/BREAKFAST|HOTEL CREDIT|\bCREDIT\b|WIFI|WIRELESS INTERNET|HIGH SPEED INTERNET|INTERNET CONNECTION|UPGRADE|EARLY CHECK-IN|LATE CHECK-OUT|WELCOME|LUXURIOUS ACCOMMODATIONS/.test(upper)) continue;
+    if (/^(?:VIRTUOSO|HYATT PRIVE|ELITE|STARS)\b/.test(upper)) continue;
+    if (/^(?:\d+\s+)?(?:KING|QUEEN|TWIN|DOUBLE|SUITE|ROOM|BEDROOM|GARDEN|CITY|RIVER|DELUXE|PREMIER|EXECUTIVE)\b/.test(upper) && cleaned.length > 30) continue;
+    add(cleaned);
+  }
+  return labels;
+}
+
+function flyBestIncludedLabels(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const labels: string[] = [];
+  for (const item of raw.split(/\s*[,;]\s*/)) {
+    const cleaned = cleanSupplierText(item, 120);
+    if (!cleaned) continue;
+    if (/WIFI|INTERNET/i.test(cleaned)) labels.push('免费 WiFi');
+    else labels.push(cleaned);
+  }
+  return Array.from(new Set(labels));
+}
+
+function flyBestBedLabel(bedRaw: string, desc: string): string | undefined {
+  const raw = bedRaw.trim();
+  const source = raw && !/to be confirmed|unknown|未确认/i.test(raw) ? raw : '';
+  if (source) {
+    const upper = source.toUpperCase();
+    const countMatch = upper.match(/\b(\d+)\s*[X×]\s*/);
+    const count = countMatch ? countMatch[1] : '';
+    const prefix = count ? `${count} 张` : '';
+    if (/KING/.test(upper)) return `${prefix}特大床（King·大床）`;
+    if (/\bTWIN\b|SINGLE BEDS?/.test(upper)) return `${prefix || '两张'}单人床（Twin·双床）`;
+    if (/\bDOUBLE\b/.test(upper)) return count ? `${count} 张双人床（Double）` : '双人床（Double·大床）';
+    if (/\bQUEEN\b/.test(upper)) return `${prefix}大床（Queen）`;
+    if (/\bSINGLE\b/.test(upper)) return `${prefix}单人床（Single）`;
+    return cleanSupplierText(source, 100);
+  }
+  const upper = desc.toUpperCase();
+  if (/ONE KING BED|1 KING BED/.test(upper)) return '1 张特大床（King·大床）';
+  if (/TWO (?:SINGLE|TWIN) BEDS|2 (?:SINGLE|TWIN) BEDS/.test(upper)) return '2 张单人床（Twin·双床）';
+  if (/TWO DOUBLE BEDS|2 DOUBLE BEDS/.test(upper)) return '2 张双人床（Double）';
+  if (/ONE DOUBLE BED|1 DOUBLE BED/.test(upper)) return '1 张双人床（Double·大床）';
+  if (/KING BED/.test(upper)) return '特大床（King·大床）';
+  if (/TWIN BED|SINGLE BEDS/.test(upper)) return '双床（Twin）';
+  return undefined;
+}
+
+function flyBestCancellation(block: FlyBestTextBlock): {
+  refundable: boolean | null;
+  deadline?: string;
+  policy?: string;
+  penalty?: string;
+} {
+  const all = block.lines.join('\n');
+  const penaltyLine = block.lines.find(line => /^penalty\b/i.test(line));
+  const quoted = penaltyLine?.match(/[“"]([^”"]+)[”"]/)?.[1];
+  const penalty = quoted ? cleanSupplierText(quoted, 240) : undefined;
+  const freeUntil = all.match(/cancel_now=free until\s+([0-9T:+\-.]+)/i)
+    || all.match(/free cancellation until\s+([0-9T:+\-.]+)/i);
+  if (freeUntil) {
+    const deadline = freeUntil[1].replace(/[.,;]+$/, '');
+    return { refundable: true, deadline, policy: `免费取消截止至 ${flyBestDeadlineLabel(deadline)}`, ...(penalty ? { penalty } : {}) };
+  }
+  const nonRefundable = Boolean(penalty && /NON[-\s]?REFUNDABLE/i.test(penalty));
+  if (/no free cancellation now/i.test(all) || nonRefundable) {
+    return {
+      refundable: false,
+      policy: nonRefundable ? '不可退款（供应商原文 NON-REFUNDABLE）' : '当前不可免费取消',
+      ...(penalty ? { penalty } : {}),
+    };
+  }
+  if (/cancel_now=non[-\s]?refundable/i.test(all)) {
+    return { refundable: false, policy: '不可免费取消', ...(penalty ? { penalty } : {}) };
+  }
+  const relative = block.lines.find(line => /^cancel\s+(?!exact\b)/i.test(line));
+  if (relative) {
+    const text = cleanSupplierText(relative.replace(/^cancel\s+/i, ''), 180) || relative;
+    return {
+      refundable: null,
+      policy: `${text}（未返回具体截止时刻，是否免费待核）`,
+      ...(penalty ? { penalty } : {}),
+    };
+  }
+  const exact = all.match(/cancel exact\s+([0-9T:+\-.]+)/i);
+  if (exact) {
+    return {
+      refundable: null,
+      policy: `取消截止时刻 ${flyBestDeadlineLabel(exact[1])}（是否免费未注明）`,
+      ...(penalty ? { penalty } : {}),
+    };
+  }
+  return { refundable: null, policy: '取消条款未注明', ...(penalty ? { penalty } : {}) };
+}
+
+function flyBestPretaxBase(
+  total: number,
+  currency: string,
+  taxAmounts: number[],
+  feesIncluded: number,
+): { base?: number; basis?: string; note?: string } {
+  // Japan: the observed tax-in total is base × 1.265 (service charge and
+  // consumption tax). The user's MUSE rule is to divide by 1.265.
+  if (currency === 'JPY') {
+    const base = Math.round((total / 1.265) * 100) / 100;
+    if (Number.isFinite(base) && base > 0 && base <= total) {
+      return { base, basis: 'japan_divide_1.265', note: '日本按含税总价 ÷ 1.265 估算税前基础房费' };
+    }
+  }
+  const deductions = taxAmounts.reduce((sum, value) => sum + value, 0) + feesIncluded;
+  if (deductions > 0) {
+    const base = Math.round((total - deductions) * 100) / 100;
+    if (Number.isFinite(base) && base > 0 && base <= total) {
+      return { base, basis: 'tax_breakdown', note: '按供应商列明的税费与服务费拆出税前基础房费（估算）' };
+    }
+  }
+  return {};
+}
+
+function flyBestAdvisorPlan(planName: string, blockText: string): boolean {
+  if (/^MEMBER RATE\b/i.test(planName) || /MEMBERS?[-\s]ONLY|member_rate=true/i.test(blockText)) return false;
+  if (/💎NEGOTIATED partner rate/i.test(blockText)) return true;
+  return /\b(VIRTUOSO|STARS|PRIV[EÉ]|PEN\s*CLUB|PENCLUB|DESTINED|ELITE)\b/i.test(planName);
+}
+
+export function flyBestOffersFromText(
+  text: string,
+  nights: number,
+  requestedCurrency: string,
+  hotelName: string,
+): FlyBestTextOfferMeta {
+  const { header, blocks } = flyBestTextBlocks(text);
+  const headerText = header.join('\n');
+  const advertisedRates = Number(headerText.match(/\b(\d+)\s+rates?\s+for\s+hotel\b/i)?.[1] || 0);
+  const showing = headerText.match(/SHOWING\s+(\d+)\s+OF\s+(\d+)\s+ROWS/i);
+  const truncated = Boolean(showing && Number(showing[2]) > Number(showing[1]));
+  const offers: TravelOffer[] = [];
+  let unbookableSkipped = 0;
+  let noPriceSkipped = 0;
+  let advisorRates = 0;
+  let publicRates = 0;
+  for (const block of blocks) {
+    const blockText = [block.planName, ...block.lines].join('\n');
+    if (/bookable_now=false\b/i.test(blockText)) {
+      unbookableSkipped += 1;
+      continue;
+    }
+    const priceLine = block.lines.find(line => /^[A-Z]{3}\s+[\d,]+(?:\.\d+)?\s+(?:tax-in|tax-excl)\b/.test(line));
+    const priceMatch = priceLine?.match(/^([A-Z]{3})\s+([\d,]+(?:\.\d+)?)\s+(tax-in|tax-excl)\b/);
+    if (!priceLine || !priceMatch) {
+      noPriceSkipped += 1;
+      continue;
+    }
+    const currency = priceMatch[1];
+    const total = flyBestNumber(priceMatch[2]);
+    if (!total) {
+      noPriceSkipped += 1;
+      continue;
+    }
+    const perNightMatch = priceLine.match(/·\s*([\d,]+(?:\.\d+)?)\s*\/nt\b/);
+    const perNight = flyBestNumber(perNightMatch?.[1]) ?? Math.round((total / nights) * 100) / 100;
+    const approxMatch = block.lines.find(line => /^≈\s*[A-Z]{3}\s+[\d,]/.test(line))
+      ?.match(/^≈\s*([A-Z]{3})\s+([\d,]+(?:\.\d+)?)/);
+    const feesMatch = block.lines.find(line => /^\(already in the total:/i.test(line))
+      ?.match(/\((?:already in the total|已包含在总价)[^)]*?([A-Z]{3})\s+([\d,]+(?:\.\d+)?)/i);
+    const feesIncluded = flyBestNumber(feesMatch?.[2]) ?? 0;
+    const taxLine = block.lines.find(line => /^tax breakdown:/i.test(line));
+    const taxAmounts: number[] = [];
+    if (taxLine) {
+      for (const match of taxLine.matchAll(/\b[A-Z]{3}\s+([\d,]+(?:\.\d+)?)/g)) {
+        const amount = flyBestNumber(match[1]);
+        if (amount) taxAmounts.push(amount);
+      }
+    }
+    const roomLine = block.lines.find(line => /^room\s+[A-Za-z0-9]+\s*·\s*/.test(line));
+    let roomName = '';
+    let bedRaw = '';
+    let mealRaw = '';
+    if (roomLine) {
+      const parts = roomLine.replace(/^room\s+[A-Za-z0-9]+\s*·\s*/, '').split(/\s*·\s*/);
+      roomName = cleanSupplierText(parts[0], 180) || '';
+      for (const part of parts.slice(1)) {
+        const bedMatch = part.match(/^bed\s+(.+)$/i);
+        if (bedMatch) bedRaw = bedMatch[1].trim();
+        const mealMatch = part.match(/^meals?\s+(.+)$/i);
+        if (mealMatch) mealRaw = mealMatch[1].trim();
+      }
+    }
+    const descLine = block.lines.find(line => /^desc\s+/i.test(line));
+    const desc = descLine ? cleanSupplierText(descLine.replace(/^desc\s+/i, ''), 600) || '' : '';
+    const benefitsLine = block.lines.find(line => /^✨partner benefits/i.test(line));
+    let benefitRaw = '';
+    let benefitItems: string[] = [];
+    if (benefitsLine) {
+      benefitRaw = benefitsLine.replace(/^✨partner benefits[^:]*:\s*/i, '').trim();
+      const terms = benefitRaw.search(/TERMS\s*&\s*CONDITIONS/i);
+      if (terms >= 0) benefitRaw = benefitRaw.slice(0, terms).trim();
+      benefitRaw = benefitRaw.replace(/^-[ \t]*/, '').trim();
+      benefitRaw = benefitRaw.replace(/^WHAT'?S\s+INCLUDED\s*/i, '').trim();
+      benefitItems = benefitRaw.split(/\s+-\s*(?=[A-Z0-9])/).map(item => item.replace(/^-+\s*/, '').trim()).filter(Boolean);
+    }
+    const includedLine = block.lines.find(line => /^✅ included/i.test(line));
+    const includedRaw = includedLine?.replace(/^✅ included[^:]*:\s*/i, '').trim() || '';
+    const benefitsChecked = Boolean(benefitsLine) || !block.lines.some(line => /^benefits not checked/i.test(line));
+    const advisor = flyBestAdvisorPlan(block.planName, blockText);
+    if (advisor) advisorRates += 1; else publicRates += 1;
+    const benefits = advisor ? flyBestBenefitLabels(benefitItems, benefitRaw) : [];
+    const included = flyBestIncludedLabels(includedRaw);
+    const perks = Array.from(new Set([...benefits, ...included]));
+    if (advisor && !perks.length) {
+      perks.push(benefitsChecked ? '权益内容未列明（需按权益条款核对）' : '权益描述未查询（需按权益条款核对）');
+    }
+    const searchText = [mealRaw, desc, benefitRaw, includedRaw].join(' ');
+    const breakfastCount = travelBreakfastCount(undefined, searchText);
+    let mealPlan: string | undefined;
+    let mealAmount: number | undefined;
+    if (/room\s*only|no\s+meal|no\s+breakfast|breakfast\s+not\s+included/i.test(`${mealRaw} ${desc}`)) {
+      mealPlan = '无早';
+      mealAmount = 0;
+    } else if (breakfastCount !== null) {
+      mealPlan = breakfastCount === 4 ? '四人早餐' : breakfastCount === 2 ? '双早' : breakfastCount === 1 ? '单早' : undefined;
+      mealAmount = breakfastCount;
+    } else if (/BREAKFAST|早餐/i.test(searchText)) {
+      mealPlan = '含早餐';
+    }
+    const cancel = flyBestCancellation(block);
+    const pretax = flyBestPretaxBase(total, currency, taxAmounts, feesIncluded);
+    const chargeLine = block.lines.find(line => /charge_at_booking=/.test(line));
+    const chargeMatch = chargeLine?.match(/charge_at_booking=(?:([A-Z]{3})\s*)?([\d,]+(?:\.\d+)?)/i);
+    const chargeAtBooking = chargeMatch ? flyBestNumber(chargeMatch[2]) : undefined;
+    const fullPrepayment = Boolean(chargeAtBooking && chargeAtBooking > 0
+      && Math.abs(chargeAtBooking - total) <= Math.max(1, total * 0.005));
+    const approx = approxMatch ? { currency: approxMatch[1], amount: flyBestNumber(approxMatch[2]) } : undefined;
+    const noteParts: string[] = [
+      advisor ? 'FlyBest 顾问权益价' : 'FlyBest 公开价（无顾问权益，不得包装成权益价）',
+      `方案：${cleanSupplierText(block.planName, 160) || block.planName}`,
+    ];
+    if (approx?.amount) noteParts.push(`≈ ${approx.currency} ${approx.amount.toFixed(2)}（Sabre 汇率估算，非酒店收费币种）`);
+    else if (currency !== requestedCurrency) noteParts.push('外币原始价，供应商未返回人民币换算估算');
+    if (fullPrepayment) noteParts.push('预订时付清全款（供应商原文 charge_at_booking 等于总价）');
+    if (advisor && !benefitsChecked) noteParts.push('权益描述未查询（FlyBest 只对最短价若干行查询权益）');
+    if (advisor && !benefits.length && benefitsChecked) noteParts.push('权益描述未列明，需按权益条款核对');
+    const priceNote = noteParts.filter(Boolean).join('；').slice(0, 420);
+    offers.push({
+      priceKind: advisor ? 'perks' : 'cash',
+      currency,
+      pricePerNight: perNight,
+      totalPrice: total,
+      totalIsEstimate: false,
+      priceBasis: advisor ? 'perks_rate' : 'public_price',
+      taxIncluded: priceMatch[3] === 'tax-in' ? true : false,
+      roomName: roomName || block.planName,
+      ratePlanName: block.planName,
+      bedType: flyBestBedLabel(bedRaw, desc),
+      mealPlan,
+      ...(mealAmount !== undefined ? { mealAmount } : {}),
+      perks,
+      cancellationPolicy: cancel.policy,
+      ...(cancel.deadline ? { cancelDeadline: cancel.deadline } : {}),
+      ...(cancel.penalty ? { cancelPenalty: cancel.penalty } : {}),
+      refundable: cancel.refundable,
+      inventoryStatus: 'unknown',
+      isOnRequest: null,
+      hotelName,
+      priceNote,
+      commissionKnown: false,
+      flyBestEstimateRate: fullPrepayment ? 9 : 8,
+      ...(pretax.base ? { pretaxRoomTotal: pretax.base, pretaxCurrency: currency } : {}),
+      rawDetails: {
+        ratePlan: block.planName,
+        advisorRate: advisor,
+        fullPrepayment,
+        ...(pretax.basis ? { pretaxBasis: pretax.basis, pretaxNote: pretax.note } : {}),
+        ...(approx?.amount ? { approxCurrency: approx.currency, approxTotal: approx.amount } : {}),
+      },
     });
   }
-  return candidates;
-}
-
-function flyBestHotelCandidatesFromResult(result: {
-  structuredContent?: unknown;
-  content?: Array<{ type?: string; text?: string }>;
-}): FlyBestHotelCandidate[] {
-  if (result.structuredContent !== undefined && result.structuredContent !== null) {
-    const structured = flyBestHotelCandidatesFromPayload(result.structuredContent);
-    if (structured.length) return structured;
-  }
-  const textParts = (result.content || [])
-    .filter(item => item && item.type === 'text' && typeof item.text === 'string')
-    .map(item => String(item.text));
-  for (const text of textParts) {
-    const parsed = parseJsonText(text);
-    if (parsed === undefined) continue;
-    const candidates = flyBestHotelCandidatesFromPayload(parsed);
-    if (candidates.length) return candidates;
-  }
-  return flyBestHotelCandidatesFromText(textParts.join('\n'));
+  return {
+    offers,
+    rateBlocks: blocks.length,
+    unbookableSkipped,
+    noPriceSkipped,
+    advertisedRates,
+    truncated,
+    advisorRates,
+    publicRates,
+  };
 }
 
 export async function queryFlyBestHotel(
@@ -1337,57 +1636,60 @@ export async function queryFlyBestHotel(
     } else {
       const supplierHotelName = pickSupplierHotelName(input.hotelName, input.hotelNameAliases);
       const aliases = [supplierHotelName, ...(input.hotelNameAliases || [])];
-      const identity = await findMyTourHotel({
-        hotelName: supplierHotelName,
-        city: input.city,
-        limit: 5,
-      }, { fetchImpl: options.fetchImpl, timeoutMs: 20000 }).catch(() => null);
-      const foundByMyTour = identity?.offers.find(item =>
-        Boolean(item.chainCode && item.hotelCode)
-        && bestHotelNameMatchScore(input.hotelName, item.name, aliases) >= 0.85);
-      if (foundByMyTour?.chainCode && foundByMyTour.hotelCode) {
-        match = {
-          name: foundByMyTour.name,
-          chainCode: foundByMyTour.chainCode,
-          hotelCode: foundByMyTour.hotelCode,
-          ...(foundByMyTour.sabreCode ? { sabreCode: foundByMyTour.sabreCode } : {}),
-          ...(foundByMyTour.city ? { city: foundByMyTour.city } : {}),
-        };
-      } else {
-        // MyTour coverage is incomplete (for example it does not return
-        // Sheraton Guangzhou). FlyBest's own read-only hotel search returns
-        // Sabre codes in lines like "106952 Sheraton Guangzhou Hotel ... [SI]".
-        const location = [supplierHotelName, input.city, flyBestCountryName(input.country)].filter(Boolean).join(', ');
-        const searchResult = await client.callTool('sabre_hotel_search', {
-          location,
-          check_in: input.checkIn,
-          check_out: input.checkOut,
-          adults: Math.min(8, Math.max(1, Math.trunc(Number(input.adults) || 2))),
+      // MUSE resolves FlyBest's Sabre codes through SVAMI's find_hotel (q =
+      // hotel name). It never uses the city-wide FlyBest search as a
+      // substitute: that returns only the first 40 hotels and truncates the
+      // requested property. Retry dropped/empty SVAMI responses and try the
+      // English name, aliases, the original name and "name, city" forms.
+      const variants: string[] = [];
+      const addVariant = (value: string | undefined) => {
+        const clean = (asString(value) || '').trim();
+        if (!clean) return;
+        if (!variants.some(existing => existing.toLowerCase() === clean.toLowerCase())) variants.push(clean);
+      };
+      addVariant(supplierHotelName);
+      for (const alias of input.hotelNameAliases || []) addVariant(alias);
+      addVariant(input.hotelName);
+      const city = asString(input.city);
+      if (city) {
+        for (const base of [...variants]) {
+          addVariant(`${base}, ${city}`);
+        }
+      }
+      const identityAttempts: string[] = [];
+      let candidateCount = 0;
+      for (const variant of variants) {
+        identityAttempts.push(variant);
+        const identity = await findMyTourHotel({
+          hotelName: variant,
+          limit: 10,
+        }, { fetchImpl: options.fetchImpl, timeoutMs: 15000 }).catch(() => null);
+        const usable = (identity?.offers || []).filter(item => Boolean(item.chainCode && item.hotelCode));
+        candidateCount += usable.length;
+        if (!usable.length) continue;
+        const decision = decideHotelMatch(usable, input.hotelName, {
+          city: input.city,
+          nameOf: item => item.name,
+          cityOf: item => item.city,
+          alternateQueries: aliases,
+          minimumScore: 0.85,
         });
-        if (searchResult.isError) {
-          return failureResult('flybest', startedAt, 'FlyBest 酒店检索没有返回可用结果，请稍后再试。');
+        if (decision.status === 'matched') {
+          match = {
+            name: decision.item.name,
+            chainCode: decision.item.chainCode!,
+            hotelCode: decision.item.hotelCode!,
+            ...(decision.item.sabreCode ? { sabreCode: decision.item.sabreCode } : {}),
+            ...(decision.item.city ? { city: decision.item.city } : {}),
+          };
+          break;
         }
-        const candidates = flyBestHotelCandidatesFromResult(searchResult);
-        const scored = candidates.map(candidate => ({
-          candidate,
-          score: bestHotelNameMatchScore(input.hotelName, candidate.name, aliases),
-        })).sort((left, right) => right.score - left.score);
-        const best = scored[0];
-        const second = scored[1];
-        if (!best || best.score < 0.85 || (second && Math.abs(best.score - second.score) < 0.05)) {
-          return notFoundResult('flybest', startedAt, '未通过 MyTour 或 FlyBest 酒店检索解析到目标酒店的 Sabre 连锁/酒店代码，无法查询 FlyBest 权益价', {
-            identity_status: identity?.status || 'unavailable',
-            mytour_candidates: (identity?.offers || []).map(item => ({ name: item.name, city: item.city, sabre: item.sabreCode })),
-            flybest_candidates: candidates.slice(0, 8).map(item => ({ name: item.name, chain_code: item.chainCode, hotel_code: item.hotelCode })),
-          });
-        }
-        match = {
-          name: best.candidate.name,
-          chainCode: best.candidate.chainCode,
-          hotelCode: best.candidate.hotelCode,
-          ...(best.candidate.sabreCode ? { sabreCode: best.candidate.sabreCode } : {}),
-          ...(input.city ? { city: input.city } : {}),
-        };
+      }
+      if (!match) {
+        return notFoundResult('flybest', startedAt, 'SVAMI/MyTour 未解析到目标酒店的 Sabre 连锁/酒店代码（已重试并尝试英文名、别名与加城市名）；无法确认 FlyBest 权益价，未使用城市搜索猜测。', {
+          identity_attempts: identityAttempts,
+          mytour_candidates_count: candidateCount,
+        });
       }
     }
     const toolResult = await client.callTool('sabre_hotel_rates_coded', {
@@ -1398,6 +1700,11 @@ export async function queryFlyBestHotel(
       check_out: input.checkOut,
       adults: Math.min(8, Math.max(1, Math.trunc(Number(input.adults) || 2))),
       with_perks: true,
+      // Ask for benefit text on more than the default cheapest five rows per
+      // programme so negotiated plans further down the list still carry their
+      // breakfast / credit / upgrade wording.
+      perks_top_n: 50,
+      negotiated_only: false,
       cheapest_first: true,
       // Tool default is 60 and allows up to 400 rows, cheapest first. A cap of
       // 6 dropped suites/villas behind cheaper unrelated rooms before matching.
@@ -1411,8 +1718,9 @@ export async function queryFlyBestHotel(
     if (toolResult.isError) {
       throw new TravelProviderError('TOOL_ERROR', 'FlyBest 工具返回错误');
     }
+    const requestedCurrency = String(input.currency || 'CNY').toUpperCase();
+    const resolvedHotel = { name: match.name, chain_code: match.chainCode, hotel_code: match.hotelCode, sabre: match.sabreCode };
     let payload: unknown = toolResult.structuredContent;
-    let referenceText: string | undefined;
     if (payload === undefined || payload === null) {
       for (const item of textContent) {
         const parsed = parseJsonText(item);
@@ -1421,36 +1729,76 @@ export async function queryFlyBestHotel(
           break;
         }
       }
-      if (payload === undefined && textContent.length) {
-        referenceText = narrativeText(textContent.join('\n'), 4000);
-      }
     }
-    if (referenceText) {
-      return okResult('flybest', startedAt, [{
-        priceKind: 'reference_text',
-        currency: String(input.currency || 'CNY').toUpperCase(),
-        roomName: '权益价摘要（未结构化）',
-        refundable: null,
-        inventoryStatus: 'unknown',
-        isOnRequest: null,
-        hotelName: match.name,
-        referenceText,
-        priceNote: 'FlyBest 返回文本摘要，未猜测结构化价格；需按权益条款核对。',
-      }], {
-        resolved_hotel: { name: match.name, chain_code: match.chainCode, hotel_code: match.hotelCode, sabre: match.sabreCode },
-        parse_mode: 'text',
-        parser_unverified: true,
-        ...(upstreamTruncatedFlag(payload) ? { upstream_truncated: true } : {}),
-        note: 'FlyBest 需 OAuth 授权；当前使用只读工具，不在该渠道下单。',
-      });
+    if (payload === undefined || payload === null) {
+      const fullText = textContent.join('\n');
+      const parsedText = flyBestOffersFromText(fullText, nights, requestedCurrency, match.name || input.hotelName);
+      if (parsedText.rateBlocks > 0) {
+        if (parsedText.offers.length) {
+          return okResult('flybest', startedAt, parsedText.offers.sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity)), {
+            resolved_hotel: resolvedHotel,
+            parse_mode: 'text_rates',
+            parser_unverified: true,
+            ...(parsedText.truncated || upstreamTruncatedFlag(payload) ? { upstream_truncated: true } : {}),
+            rate_blocks: parsedText.rateBlocks,
+            advisor_rates: parsedText.advisorRates,
+            public_rates: parsedText.publicRates,
+            unbookable_skipped: parsedText.unbookableSkipped,
+            no_price_skipped: parsedText.noPriceSkipped,
+            advertised_rates: parsedText.advertisedRates,
+            note: 'FlyBest 直达查价：SVAMI/MyTour 查号 + sabre_hotel_rates_coded。权益价与公开价已分开；只查价不在该渠道下单。',
+          });
+        }
+        return notFoundResult('flybest', startedAt, parsedText.unbookableSkipped > 0 && parsedText.noPriceSkipped === 0
+          ? 'FlyBest 仅返回会员专属或当前不可预订的价格，未返回可对外展示的权益价/公开价'
+          : 'FlyBest 未返回可解析的可订价格', {
+          resolved_hotel: resolvedHotel,
+          parse_mode: 'text_empty',
+          parser_unverified: true,
+          rate_blocks: parsedText.rateBlocks,
+          unbookable_skipped: parsedText.unbookableSkipped,
+          no_price_skipped: parsedText.noPriceSkipped,
+          ...(parsedText.truncated ? { upstream_truncated: true } : {}),
+        });
+      }
+      if (/\b0\s+rates?\s+for\s+hotel\b/i.test(fullText) || /Sabre returned no priced rate rows/i.test(fullText)) {
+        return notFoundResult('flybest', startedAt, 'FlyBest 直达查价未返回可订房价（可能售罄、日期无房或人数不适用）；不等于该酒店没有权益价', {
+          resolved_hotel: resolvedHotel,
+          parse_mode: 'text_empty',
+          parser_unverified: true,
+        });
+      }
+      if (textContent.length) {
+        const referenceText = narrativeText(fullText, 4000);
+        if (referenceText) {
+          return okResult('flybest', startedAt, [{
+            priceKind: 'reference_text',
+            currency: requestedCurrency,
+            roomName: 'FlyBest 文字摘要（未结构化）',
+            refundable: null,
+            inventoryStatus: 'unknown',
+            isOnRequest: null,
+            hotelName: match.name,
+            referenceText,
+            priceNote: 'FlyBest 返回文字摘要，未猜测结构化价格；需按权益条款核对。',
+          }], {
+            resolved_hotel: resolvedHotel,
+            parse_mode: 'text',
+            parser_unverified: true,
+            ...(upstreamTruncatedFlag(payload) ? { upstream_truncated: true } : {}),
+            note: 'FlyBest 需 OAuth 授权；当前使用只读工具，不在该渠道下单。',
+          });
+        }
+      }
+      return notFoundResult('flybest', startedAt, 'FlyBest 未返回可解析的价格', { resolved_hotel: resolvedHotel, parse_mode: 'text_empty', parser_unverified: true });
     }
     const records = findFlyBestRateRecords(payload);
     const offers = records
-      .map(record => flyBestOfferFromRecord(record, nights, String(input.currency || 'CNY').toUpperCase(), match.name || input.hotelName))
+      .map(record => flyBestOfferFromRecord(record, nights, requestedCurrency, match.name || input.hotelName))
       .filter((offer): offer is TravelOffer => offer !== null)
       .sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity));
     return okResult('flybest', startedAt, offers, {
-      resolved_hotel: { name: match.name, chain_code: match.chainCode, hotel_code: match.hotelCode, sabre: match.sabreCode },
+      resolved_hotel: resolvedHotel,
       parse_mode: 'structured',
       parser_unverified: true,
       ...(upstreamTruncatedFlag(payload) ? { upstream_truncated: true } : {}),

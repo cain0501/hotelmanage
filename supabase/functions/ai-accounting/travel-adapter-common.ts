@@ -35,6 +35,12 @@ export type TravelOffer = {
   commissionCurrency?: string;
   commissionRatePercent?: number;
   commissionBasis?: string;
+  /**
+   * Internal FlyBest estimate rate. 8% for card-held/guarantee rows, 9% only
+   * when the supplier explicitly shows the full amount is paid at booking.
+   * Never a supplier-promised commission.
+   */
+  flyBestEstimateRate?: number;
   /** Supplier-stated net cost (LiteAPI net-price procurement; no commission). */
   netTotalPrice?: number;
   netKnown?: boolean;

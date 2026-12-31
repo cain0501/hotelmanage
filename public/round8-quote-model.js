@@ -346,6 +346,7 @@
       priceAllRoomsPerNight: number(offer?.price_all_rooms_per_night),
       totalIsEstimate: offer?.total_is_estimate === true,
       roomName: text(offer?.room_name) || '房型未返回',
+      ratePlanName: internal ? text(offer?.rate_plan_name) : '',
       bedClass: text(offer?.bed_class) || 'unknown',
       bedType: text(offer?.bed_type),
       bedLabel: bedLabel(offer),
