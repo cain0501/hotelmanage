@@ -94,7 +94,7 @@
 - FlyBest 授权：`supabase/functions/travel-channel-oauth` 使用 OAuth 2.1 + PKCE + 动态公共客户端注册；令牌仅存服务端专用表。
 - 数据库：`20261231100000_travel_channel_management.sql`（管理员偏好、测试/查询遥测、服务端 OAuth 状态/令牌表）。
 - 所有查询仍为只读参考价，不锁价、不预订、不支付。Trip Deals 真实工具列表为空，标记服务暂停；携程问道只作为自然语言参考；LiteAPI 沙盒标记；不同条件只在精确可比组内排名。
-- 初版本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。**返工后的最终验证（56/56 等）见下方返工更新。**
+- 初版本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。**历次返工后的最终验证见下方第一次/第二次返工更新（最新为 58/58）。**
 - 上线前待办：执行迁移；重新部署 `ai-accounting`；部署 `admin-travel-channels` 与 `travel-channel-oauth --no-verify-jwt`；管理员在页面完成 FlyBest OAuth 并逐个测试 Keyed 渠道。生产 Keyed 调用尚未由本代理执行。
 - 详细说明、费用提醒和验收边界见 `docs/round7-travel-channel-integration.md`。
 
