@@ -653,7 +653,7 @@ export async function findMyTourHotel(
       q: hotelName,
       limit: clampInt(input.limit, 10, 1, 50),
     };
-    const attempts = Math.max(1, Math.min(4, Math.trunc(Number(options.attempts) || 3)));
+    const attempts = Math.max(1, Math.min(4, Math.trunc(Number(options.attempts) || 2)));
     let lastError: unknown;
     let lastEmpty = false;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {

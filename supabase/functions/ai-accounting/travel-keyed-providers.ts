@@ -1658,12 +1658,14 @@ export async function queryFlyBestHotel(
       }
       const identityAttempts: string[] = [];
       let candidateCount = 0;
+      const identityDeadline = nowMs() + 30000;
       for (const variant of variants) {
+        if (nowMs() > identityDeadline) break;
         identityAttempts.push(variant);
         const identity = await findMyTourHotel({
           hotelName: variant,
           limit: 10,
-        }, { fetchImpl: options.fetchImpl, timeoutMs: 15000 }).catch(() => null);
+        }, { fetchImpl: options.fetchImpl, timeoutMs: 8000, attempts: 2 }).catch(() => null);
         const usable = (identity?.offers || []).filter(item => Boolean(item.chainCode && item.hotelCode));
         candidateCount += usable.length;
         if (!usable.length) continue;
