@@ -3092,6 +3092,7 @@ function internalTravelChannelText(value,metadata){
   if(typeof canFeature==='function'&&!canFeature('travel.raw_price'))return text;
   const model=window.Round8QuoteModel;
   if(!model?.channelLabelText)return text;
+  text=text.split('酒店身份渠道/酒店身份渠道').join('SVAMI/MyTour');
   for(const label of ['奢隐主渠道','公开住宿价渠道一','公开住宿价渠道二','权益价渠道二','权益价渠道一','净价渠道','积分渠道','独立授权渠道一']){
     text=text.split(`（${label}）`).join('').split(`(${label})`).join('');
     if(text.includes(label))text=text.split(label).join(model.channelLabelText(label,false));
@@ -3100,6 +3101,7 @@ function internalTravelChannelText(value,metadata){
     ['奢隐参考价','道旅 RollingGo 参考价'],
     ['海外公开价渠道','Trivago'],
     ['权益价渠道','FlyBest'],
+    ['酒店身份渠道','SVAMI/MyTour'],
     ['海外公开价','Trivago'],
     ['高端权益价','FlyBest'],
     ['海外优惠价','LiteAPI / Nuitée'],
