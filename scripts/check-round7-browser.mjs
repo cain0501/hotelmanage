@@ -693,6 +693,55 @@ window.open=function(){return null;};
   for (const forbidden of ['Standard', 'Breakfast for 2', 'No breakfast', '2027-01-16', '2027-01-15']) {
     assert.equal(conflictRendered.includes(forbidden), false, `multi-room conflict card must not promise the first room's conditions: ${forbidden}`);
   }
+
+  // Cancellation ladders are compared beyond the two displayed tiers. With
+  // only the cancellation field conflicting, the room and breakfast stay and
+  // the card must show the pending marker instead of the first room's tiers.
+  const cancellationLadderCustomer = {
+    ...customerHotel,
+    rows: [{
+      ...customerHotel.rows[0],
+      channel_label: '海外优惠价',
+      offers: [{
+        ...customerHotel.rows[0].offers[0],
+        price_per_night: 535, total_price: 2140, price_per_room_per_night: 535, price_all_rooms_per_night: 1070,
+        tax_included: true, room_name: 'Deluxe King Room', bed_type: undefined, meal_plan: 'Breakfast for 2',
+        cancel_policy: '各房条件不同，待核实', refundable: null,
+      }],
+    }],
+  };
+  const ladderRendered = await viewer.evaluate(customer => window.renderAssistantTravelResults([customer]), cancellationLadderCustomer);
+  assert.match(ladderRendered, /Deluxe King Room/);
+  assert.match(ladderRendered, /Breakfast for 2/);
+  assert.match(ladderRendered, /各房条件不同，待核实/);
+  assert.match(ladderRendered, /2,140/);
+  for (const forbidden of ['2027-01-10', '2027-01-12', '2027-01-15', '取消扣费', '可免费取消']) {
+    assert.equal(ladderRendered.includes(forbidden), false, `cancellation-ladder conflict card must not show the first room's tier: ${forbidden}`);
+  }
+
+  // A long but identical ladder keeps the shared policy and explicitly warns
+  // that one tier exists beyond the two summarized rows.
+  const longPolicyCustomer = {
+    ...customerHotel,
+    rows: [{
+      ...customerHotel.rows[0],
+      channel_label: '海外优惠价',
+      offers: [{
+        ...customerHotel.rows[0].offers[0],
+        price_per_night: 535, total_price: 2140, price_per_room_per_night: 535, price_all_rooms_per_night: 1070,
+        tax_included: true, room_name: 'Deluxe King Room', bed_type: undefined, meal_plan: 'Breakfast for 2',
+        cancel_policy: '2027-01-10 18:00 前 取消扣费 CNY0；2027-01-12 18:00 前 取消扣费 CNY200；还有 1 档取消条款待查看',
+        refundable: true,
+      }],
+    }],
+  };
+  const longPolicyRendered = await viewer.evaluate(customer => window.renderAssistantTravelResults([customer]), longPolicyCustomer);
+  assert.match(longPolicyRendered, /还有 1 档取消条款待查看/);
+  assert.match(longPolicyRendered, /2027-01-10 18:00/);
+  assert.match(longPolicyRendered, /2027-01-12 18:00/);
+  assert.match(longPolicyRendered, /2,140/);
+  assert.equal(longPolicyRendered.includes('2027-01-15 18:00'), false, 'the summarized third tier must not be presented as fully displayed');
+  assert.equal(longPolicyRendered.includes('各房条件不同，待核实'), false, 'an identical long ladder is not a conflict');
   const text = await viewer.locator('#assistantHost').innerText();
   assert.match(text, /Rosewood Guangzhou/);
   assert.match(text, /2027-03-15 → 2027-03-17/);

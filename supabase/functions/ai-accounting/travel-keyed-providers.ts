@@ -350,11 +350,37 @@ function liteApiHotelNames(payload: Record<string, unknown>): Map<string, string
   return map;
 }
 
-function cancellationFromLiteApi(rate: Record<string, unknown>): { refundable?: boolean | null; text?: string } {
+type LiteApiCancellationView = {
+  refundable: boolean | null;
+  text?: string;
+  signature: string;
+  tag: string;
+};
+
+function cancellationFromLiteApi(rate: Record<string, unknown>): LiteApiCancellationView {
   const policy = isRecord(rate.cancellationPolicies) ? rate.cancellationPolicies : {};
-  const tag = asString(policy.refundableTag);
+  const rawTag = asString(policy.refundableTag) || '';
+  const tag = rawTag.trim().toUpperCase();
   const refundable = tag === 'RFN' ? true : tag === 'NRFN' ? false : null;
-  const infos = Array.isArray(policy.cancelPolicyInfos) ? policy.cancelPolicyInfos.filter(isRecord) : [];
+  const rawInfos = Array.isArray(policy.cancelPolicyInfos) ? policy.cancelPolicyInfos : [];
+  const infos = rawInfos.filter(isRecord);
+  const key = (value: unknown) => (asString(value) || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  // Compare the complete structured ladder — every tier's time, amount,
+  // currency and billing type plus the refundable tag — before any display
+  // text is shortened to two summary rows.
+  const signature = JSON.stringify({
+    tag,
+    invalidTiers: rawInfos.length - infos.length,
+    tiers: infos.map(info => ({
+      time: key(info.cancelTime),
+      amount: (() => {
+        const value = asNumber(info.amount);
+        return value !== undefined && Number.isFinite(value) ? String(value) : '';
+      })(),
+      currency: normalizeLiteApiCurrency(info.currency) || '',
+      type: key(info.type),
+    })),
+  });
   const parts = infos.slice(0, 2).map((info) => {
     const time = asString(info.cancelTime);
     const amount = asNumber(info.amount);
@@ -364,9 +390,13 @@ function cancellationFromLiteApi(rate: Record<string, unknown>): { refundable?: 
     return [time ? `${time} 前` : '', penalty ? `取消扣费 ${penalty}` : ''].filter(Boolean).join(' ');
   }).filter(Boolean);
   if (refundable === false && !parts.length) parts.unshift('不可退款');
+  const hiddenTiers = Math.max(0, rawInfos.length - 2);
+  if (hiddenTiers > 0) parts.push(`还有 ${hiddenTiers} 档取消条款待查看`);
   return {
     refundable,
-    ...(parts.length ? { text: parts.join('；') } : tag ? { text: tag === 'RFN' ? '可退款' : tag === 'NRFN' ? '不可退款' : tag } : {}),
+    tag,
+    signature,
+    ...(parts.length ? { text: parts.join('；') } : tag ? { text: tag === 'RFN' ? '可退款' : tag === 'NRFN' ? '不可退款' : rawTag.trim() } : {}),
   };
 }
 
@@ -396,18 +426,21 @@ function liteApiOfferFromRoomType(
   const rateInvalid = rateReadings.some(item => item.reading.invalid || item.reading.conflict);
   const allRatesHaveNet = rateReadings.every(item =>
     item.reading.present && item.reading.amount !== undefined && !item.reading.invalid && !item.reading.conflict);
-  let coverageComplete = false;
-  if (allRatesHaveNet) {
-    if (rooms === 1) {
-      coverageComplete = rateReadings.length === 1
-        && (rateReadings[0].occupancy === undefined || rateReadings[0].occupancy === 1);
-    } else {
-      const occupancies = rateReadings.map(item => item.occupancy);
-      coverageComplete = rateReadings.length === rooms
-        && occupancies.every(value => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= rooms)
-        && new Set(occupancies).size === rooms;
-    }
+  const roomOccupancies = rateReadings.map(item => item.occupancy);
+  let roomDetailsComplete = false;
+  if (rooms === 1) {
+    roomDetailsComplete = rateReadings.length === 1
+      && (roomOccupancies[0] === undefined || roomOccupancies[0] === 1);
+  } else {
+    roomDetailsComplete = rateReadings.length === rooms
+      && roomOccupancies.every(value => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= rooms)
+      && new Set(roomOccupancies).size === rooms;
   }
+  // Net-price coverage additionally requires a verified per-room net amount.
+  // Room-condition/tax coverage only needs an unambiguous one-entry-per-room
+  // mapping, so a supplier full-stay total with room details but no per-room
+  // net fields can still keep the room conditions below.
+  const coverageComplete = allRatesHaveNet && roomDetailsComplete;
   const componentSum = coverageComplete
     ? roundMoney(rateReadings.reduce((sum, item) => sum + (item.reading.amount as number), 0))
     : undefined;
@@ -442,39 +475,24 @@ function liteApiOfferFromRoomType(
   const LITEAPI_ROOM_CONDITION_CONFLICT = '各房条件不同，待核实';
   const roomNames = rates.map(rate => asString(rate.name) || '');
   const roomNameConflict = new Set(roomNames.map(value => value.trim().toLowerCase())).size > 1;
-  const roomName = roomNameConflict
+  const roomName = !roomDetailsComplete || roomNameConflict
     ? LITEAPI_ROOM_CONDITION_CONFLICT
     : (roomNames.map(value => value.trim()).find(Boolean) || asString(roomType.name) || '房型名称未返回');
 
   const boardNames = rates.map(rate => asString(rate.boardName) || asString(rate.boardType) || '');
   const boardConflict = new Set(boardNames.map(value => value.trim().toLowerCase())).size > 1;
   const commonBoard = boardNames.map(value => value.trim()).find(Boolean) || '';
-  const boardName = boardConflict ? LITEAPI_ROOM_CONDITION_CONFLICT : commonBoard;
-  const mealPlan = boardConflict ? LITEAPI_ROOM_CONDITION_CONFLICT : normalizeMealLabel(commonBoard);
+  const boardName = !roomDetailsComplete || boardConflict ? LITEAPI_ROOM_CONDITION_CONFLICT : commonBoard;
+  const mealPlan = !roomDetailsComplete || boardConflict ? LITEAPI_ROOM_CONDITION_CONFLICT : normalizeMealLabel(commonBoard);
 
-  const cancelViews = rates.map((rate) => {
-    const cancel = cancellationFromLiteApi(rate);
-    const tag = isRecord(rate.cancellationPolicies) ? asString(rate.cancellationPolicies.refundableTag) : undefined;
-    return {
-      text: cancel.text?.trim() || undefined,
-      refundable: cancel.refundable === true ? 'true' : cancel.refundable === false ? 'false' : 'unknown',
-      tag,
-    };
-  });
-  const cancelConflict = new Set(cancelViews.map(view => (view.text || '').toLowerCase())).size > 1
-    || new Set(cancelViews.map(view => view.refundable)).size > 1;
-  const cancellationPolicy = cancelConflict ? LITEAPI_ROOM_CONDITION_CONFLICT : cancelViews[0]?.text;
-  const refundable = cancelConflict
-    ? null
-    : cancelViews[0]?.refundable === 'true'
-      ? true
-      : cancelViews[0]?.refundable === 'false'
-        ? false
-        : null;
-  const commonRefundableTag = !cancelConflict && cancelViews.every(view => view.tag === cancelViews[0]?.tag)
+  const cancelViews = rates.map(rate => cancellationFromLiteApi(rate));
+  const cancelConflict = new Set(cancelViews.map(view => view.signature)).size > 1;
+  const cancellationPolicy = !roomDetailsComplete || cancelConflict ? LITEAPI_ROOM_CONDITION_CONFLICT : cancelViews[0]?.text;
+  const refundable = !roomDetailsComplete || cancelConflict ? null : (cancelViews[0]?.refundable ?? null);
+  const commonRefundableTag = roomDetailsComplete && !cancelConflict && cancelViews.every(view => view.tag === cancelViews[0]?.tag)
     ? cancelViews[0]?.tag
     : undefined;
-  const taxIncluded = liteApiTaxIncluded(rates);
+  const taxIncluded = roomDetailsComplete ? liteApiTaxIncluded(rates) : null;
   return {
     priceKind: 'cash',
     currency,

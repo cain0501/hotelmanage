@@ -312,12 +312,12 @@ function trivagoPayload(price = '¥100', options = {}) {
               offerId: 'offer-1',
               offerRetailRate: { amount: 429.01, currency: 'USD' },
               netTotal: { amount: 404.74, currency: 'USD' },
-              rates: [{
-                rateId: 'rate-1', occupancyNumber: 1, name: 'Deluxe King Room', boardName: 'Breakfast Included', boardType: 'BI',
+              rates: [1, 2].map(occupancyNumber => ({
+                rateId: `rate-${occupancyNumber}`, occupancyNumber, name: 'Deluxe King Room', boardName: 'Breakfast Included', boardType: 'BI',
                 commission: [{ amount: 24.27, currency: 'USD' }],
                 retailRate: { total: [{ amount: 429.01, currency: 'USD' }], taxesAndFees: [{ included: true, description: 'Tax', amount: 41.09, currency: 'USD' }] },
                 cancellationPolicies: { refundableTag: 'RFN', cancelPolicyInfos: [{ cancelTime: '2027-03-14 18:00:00', amount: 429.01, currency: 'USD', type: 'amount' }] },
-              }],
+              })),
             }],
           }],
           hotels: [{ id: 'lp1', name: 'Hotel Example' }],

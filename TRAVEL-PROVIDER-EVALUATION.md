@@ -94,7 +94,7 @@
 - FlyBest 授权：`supabase/functions/travel-channel-oauth` 使用 OAuth 2.1 + PKCE + 动态公共客户端注册；令牌仅存服务端专用表。
 - 数据库：`20261231100000_travel_channel_management.sql`（管理员偏好、测试/查询遥测、服务端 OAuth 状态/令牌表）。
 - 所有查询仍为只读参考价，不锁价、不预订、不支付。Trip Deals 真实工具列表为空，标记服务暂停；携程问道只作为自然语言参考；LiteAPI 沙盒标记；不同条件只在精确可比组内排名。
-- 初版本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。**历次返工后的最终验证见下方第一次/第二次/第三次/第四次返工更新（最新为 61/61）。**
+- 初版本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。**历次返工后的最终验证见下方第一次/第二次/第三次/第四次/第五次返工更新（最新为 62/62）。**
 - 上线前待办：执行迁移；重新部署 `ai-accounting`；部署 `admin-travel-channels` 与 `travel-channel-oauth --no-verify-jwt`；管理员在页面完成 FlyBest OAuth 并逐个测试 Keyed 渠道。生产 Keyed 调用尚未由本代理执行。
 - 详细说明、费用提醒和验收边界见 `docs/round7-travel-channel-integration.md`。
 
@@ -147,3 +147,12 @@
 - **多房条件**：房型名、餐食、取消条款/退款标记在所有房间一致时保留原展示；不一致的字段标为“各房条件不同，待核实”，取消冲突时 `refundable=null`，不把首间条件承诺给整单。调换 rates 顺序结果一致；内部结果、员工客户报价、普通用户结果/模型输入、卡片及报价预览/复制/导出/图片均携带标记。
 - 本地验证：Node 单测 61/61、四组隔离 SQL、两套 TypeScript 与 Edge shim、两组 Edge headless 浏览器模拟全部通过；第四次返工未执行真实 OAuth、真实供应商或真实模型联调。
 - 详细说明、限制与复跑命令见 `docs/round7-travel-channel-integration.md`；第四次返工交接见 `docs/round7-review-handoff.md`。
+
+## 2026-12-31 更新：第七轮第五次返工
+
+按 `docs/round7-rework-05.md` 完成 LiteAPI 多房报价两个边界的收尾，保留第四次返工已通过的定价、税费及权限规则：
+
+- **房间明细覆盖与净价覆盖分开**：新增独立的 `roomDetailsComplete`——每个房间恰好一条 rate，`occupancyNumber` 在 `1..rooms` 内唯一覆盖全部编号（单间允许缺省或编号 1）；净价核对仍使用要求每间都有净价的 `coverageComplete`。缺失一间、编号重复、编号越界时，可信的全程净总价仍保留为成本（如 CNY 2,000→对客 2,140、每间每晚 535），但缺依据的房型/餐食/取消条件显示“各房条件不同，待核实”，`taxIncluded`、`refundable` 为 `null`，不进入严格可比组；编号完整但没有分项净价的两间房不会因此被误判为条件不完整，仍保留完整条件和税费依据。
+- **取消政策比较完整阶梯**：取消条款先对退款标记和全部 `cancelPolicyInfos` 的时间、金额、币种、计费类型生成结构化签名再比较，任意一档不同都标为取消条件冲突并返回 `refundable=null`（包括第三档金额不同、仅计费类型不同）；展示仅摘取前两档，超过两档时追加“还有 N 档取消条款待查看”，完整三档相同时保持 `refundable=true` 并保留该提示。调换房间顺序结论一致。
+- 本地验证：Node 单测 62/62、四组隔离 SQL、两套 TypeScript 与 Edge shim、两组 Edge headless 浏览器模拟全部通过；新增多房明细与取消阶梯回归，覆盖模型结果、卡片与客户报价预览/复制/导出/图片。第五次返工未执行真实 OAuth、真实供应商或真实模型联调。
+- 详细说明、限制与复跑命令见 `docs/round7-travel-channel-integration.md`；第五次返工交接见 `docs/round7-review-handoff.md`。

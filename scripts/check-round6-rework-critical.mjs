@@ -688,11 +688,32 @@ export async function checkRound6ReworkCritical(page) {
       scope: 'liteapi-condition-conflict', price_locked: true, customer_total_price: 2140, customer_average_price: 535,
       channel_label: '海外优惠价',
     };
+    const cancelLadderConflictEntry = {
+      rate_plan_id: 'RP-LITEAPI-CANCEL-LADDER-CONFLICT', room_name: 'Deluxe King Room', average_price: 535, currency: 'CNY',
+      meal_plan: 'Breakfast for 2', cancel_policy: '各房条件不同，待核实', is_on_request: false,
+      price_nature: 'customer_reference', cost_basis_available: false, inventory_status: 'known', inventory_remaining: 2,
+      hotel_name: 'Rosewood Guangzhou', check_in: '2027-03-15', check_out: '2027-03-17', nights: 2, rooms: 2,
+      retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: assistantConversationId,
+      scope: 'liteapi-cancel-ladder-conflict', price_locked: true, customer_total_price: 2140, customer_average_price: 535,
+      channel_label: '海外优惠价',
+    };
+    const longPolicyEntry = {
+      rate_plan_id: 'RP-LITEAPI-LONG-POLICY', room_name: 'Deluxe King Room', average_price: 535, currency: 'CNY',
+      meal_plan: 'Breakfast for 2', cancel_policy: '2027-01-10 18:00 前 取消扣费 CNY0；2027-01-12 18:00 前 取消扣费 CNY200；还有 1 档取消条款待查看',
+      is_on_request: false,
+      price_nature: 'customer_reference', cost_basis_available: false, inventory_status: 'known', inventory_remaining: 2,
+      hotel_name: 'Rosewood Guangzhou', check_in: '2027-03-15', check_out: '2027-03-17', nights: 2, rooms: 2,
+      retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: assistantConversationId,
+      scope: 'liteapi-long-cancellation-policy', price_locked: true, customer_total_price: 2140, customer_average_price: 535,
+      channel_label: '海外优惠价',
+    };
     try {
       copyAssistantText = async text => { copied.push(String(text)); return true; };
       out.liteapi = await inspectQuote(liteapiEntry);
       out.legacy = await inspectQuote(legacyEntry);
       out.conditionConflict = await inspectQuote(conditionConflictEntry);
+      out.cancelLadderConflict = await inspectQuote(cancelLadderConflictEntry);
+      out.longPolicy = await inspectQuote(longPolicyEntry);
 
       // Old customer-safe legacy rate history: the client-side normalizer must
       // also clean it before the existing card renderer sees it.
@@ -800,7 +821,49 @@ export async function checkRound6ReworkCritical(page) {
       assert.equal(text.includes(forbidden), false, `multi-room condition-conflict ${label} must not promise first-room conditions or internal values: ${forbidden}`);
     }
   }
+
+  // Rework 05: cancellation ladders are compared beyond the two shown tiers.
+  // The customer quote material must show the pending marker, keep the
+  // common room/meal and never promise the first room's tiers.
+  assert.equal(rework03QuoteCases.cancelLadderConflict.firstOk, true, rework03QuoteCases.cancelLadderConflict.firstError);
+  assert.equal(rework03QuoteCases.cancelLadderConflict.reopenedPrice, 2140);
+  assert.equal(rework03QuoteCases.cancelLadderConflict.afterReopenPrice, 2140);
+  assert.equal(rework03QuoteCases.cancelLadderConflict.reopenedRoom, 'Deluxe King Room');
+  assert.equal(rework03QuoteCases.cancelLadderConflict.reopenedMeal, 'Breakfast for 2');
+  assert.equal(rework03QuoteCases.cancelLadderConflict.reopenedCancel, '各房条件不同，待核实');
+  for (const [label, text] of [
+    ['preview', rework03QuoteCases.cancelLadderConflict.preview], ['plain text', rework03QuoteCases.cancelLadderConflict.plain],
+    ['copy', rework03QuoteCases.cancelLadderConflict.copy], ['export', rework03QuoteCases.cancelLadderConflict.exportText], ['image', rework03QuoteCases.cancelLadderConflict.imageText],
+  ]) {
+    assert.match(text, /各房条件不同，待核实/, `cancellation-ladder conflict ${label} must show the pending marker`);
+    assert.match(text, /Deluxe King Room/, `cancellation-ladder conflict ${label} must keep the common room`);
+    assert.match(text, /Breakfast for 2/, `cancellation-ladder conflict ${label} must keep the common meal`);
+    assert.match(text, /¥2,140/, `cancellation-ladder conflict ${label} must keep the 2140 total`);
+    for (const forbidden of ['2027-01-10', '2027-01-12', '2027-01-15', '取消扣费', '可免费取消', '佣金', '成本', '供应商']) {
+      assert.equal(text.includes(forbidden), false, `cancellation-ladder conflict ${label} must not promise the first room's tier or internal values: ${forbidden}`);
+    }
+  }
+
+  // A long identical policy must keep the shared two-row summary and state
+  // that one more tier awaits review instead of presenting itself as the
+  // complete cancellation policy.
+  assert.equal(rework03QuoteCases.longPolicy.firstOk, true, rework03QuoteCases.longPolicy.firstError);
+  assert.equal(rework03QuoteCases.longPolicy.reopenedPrice, 2140);
+  assert.equal(rework03QuoteCases.longPolicy.afterReopenPrice, 2140);
+  assert.equal(rework03QuoteCases.longPolicy.reopenedCancel.includes('还有 1 档取消条款待查看'), true);
+  for (const [label, text] of [
+    ['preview', rework03QuoteCases.longPolicy.preview], ['plain text', rework03QuoteCases.longPolicy.plain],
+    ['copy', rework03QuoteCases.longPolicy.copy], ['export', rework03QuoteCases.longPolicy.exportText], ['image', rework03QuoteCases.longPolicy.imageText],
+  ]) {
+    assert.match(text, /还有 1 档取消条款待查看/, `long policy ${label} must say more cancellation tiers exist`);
+    assert.match(text, /2027-01-10 18:00/, `long policy ${label} must show the first tier`);
+    assert.match(text, /2027-01-12 18:00/, `long policy ${label} must show the second tier`);
+    assert.match(text, /¥2,140/, `long policy ${label} must keep the 2140 total`);
+    assert.equal(text.includes('2027-01-15 18:00'), false, `long policy ${label} must not claim the summarized third tier is fully displayed`);
+    assert.equal(text.includes('各房条件不同，待核实'), false, `long policy ${label} is identical across rooms, not a conflict`);
+  }
   console.log('Round 7 rework 03/04 browser: LiteAPI 2-room quote (2140, 535/room/night), condition-conflict markers on room/meal/cancel, and legacy RollingGo quote keep server prices and stay safe on reopen/copy/export/image');
+  console.log('Round 7 rework 05 browser: cancellation-ladder conflicts show the pending marker on room/meal-complete quotes and identical long policies show the pending-tier note in preview/copy/export/image');
 
   const r6a = await page.evaluate(async ({ customerResult, rawResult, rawMultiResult, legacyResult }) => {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
