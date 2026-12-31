@@ -78,8 +78,10 @@ const liteapiServer = makeMcpServer({
         hotelId: 'lp1', city: 'Guangzhou',
         roomTypes: [{
           offerRetailRate: { amount: 1100, currency: 'CNY' },
+          netTotal: { amount: 1000, currency: 'CNY' },
           rates: [{
             name: 'Deluxe King Room',
+            netPrice: { amount: 1000, currency: 'CNY' },
             commission: [{ amount: 100, currency: 'CNY' }],
             retailRate: { total: [{ amount: 1100, currency: 'CNY' }], taxesAndFees: [{ included: true, amount: 50, currency: 'CNY' }] },
           }],
@@ -206,8 +208,9 @@ function assertNoInternal(value, message) {
   const labels = byLabel(customer.rows);
   assert.equal(labels.get('奢隐').offers[0].total_price, 1070, 'RollingGo 1000 + 7% = 1070');
   assert.equal(labels.get('奢隐').offers[0].price_per_night, 1070);
+  assert.equal(labels.get('奢隐').offers[0].tax_included, null, 'RollingGo returns no tax-basis field; an unknown tax basis must not be shown as included');
   assert.equal(labels.get('海外公开价').offers[0].total_price, 1000, 'Trivago public price has no markup');
-  assert.equal(labels.get('海外优惠价').offers[0].total_price, 1070, 'LiteAPI 1100 - commission 100 = net 1000, +7% = 1070');
+  assert.equal(labels.get('海外优惠价').offers[0].total_price, 1070, 'LiteAPI supplier net total 1000 +7% = 1070; supplier commission fields are ignored');
   assert.equal(labels.get('高端权益价').offers[0].total_price, 3000, 'FlyBest room price has no markup and no commission deduction');
   assert.equal(labels.get('高端权益价').offers[0].room_name, '房型信息待核实');
   assert.equal(JSON.stringify(customer).includes('commission'), false);
@@ -224,7 +227,7 @@ function assertNoInternal(value, message) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Employee/admin internal view: real labels, original prices, commissions.
+// 4. Employee/admin internal view: real labels, supplier net cost and FlyBest commission.
 //    Both roles generate customer_quotes with public names and customer prices.
 // ---------------------------------------------------------------------------
 {
@@ -239,10 +242,13 @@ function assertNoInternal(value, message) {
   }
   assert.equal(byId.get('rollinggo').channel_label, '奢隐主渠道');
   assert.equal(byId.get('rollinggo').offers[0].total_price, 1000, 'internal RollingGo keeps the channel reference price');
+  assert.equal(byId.get('rollinggo').offers[0].tax_included, null, 'RollingGo internal offers also keep the unknown tax basis');
   assert.equal(byId.get('trivago').offers[0].total_price, 1000);
-  assert.equal(byId.get('liteapi').offers[0].gross_total, 1100);
-  assert.equal(byId.get('liteapi').offers[0].commission_amount, 100);
+  assert.equal('gross_total' in byId.get('liteapi').offers[0], false);
+  assert.equal('commission_amount' in byId.get('liteapi').offers[0], false);
+  assert.equal('commission_known' in byId.get('liteapi').offers[0], false);
   assert.equal(byId.get('liteapi').offers[0].net_total, 1000);
+  assert.equal(byId.get('liteapi').offers[0].total_price, 1000);
   assert.equal(byId.get('flybest').offers[0].commission_amount, 300);
   assert.equal(byId.get('flybest').offers[0].commission_rate_percent, 10);
   assert.equal(byId.get('flybest').offers[0].room_name, 'Deluxe Room - Commission 10%', 'internal view keeps supplier room text and commission');
@@ -256,7 +262,7 @@ function assertNoInternal(value, message) {
   assert.equal(counters.ctrip > 0, true, 'internal comparison may query Ctrip because it is explicitly enabled and not a customer request');
 
   // Employee-generated customer quotes for both roles use public names and
-  // customer prices; only the internal rows carry commission/cost.
+  // customer prices; only the internal rows carry cost or FlyBest commission.
   const quotes = new Map(internal.customer_quotes.map(quote => [quote.channel_label, quote]));
   assert.equal(internal.customer_quotes.length, 4);
   for (const label of PUBLIC_LABELS) assert.equal(quotes.has(label), true, `employee customer quote for ${label} is missing`);
@@ -282,7 +288,7 @@ function assertNoInternal(value, message) {
   // the same source row stay identical.
   const again = await runTravelHotelComparison(baseInput, { ...context, customerTravelView: true });
   assert.equal(again.rows.find(row => row.channel_label === '奢隐').offers[0].total_price, 1070, 'reopening the same quote must not apply +7% twice');
-  assert.equal(again.rows.find(row => row.channel_label === '海外优惠价').offers[0].total_price, 1070, 'reopening the same LiteAPI quote must not deduct commission twice or markup twice');
+  assert.equal(again.rows.find(row => row.channel_label === '海外优惠价').offers[0].total_price, 1070, 'reopening the same LiteAPI quote must not apply the 7% markup twice');
 }
 
 // ---------------------------------------------------------------------------
@@ -374,8 +380,8 @@ function assertNoInternal(value, message) {
 }
 
 // ---------------------------------------------------------------------------
-// 8. LiteAPI supplier-stated net price is trusted as-is: no second commission
-//    deduction, then the single +7% customer rule.
+// 8. LiteAPI supplier net price is the purchase cost: commission fields are
+//    ignored and the single +7% customer rule applies to the net cost.
 // ---------------------------------------------------------------------------
 {
   const explicitNetServer = makeMcpServer({
@@ -406,7 +412,9 @@ function assertNoInternal(value, message) {
   assert.equal(raw.status, 'ok');
   assert.equal(raw.offers[0].totalPrice, 1000, 'the supplier-stated net is used directly');
   assert.equal(raw.offers[0].netKnown, true);
-  assert.equal(raw.offers[0].commissionAmount, 100);
+  assert.equal('commissionKnown' in raw.offers[0], false, 'LiteAPI net-price procurement does not calculate commission');
+  assert.equal('commissionAmount' in raw.offers[0], false);
+  assert.equal(JSON.stringify(raw.offers[0]).includes('佣金'), false);
 
   const comparison = await runTravelHotelComparison({ ...input, channels: ['liteapi'] }, {
     env: env({ LITEAPI_API_KEY: 'lite_synthetic_key' }),
@@ -414,7 +422,9 @@ function assertNoInternal(value, message) {
     fetchImpl: explicitNetServer.fetchImpl,
   });
   assert.equal(comparison.rows[0].offers[0].net_total, 1000, 'internal net stays 1000');
-  assert.equal(comparison.rows[0].offers[0].commission_amount, 100, 'commission is still recorded internally, not deducted from an existing net');
+  assert.equal(comparison.rows[0].offers[0].total_price, 1000);
+  assert.equal('commission_amount' in comparison.rows[0].offers[0], false, 'LiteAPI never exposes a commission amount');
+  assert.equal('commission_known' in comparison.rows[0].offers[0], false);
   assert.equal(comparison.customer_quotes[0].channel_label, '海外优惠价');
   assert.equal(comparison.customer_quotes[0].customer_total_price, 1070, 'existing net 1000 + 7% = 1070, never 963');
 
@@ -448,4 +458,4 @@ function assertNoInternal(value, message) {
   assert.equal(lower.rows[0].offers[0].total_price, 1016.5, 'explicit net 950 +7% = 1016.5, not gross-minus-commission or a second deduction');
 }
 
-console.log('Round 7 rework 02 customer channel names and prices passed: default/named/all/no-result queries, employee/admin internal views, employee/admin customer quotes, Directrate hidden for customers while internal points remain, LiteAPI explicit net without double deduction');
+console.log('Round 7 rework 02/03 customer channel names and net-cost prices passed: default/named/all/no-result queries, employee/admin internal views, employee/admin customer quotes, Directrate hidden for customers while internal points remain, LiteAPI supplier net cost +7% with no commission calculation');

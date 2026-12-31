@@ -4,7 +4,8 @@
  * The table is authoritative for the Round 7 rework:
  * - Trivago / Skiplagged hotels, FlyBest perks, all flights: zero markup.
  * - RollingGo hotel: +7% on the supplier reference total.
- * - LiteAPI hotel: trusted net total (gross - commission once) +7%.
+ * - LiteAPI hotel: supplier net total (the purchase cost, no commission
+ *   rebate) +7%.
  * - Viator activity: temporary +7%.
  * - Directrate / Ctrip Wendao / MyTour / TripDeals: never a customer quote.
  *
@@ -111,7 +112,7 @@ export function travelChannelInternalBasis(channelId: string, kind: TravelChanne
 /**
  * Price a hotel total for the customer view. `totalPrice` is the channel's
  * internal primary total (public total, perks room total or RollingGo total);
- * LiteAPI must supply its trusted net total and netKnown=true.
+ * LiteAPI must supply its supplier net cost as a total and netKnown=true.
  * Returns null when the channel is not customer-eligible or the basis is
  * incomplete — the caller must show "待核价" instead of guessing.
  */

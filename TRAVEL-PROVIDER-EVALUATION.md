@@ -94,7 +94,7 @@
 - FlyBest 授权：`supabase/functions/travel-channel-oauth` 使用 OAuth 2.1 + PKCE + 动态公共客户端注册；令牌仅存服务端专用表。
 - 数据库：`20261231100000_travel_channel_management.sql`（管理员偏好、测试/查询遥测、服务端 OAuth 状态/令牌表）。
 - 所有查询仍为只读参考价，不锁价、不预订、不支付。Trip Deals 真实工具列表为空，标记服务暂停；携程问道只作为自然语言参考；LiteAPI 沙盒标记；不同条件只在精确可比组内排名。
-- 初版本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。**历次返工后的最终验证见下方第一次/第二次返工更新（最新为 58/58）。**
+- 初版本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。**历次返工后的最终验证见下方第一次/第二次/第三次返工更新（最新为 60/60）。**
 - 上线前待办：执行迁移；重新部署 `ai-accounting`；部署 `admin-travel-channels` 与 `travel-channel-oauth --no-verify-jwt`；管理员在页面完成 FlyBest OAuth 并逐个测试 Keyed 渠道。生产 Keyed 调用尚未由本代理执行。
 - 详细说明、费用提醒和验收边界见 `docs/round7-travel-channel-integration.md`。
 
@@ -114,7 +114,7 @@
 - 尚未真实验证：LiteAPI/Directrate/Ctrip 真实密钥调用、FlyBest 真实 OAuth 与真实佣金字段、供应商计费单位、真实模型调用新工具、生产迁移/部署。只能用模拟通过的结论不能代替这些真实联调。
 - 详细逐项说明、限制与复跑命令见 `docs/round7-travel-channel-integration.md`；复审交接见 `docs/round7-review-handoff.md`。
 
-## 2026-12-31 更新：第七轮第二次返工
+## 2026-12-31 更新：第七轮第二次返工（其中 LiteAPI 扣佣表述已被第三次返工覆盖）
 
 按 `docs/round7-rework-02.md` 完成第二轮整改，未变更要求沿用 `docs/round7-rework-01.md`：
 
@@ -126,3 +126,14 @@
 - 数据库 OAuth 工具可用性：AI 工具可用性判断纳入数据库 FlyBest 授权状态；有效数据库令牌在无环境令牌时也能让模型得到并实际调用 `compare_travel_hotels`，授权解除或停用后隐藏并拒绝强制调用，保持懒刷新。
 - 本地验证：Node 单测 58/58、四组隔离 SQL、两套 TypeScript 与 Edge shim、两组 Edge headless 浏览器模拟全部通过。第二次返工未执行真实 OAuth、真实供应商或真实模型联调；此前免 Key 公共只读结果仅作为第一次返工留存证据。
 - 详细逐项说明、限制与复跑命令见 `docs/round7-travel-channel-integration.md`；第二次返工交接见 `docs/round7-review-handoff.md`。
+
+## 2026-12-31 更新：第七轮第三次返工
+
+按 `docs/round7-rework-03.md` 完成整改，并明确覆盖此前所有 LiteAPI 扣佣说法：
+
+- **LiteAPI 净价采购**：供应商净价就是成本，没有佣金返点，普通用户及员工生成的客户报价显示“海外优惠价”，按全程净成本加 7% 一次（成本 1000→售价 1070、差价 70）。内部只显示供应商净成本，不再计算/展示 `gross_total`、`commission_*` 或“佣金未提供”；即使回包携带 commission/retail 字段，也不从中扣成本，任意零售价也不会被盲认作成本。
+- **多房与纯净价响应**：只读房型级 `netTotal`/`net_total`/`totalNet`/`total_net` 与分项 `netPrice`/`net_price`/`netTotal`/`net_total`。全程净总额优先；分项只有在每个 rate 有净价、覆盖全部房间、`occupancyNumber` 唯一、同币种且与总额一致时才核对/求和。纯净价单间 1000→1070；两间总额 2000 → 内部成本 2000、对客 2140、每间每晚 535、差价 140。缺失/冲突/币种不一致/覆盖不全/重复/零负金额 → 待核价、无客户报价。
+- **旧道旅房价工具**：`shapeTravelRateResult` 在客户模式统一清理房型、套餐、床型、餐食、取消条款（如 `Deluxe Room - Commission 10%`、`RollingGo B2B` → 安全占位），客户模型输入、响应、历史、员工生成的客户报价及预览/复制/导出都不带内部文本且只加 7% 一次；内部查看保持原文。
+- **未知税费**：LiteAPI 只有每个 rate 的税费列表存在且每个 `included` 为布尔值才判断税费；缺列表/缺 included/空列表/部分房间未知 → `taxIncluded=null`。RollingGo 不再固定 `taxIncluded:true`，因供应商无税费依据改为未知；旧道旅提示不再称“含税参考均价”。未知税费不参与严格最低价可比组，保留并列展示。
+- 本地验证：Node 单测 60/60、四组隔离 SQL、两套 TypeScript 与 Edge shim、两组 Edge headless 浏览器模拟全部通过；新增 LiteAPI 净价/多房/税费回归与旧道旅房价回归。第三次返工未执行真实 OAuth、真实供应商或真实模型联调。
+- 详细逐项说明、限制与复跑命令见 `docs/round7-travel-channel-integration.md`；第三次返工交接见 `docs/round7-review-handoff.md`。

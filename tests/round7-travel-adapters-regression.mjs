@@ -311,6 +311,7 @@ function trivagoPayload(price = '¥100', options = {}) {
             roomTypes: [{
               offerId: 'offer-1',
               offerRetailRate: { amount: 429.01, currency: 'USD' },
+              netTotal: { amount: 404.74, currency: 'USD' },
               rates: [{
                 rateId: 'rate-1', occupancyNumber: 1, name: 'Deluxe King Room', boardName: 'Breakfast Included', boardType: 'BI',
                 commission: [{ amount: 24.27, currency: 'USD' }],
@@ -332,13 +333,18 @@ function trivagoPayload(price = '¥100', options = {}) {
   assert.equal(result.offers.length, 1);
   assert.equal(result.offers[0].priceKind, 'cash');
   assert.equal(result.offers[0].currency, 'USD');
-  assert.equal(result.offers[0].pricePerNight, 101.19, 'commission-adjusted stay total divided by rooms and nights');
+  assert.equal(result.offers[0].pricePerNight, 101.19, 'supplier net stay total divided by rooms and nights');
   assert.equal(result.offers[0].totalPrice, 404.74);
   assert.equal(result.offers[0].mealPlan, 'Breakfast Included');
   assert.equal(result.offers[0].refundable, true);
   assert.equal(result.offers[0].isSandbox, true);
   assert.equal(result.offers[0].taxIncluded, true);
-  assert.match(result.offers[0].priceNote, /估算净价/);
+  assert.match(result.offers[0].priceNote, /全程净价/);
+  assert.equal('commissionKnown' in result.offers[0], false, 'LiteAPI supplier commission fields are ignored');
+  assert.equal('commissionAmount' in result.offers[0], false);
+  assert.equal('grossTotalPrice' in result.offers[0], false);
+  assert.equal(JSON.stringify(result.offers[0]).includes('佣金'), false);
+  assert.equal(JSON.stringify(result.offers[0]).includes('commission'), false);
   assert.equal(JSON.stringify(result).includes('sand_test_key'), false);
 }
 

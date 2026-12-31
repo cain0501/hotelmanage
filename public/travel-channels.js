@@ -665,9 +665,8 @@
     if(offer.price_basis==='channel_reference')parts.push('渠道参考价');
     else if(offer.price_basis==='public_price')parts.push('公开价');
     else if(offer.price_basis==='net_estimate'){
-      if(typeof offer.gross_total==='number')parts.push(`含佣总价 ${formatMoney(offer.gross_total,offer.currency)}`);
-      parts.push(offer.commission_known===false?'佣金未提供':typeof offer.commission_amount==='number'?`佣金 ${commissionMoney(offer.commission_amount,offer.commission_currency)}`:'佣金未提供');
-      if(typeof offer.gross_total==='number')parts.push(offer.net_known===true&&typeof offer.net_total==='number'?`估算净价 ${formatMoney(offer.net_total,offer.currency)}`:'净价待核，未推算对客价');
+      parts.push(offer.net_known===true&&typeof offer.net_total==='number'?`净价成本 ${formatMoney(offer.net_total,offer.currency)}`:'净价待核，未推算对客价');
+      parts.push('净价采购');
     }else if(offer.price_basis==='perks_rate'){
       parts.push(offer.commission_known===false?'佣金未提供':typeof offer.commission_amount==='number'?`佣金 ${commissionMoney(offer.commission_amount,offer.commission_currency)}`:typeof offer.commission_rate_percent==='number'?`佣金比例 ${offer.commission_rate_percent}%${offer.commission_basis?`（基数：${offer.commission_basis}）`:''}`:'佣金未提供');
       parts.push('权益价');
@@ -676,7 +675,8 @@
     return parts.join(' · ');
   }
   function commissionCell(row,offer){
-    if(row.channel_id==='flybest'||row.channel_id==='liteapi'){
+    if(row.channel_id==='liteapi')return '不适用（净价采购）';
+    if(row.channel_id==='flybest'){
       if(offer.commission_known===false)return '佣金未提供';
       if(offer.commission_known===true&&typeof offer.commission_amount==='number')return commissionMoney(offer.commission_amount,offer.commission_currency);
       if(typeof offer.commission_rate_percent==='number')return `比例 ${offer.commission_rate_percent}%${offer.commission_basis?`（${offer.commission_basis}）`:''}`;
@@ -944,6 +944,15 @@
     if(copy.price_note)copy.price_note=customerCardText(copy.price_note,'对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。');
     return copy;
   }
+  function sanitizeCustomerRateText(rate){
+    const copy={...rate};
+    copy.room_name=customerCardText(copy.room_name,'房型信息待核实');
+    if(copy.rate_plan_name)copy.rate_plan_name=customerCardText(copy.rate_plan_name,'套餐信息待核实');
+    if(copy.bed_type)copy.bed_type=customerCardText(copy.bed_type,'床型待核实');
+    if(copy.meal_plan)copy.meal_plan=customerCardText(copy.meal_plan,'餐食以确认单为准');
+    if(copy.cancel_policy)copy.cancel_policy=customerCardText(copy.cancel_policy,'取消条款以确认单为准',true);
+    return copy;
+  }
   function customerVisibleChannelLabel(row){
     const id=String(row?.channel_id||'');
     if(id==='directrate')return null;
@@ -987,6 +996,9 @@
         if(offers.length!==rawOffers.length)return null;
         return offers.length?{...group,offers:offers.map(sanitizeCustomerOfferText)}:null;
       }).filter(Boolean);
+    }
+    if(Array.isArray(result.rates)){
+      copy.rates=result.rates.map(rate=>rate&&typeof rate==='object'?sanitizeCustomerRateText(rate):rate);
     }
     return copy;
   }

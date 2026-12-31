@@ -33,8 +33,7 @@ export type TravelOffer = {
   commissionCurrency?: string;
   commissionRatePercent?: number;
   commissionBasis?: string;
-  /** LiteAPI-style gross/commission/net breakdown. */
-  grossTotalPrice?: number;
+  /** Supplier-stated net cost (LiteAPI net-price procurement; no commission). */
   netTotalPrice?: number;
   netKnown?: boolean;
   /** Safe structured perks only (never commission or cancellation text). */

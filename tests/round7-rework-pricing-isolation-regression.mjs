@@ -123,20 +123,21 @@ function assertCustomerWhitelist(offer) {
     hotelName: 'Hotel Example',
   };
   const liteInternal = buildInternalHotelOffer(liteOffer, 'liteapi', NIGHTS, 1, '净价渠道');
-  assert.equal(liteInternal.gross_total, 1100);
-  assert.equal(liteInternal.commission_amount, 100);
+  assert.equal('gross_total' in liteInternal, false, 'LiteAPI internal offers do not carry a retail/gross basis');
+  assert.equal('commission_amount' in liteInternal, false, 'LiteAPI net-price procurement has no commission fields');
+  assert.equal('commission_known' in liteInternal, false, 'LiteAPI must not show commission unknown/provided');
   assert.equal(liteInternal.net_total, 1000);
   assert.equal(liteInternal.net_known, true);
   assert.equal(liteInternal.total_price, 1000);
   assert.equal(liteInternal.price_basis, 'net_estimate');
   const liteCustomer = buildCustomerHotelOffer(liteOffer, 'liteapi', NIGHTS, 1);
-  assert.equal(liteCustomer.total_price, 1070, 'LiteAPI customer price deducts commission once, then +7%');
+  assert.equal(liteCustomer.total_price, 1070, 'LiteAPI customer price uses supplier net cost 1000 +7%; commission fields are ignored');
   assert.equal(liteCustomer.price_per_night, 356.67, 'nightly average is derived from the authoritative total');
   assert.equal('gross_total' in liteCustomer, false);
   assert.equal('net_total' in liteCustomer, false);
   assert.equal('commission_amount' in liteCustomer, false);
   assertCustomerWhitelist(liteCustomer);
-  assert.equal(buildCustomerHotelOffer({ ...liteOffer, commissionKnown: false, netKnown: false, netTotalPrice: undefined }, 'liteapi', NIGHTS, 1), null, 'unknown commission cannot be priced for customers');
+  assert.equal(buildCustomerHotelOffer({ ...liteOffer, commissionKnown: false, netKnown: true }, 'liteapi', NIGHTS, 1).total_price, 1070, 'commission fields must never alter the LiteAPI net cost');
   assert.equal(buildCustomerHotelOffer({ ...liteOffer, currency: undefined }, 'liteapi', NIGHTS, 1), null, 'unknown currency cannot be priced for customers');
   assert.equal(buildCustomerHotelOffer({ ...liteOffer, netKnown: false, netTotalPrice: undefined }, 'liteapi', NIGHTS, 1), null, 'unknown net cannot be priced for customers');
 
@@ -178,7 +179,8 @@ function assertCustomerWhitelist(offer) {
           hotelId: 'lp1', city: '广州',
           roomTypes: [{
             offerRetailRate: { amount: 1100, currency: 'CNY' },
-            rates: [{ name: 'Deluxe Room', commission: [{ amount: 100, currency: 'CNY' }], retailRate: { total: [{ amount: 1100, currency: 'CNY' }], taxesAndFees: [] } }],
+            netTotal: { amount: 1000, currency: 'CNY' },
+            rates: [{ name: 'Deluxe Room', netPrice: { amount: 1000, currency: 'CNY' }, commission: [{ amount: 100, currency: 'CNY' }], retailRate: { total: [{ amount: 1100, currency: 'CNY' }], taxesAndFees: [] } }],
           }],
         }],
       }),
@@ -232,8 +234,10 @@ function assertCustomerWhitelist(offer) {
           hotelId: 'lp1', city: 'New York',
           roomTypes: [{
             offerRetailRate: { amount: 1100, currency: 'USD' },
+            netTotal: { amount: 1000, currency: 'USD' },
             rates: [{
               name: 'Deluxe King Room',
+              netPrice: { amount: 1000, currency: 'USD' },
               commission: [{ amount: 100, currency: 'USD' }],
               retailRate: { total: [{ amount: 1100, currency: 'USD' }], taxesAndFees: [{ included: true, amount: 50, currency: 'USD' }] },
             }],
@@ -254,9 +258,11 @@ function assertCustomerWhitelist(offer) {
   const internal = await runTravelHotelComparison(input, contextBase);
   assert.equal(internal.customer_pricing, false);
   assert.equal(internal.rows[0].channel_id, 'liteapi');
-  assert.equal(internal.rows[0].offers[0].gross_total, 1100);
-  assert.equal(internal.rows[0].offers[0].commission_amount, 100);
+  assert.equal('gross_total' in internal.rows[0].offers[0], false);
+  assert.equal('commission_amount' in internal.rows[0].offers[0], false, 'supplier commission fields are ignored in net-price procurement');
   assert.equal(internal.rows[0].offers[0].net_total, 1000);
+  assert.equal(internal.rows[0].offers[0].total_price, 1000);
+  assert.equal(internal.rows[0].offers[0].net_known, true);
   assert.equal(internal.rows[0].offers[0].price_basis, 'net_estimate');
   assert.equal(internal.customer_quotes.length, 1);
   assert.equal(internal.customer_quotes[0].customer_total_price, 1070);
@@ -293,6 +299,7 @@ function assertCustomerWhitelist(offer) {
           hotelId: 'lp1', city: 'New York',
           roomTypes: [{
             offerRetailRate: { amount: 429.01, currency: 'USD' },
+            netTotal: { amount: 404.74, currency: 'USD' },
             rates: [{
               name: 'Deluxe King Room',
               commission: [{ amount: 24.27, currency: 'USD' }],
@@ -332,9 +339,10 @@ function assertCustomerWhitelist(offer) {
   const adminTest = await runTravelHotelComparison(input, { ...context, allowSandboxTest: true });
   assert.equal(adminTest.rows[0].status, 'ok');
   assert.equal(adminTest.rows[0].offers[0].is_sandbox, true, 'admin test must explicitly mark sandbox offers');
-  assert.equal(adminTest.rows[0].offers[0].gross_total, 429.01);
-  assert.equal(adminTest.rows[0].offers[0].commission_amount, 24.27);
+  assert.equal('gross_total' in adminTest.rows[0].offers[0], false);
+  assert.equal('commission_amount' in adminTest.rows[0].offers[0], false, 'sandbox test prices are also net-price procurement; supplier commission is ignored');
   assert.equal(adminTest.rows[0].offers[0].net_total, 404.74);
+  assert.equal(adminTest.rows[0].offers[0].total_price, 404.74);
   assert.match(adminTest.rows[0].message, /沙盒|测试/);
   assert.equal(JSON.stringify(adminTest).includes('433.07'), false, 'the test key price must not be multiplied for customers anywhere');
   assert.equal(adminTest.customer_quotes.length, 0, 'sandbox prices cannot become customer quotes');
@@ -350,6 +358,7 @@ function assertCustomerWhitelist(offer) {
           hotelId: 'lp1', city: 'New York',
           roomTypes: [{
             offerRetailRate: { amount: 429.01, currency: 'USD' },
+            netTotal: { amount: 404.74, currency: 'USD' },
             rates: [{ name: 'Deluxe King Room', commission: [{ amount: 24.27, currency: 'USD' }], retailRate: { total: [{ amount: 429.01, currency: 'USD' }], taxesAndFees: [] } }],
           }],
         }],
@@ -361,14 +370,17 @@ function assertCustomerWhitelist(offer) {
     adults: 2, rooms: 2, childAges: [8], children: 1, currency: 'USD',
   }, { apiKey: 'sand_test_key', fetchImpl: unflagged.fetchImpl });
   assert.equal(keyed.offers[0].isSandbox, true, 'sand_ test key must mark offers as sandbox even without a payload flag');
+  assert.equal(keyed.offers[0].netKnown, true);
+  assert.equal(keyed.offers[0].totalPrice, 404.74);
+  assert.equal('commissionKnown' in keyed.offers[0], false);
   assert.equal(keyed.metadata.sandbox, true);
 }
 
 // ---------------------------------------------------------------------------
-// 5. Missing commission / partial tax fields must stay unknown.
+// 5. Missing net fields / partial tax fields must stay unknown.
 // ---------------------------------------------------------------------------
 {
-  const missingCommission = makeMcpServer({
+  const missingNet = makeMcpServer({
     url: 'https://mcp.connect.nuitee.com/api/mcp',
     handlers: {
       post_hotels_rates: () => ({
@@ -377,7 +389,7 @@ function assertCustomerWhitelist(offer) {
           hotelId: 'lp1', city: 'New York',
           roomTypes: [{
             offerRetailRate: { amount: 1100, currency: 'USD' },
-            rates: [{ name: 'Deluxe King Room', retailRate: { total: [{ amount: 1100, currency: 'USD' }], taxesAndFees: [] } }],
+            rates: [{ name: 'Deluxe King Room', commission: [{ amount: 100, currency: 'USD' }], retailRate: { total: [{ amount: 1100, currency: 'USD' }], taxesAndFees: [] } }],
           }],
         }],
       }),
@@ -390,13 +402,18 @@ function assertCustomerWhitelist(offer) {
   const context = {
     env: env({ LITEAPI_API_KEY: 'lite_test_key' }),
     rows: [{ channel_id: 'liteapi', preference_configured: true, enabled: true, is_default: true }],
-    fetchImpl: missingCommission.fetchImpl,
+    fetchImpl: missingNet.fetchImpl,
   };
   const internal = await runTravelHotelComparison(input, context);
-  assert.equal(internal.rows[0].offers[0].commission_known, false);
+  assert.equal('commission_known' in internal.rows[0].offers[0], false, 'LiteAPI never calculates or displays commission');
+  assert.equal('commission_amount' in internal.rows[0].offers[0], false);
   assert.equal(internal.rows[0].offers[0].net_known, false);
-  assert.equal(internal.rows[0].offers[0].total_price, undefined, 'net price must not be guessed when commission is unknown');
+  assert.equal(internal.rows[0].offers[0].total_price, undefined, 'retail price and commission fields must not be used to invent a net cost');
+  assert.equal(internal.rows[0].offers[0].tax_included, null, 'empty tax lists give no explicit tax basis');
+  assert.match(internal.rows[0].offers[0].price_note, /待核价/);
+  assert.doesNotMatch(internal.rows[0].offers[0].price_note, /佣金|commission|含佣/i);
   assert.equal(internal.customer_quotes.length, 0);
+  assert.equal(JSON.stringify(internal.rows[0].offers[0]).includes('佣金'), false);
   const customer = await runTravelHotelComparison(input, { ...context, customerTravelView: true });
   assert.equal(customer.rows[0].offers.length, 0, 'customer view must show pending price, not a guessed one');
   assert.equal(customer.rows[0].status, 'unavailable');

@@ -502,7 +502,7 @@ if (travelSearchEnabled) {
     type: 'function',
     function: {
       name: 'get_travel_hotel_rates',
-      description: '使用奢隐查询指定酒店在指定日期的房型套餐、参考均价、早餐和取消政策（只读）。hotel_id 必须来自 search_travel_hotels 的结果。返回的是按房型分组后的最低价摘要，覆盖全部房型；用户指定房型特征时必须传 room_keyword，如「双卧」「套房」「海景」「大床」「双床」，支持中英文；双卧请传「双卧」「两卧」或「2 间卧室」，不要用 Double（常指一张双人床）。用户同时比较无早与含早时不要传 meal_type，直接读取各 mealAmount 档位价格；只有明确只查某一种餐食时才传 meal_type（单值）；可按 cancelable 筛选。room_type_count 是酒店全部房型数，returned_room_count 是本次实际返回的房型数；描述匹配数量时必须用 returned_room_count。不要因为某房型不在结果中就断言酒店没有该房型，应先用 room_keyword 重查；若 keyword_matched 为 false，结果已回退为全部房型，请如实告诉用户未匹配到关键词并列出实际可选的房型。返回的 average_price 是每间夜含税参考均价，不是锁定价；不能创建订单或修改账务。',
+      description: '使用奢隐查询指定酒店在指定日期的房型套餐、参考均价、早餐和取消政策（只读）。hotel_id 必须来自 search_travel_hotels 的结果。返回的是按房型分组后的最低价摘要，覆盖全部房型；用户指定房型特征时必须传 room_keyword，如「双卧」「套房」「海景」「大床」「双床」，支持中英文；双卧请传「双卧」「两卧」或「2 间卧室」，不要用 Double（常指一张双人床）。用户同时比较无早与含早时不要传 meal_type，直接读取各 mealAmount 档位价格；只有明确只查某一种餐食时才传 meal_type（单值）；可按 cancelable 筛选。room_type_count 是酒店全部房型数，returned_room_count 是本次实际返回的房型数；描述匹配数量时必须用 returned_room_count。不要因为某房型不在结果中就断言酒店没有该房型，应先用 room_keyword 重查；若 keyword_matched 为 false，结果已回退为全部房型，请如实告诉用户未匹配到关键词并列出实际可选的房型。返回的 average_price 是每间夜参考均价（税费口径未标明，需核实），不是锁定价；不能创建订单或修改账务。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -1685,7 +1685,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
         warning: customerTravelView ? '' : (result.warning || ''),
         price_note: customerTravelView
           ? 'average_price 是对客每间夜参考均价，customer_total_price 是对客全程总价；两者有尾差时以总价为准。不是锁定价，最终以奢隐确认为准。不得写入订单、GMV、成本或收款，也不能反推原始供货价。is_on_request 缺失表示需人工确认状态未知；inventory_status 缺失/unknown 表示库存未确认。'
-          : 'average_price 是当前账号可见的每间夜含税参考均价参考值，不是锁定价、最终总价或当然的渠道成本。只有 price_nature=channel_cost_reference 且 cost_basis_available=true 时，才可作为成本待核参考；customer_reference 不得写入订单成本，也不能除以加价比例反推。customer_total_price/customer_average_price 是服务端按渠道规则生成的对客报价，生成客户报价时必须使用，不得用原价方案手工改写。is_on_request 缺失表示需人工确认状态未知，不能当作 false；inventory_status 缺失/unknown 表示库存未确认，inventory_status=known 且 inventory_remaining 明确时才可判断剩余库存。所有参考价均不得直接写入订单、GMV、成本或收款。',
+          : 'average_price 是当前账号可见的每间夜参考均价参考值（税费口径未标明，需以确认单或酒店页面核实），不是锁定价、最终总价或当然的渠道成本。只有 price_nature=channel_cost_reference 且 cost_basis_available=true 时，才可作为成本待核参考；customer_reference 不得写入订单成本，也不能除以加价比例反推。customer_total_price/customer_average_price 是服务端按渠道规则生成的对客报价，生成客户报价时必须使用，不得用原价方案手工改写。is_on_request 缺失表示需人工确认状态未知，不能当作 false；inventory_status 缺失/unknown 表示库存未确认，inventory_status=known 且 inventory_remaining 明确时才可判断剩余库存。所有参考价均不得直接写入订单、GMV、成本或收款。',
         channel_id: customerTravelView ? undefined : result.provider,
         channel_label: customerTravelView ? (customerTravelChannelLabel('rollinggo', '奢隐主渠道') || '奢隐') : '奢隐主渠道',
       },

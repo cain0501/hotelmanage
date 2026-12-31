@@ -210,6 +210,15 @@ const mcpFixture = {
     cancelPolicy: '不可取消', currency: 'CNY', averagePrice: 1000, isOnRequest: false, roomInfo: { size: '88', maxOccupancy: 4 },
   }],
 };
+const unsafeLegacyRateFixture = {
+  success: true, hotelId: 900001, name: '示例酒店', bookingUrl: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=900001',
+  roomRatePlans: [{
+    ratePlanId: 'RP-UNSAFE', roomNameCn: 'Deluxe Room - Commission 10%', ratePlanName: 'RollingGo B2B',
+    bedTypeDescription: 'King - Net Rate', mealTypeStr: 'Breakfast - Commission 10%',
+    cancelPolicy: 'Free cancellation; FlyBest rate', currency: 'CNY', averagePrice: 1000, isOnRequest: false,
+    roomInfo: { size: '88', maxOccupancy: 2 },
+  }],
+};
 
 // Round 7 rework 02 fixtures. The FlyBest OAuth token is supplied by the
 // database stub, not by an environment variable.
@@ -285,7 +294,7 @@ globalThis.fetch = async (input, options = {}) => {
       if (currentRun.mcpError) {
         return jsonResponse({ jsonrpc: '2.0', id: payload.id, result: { isError: true, content: [{ type: 'text', text: currentRun.mcpError }] } });
       }
-      return jsonResponse({ jsonrpc: '2.0', id: payload.id, result: { structuredContent: mcpFixture } });
+      return jsonResponse({ jsonrpc: '2.0', id: payload.id, result: { structuredContent: currentRun.rollinggoFixture || mcpFixture } });
     }
     throw new Error(`Unexpected MCP method: ${payload.method}`);
   }
@@ -295,11 +304,11 @@ globalThis.fetch = async (input, options = {}) => {
   throw new Error(`Unexpected network call in round-6 handler regression: ${url}`);
 };
 
-async function runScenario({ state, body, toolCalls = [], finalFromTools, finalAnswer, materialFallbackDraft = null, mcpError = null }) {
+async function runScenario({ state, body, toolCalls = [], finalFromTools, finalAnswer, materialFallbackDraft = null, mcpError = null, rollinggoFixture = null }) {
   state.modelRequests = []; state.mcpCalls = [];
   currentNetworkUrls = [];
   globalThis.__round6CreateSupabaseClient = () => makeClient(state);
-  currentRun = { state, toolCalls, finalFromTools, finalAnswer, materialFallbackDraft, mcpError };
+  currentRun = { state, toolCalls, finalFromTools, finalAnswer, materialFallbackDraft, mcpError, rollinggoFixture };
   const response = await handler(new Request('http://localhost/functions/v1/ai-accounting', {
     method: 'POST', headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }));
@@ -1175,6 +1184,91 @@ for (const [roleLabel, profileRole] of [['employee', 'staff'], ['admin', 'admin'
   assert.equal(internalTravel.channel_label, '奢隐主渠道', 'internal legacy entry keeps the real source label');
   assert.equal(internalTravel.rates[0].average_price, 1000, 'internal legacy entry keeps the raw channel reference price');
   assert.match(result.body.data.answer, /1000/);
+}
+
+// Round 7 rework 03: the legacy get_travel_hotel_rates entry must clean
+// commission/supplier wording for customers on the server, for both the
+// browser response and the model tool result. The price is +7% once.
+{
+  const state = baseState({ deniedFeatures: ['travel.raw_price'] });
+  const result = await runScenario({
+    state,
+    body: baseBody('查一下示例酒店 2027-03-11 的房型价格，1 间，2 位成人', null),
+    toolCalls: [{ name: 'get_travel_hotel_rates', arguments: { hotel_id: '900001', check_in: '2027-03-11', check_out: '2027-03-12', rooms: 1, guests: 2 } }],
+    rollinggoFixture: unsafeLegacyRateFixture,
+    finalFromTools: (tools) => {
+      const rate = toolPayloads(tools)[0].travel_reference.rates[0];
+      assert.equal(rate.room_name, '房型信息待核实');
+      assert.equal(rate.rate_plan_name, '套餐信息待核实');
+      assert.equal(rate.average_price, 1070);
+      return `对客参考价 ${rate.average_price}`;
+    },
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  const travel = result.body.data.travel_results[0];
+  assert.equal(travel.customer_pricing, true);
+  assert.equal(travel.customer_sanitized, true);
+  assert.equal(travel.channel_id, undefined);
+  assert.equal(travel.channel_label, '奢隐');
+  const rate = travel.rates[0];
+  assert.equal(rate.room_name, '房型信息待核实');
+  assert.equal(rate.rate_plan_name, '套餐信息待核实');
+  assert.equal(rate.bed_type, '床型待核实');
+  assert.equal(rate.meal_plan, '餐食以确认单为准');
+  assert.equal(rate.cancel_policy, '取消条款以确认单为准');
+  assert.equal(rate.average_price, 1070, 'legacy customer price is 1000 +7% once');
+  assert.equal(rate.customer_total_price, 1070);
+  assert.equal(rate.customer_average_price, 1070);
+  assert.equal(rate.price_nature, 'customer_reference');
+  assert.equal(rate.cost_basis_available, false);
+  const browserText = JSON.stringify(result.body);
+  const modelToolMessage = state.modelRequests.at(-1).messages.find(message => message.role === 'tool').content;
+  const unsafeTexts = ['Deluxe Room - Commission 10%', 'RollingGo B2B', 'King - Net Rate', 'Breakfast - Commission 10%', 'Free cancellation; FlyBest rate', 'rollinggo.cn/pages/hotel'];
+  for (const forbidden of unsafeTexts) {
+    assert.equal(browserText.includes(forbidden), false, `customer legacy response must not contain ${forbidden}`);
+    assert.equal(modelToolMessage.includes(forbidden), false, `customer legacy model input must not contain ${forbidden}`);
+  }
+  assert.match(modelToolMessage, /房型信息待核实/);
+  assert.match(modelToolMessage, /套餐信息待核实/);
+  assert.match(modelToolMessage, /取消条款以确认单为准/);
+  assert.equal(browserText.includes('1144.9'), false, 'the 7% markup must not be applied twice');
+  assert.equal(modelToolMessage.includes('booking_url'), false, 'the model must still receive no booking URL');
+  const toolRecord = state.writes.find(write => write.table === 'assistant_tool_calls' && write.operation === 'insert');
+  assert.ok(toolRecord, 'the legacy rate tool call must still be recorded');
+  for (const forbidden of unsafeTexts) {
+    assert.equal(JSON.stringify(toolRecord).includes(forbidden), false, `legacy travel tool history must not contain ${forbidden}`);
+  }
+}
+
+// Internal viewers still see the original supplier text and reference price.
+{
+  const state = baseState();
+  const result = await runScenario({
+    state,
+    body: baseBody('查一下示例酒店 2027-03-11 的房型价格，1 间，2 位成人', null),
+    toolCalls: [{ name: 'get_travel_hotel_rates', arguments: { hotel_id: '900001', check_in: '2027-03-11', check_out: '2027-03-12', rooms: 1, guests: 2 } }],
+    rollinggoFixture: unsafeLegacyRateFixture,
+    finalFromTools: (tools) => {
+      const rate = toolPayloads(tools)[0].travel_reference.rates[0];
+      return `内部参考价 ${rate.average_price}`;
+    },
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  const travel = result.body.data.travel_results[0];
+  assert.equal(travel.customer_pricing, false);
+  assert.equal(travel.channel_id, 'rollinggo');
+  assert.equal(travel.channel_label, '奢隐主渠道');
+  assert.equal(travel.rates[0].room_name, 'Deluxe Room - Commission 10%', 'internal viewers keep the original room text');
+  assert.equal(travel.rates[0].rate_plan_name, 'RollingGo B2B');
+  assert.equal(travel.rates[0].bed_type, 'King - Net Rate');
+  assert.equal(travel.rates[0].meal_plan, 'Breakfast - Commission 10%');
+  assert.equal(travel.rates[0].cancel_policy, 'Free cancellation; FlyBest rate');
+  assert.equal(travel.rates[0].average_price, 1000);
+  assert.equal(travel.rates[0].price_nature, 'channel_cost_reference');
+  assert.equal(travel.rates[0].cost_basis_available, true);
+  const modelToolMessage = state.modelRequests.at(-1).messages.find(message => message.role === 'tool').content;
+  assert.match(modelToolMessage, /Deluxe Room - Commission 10%/, 'internal model input keeps the raw supplier text');
+  assert.match(modelToolMessage, /RollingGo B2B/);
 }
 
 assert.equal(cases.length, 6);

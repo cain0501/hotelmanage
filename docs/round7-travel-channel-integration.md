@@ -1,6 +1,6 @@
 # 第七轮：Muse 旅行渠道接入奢隐系统
 
-更新时间：2026-12-31（Asia/Shanghai），**按 `docs/round7-rework-02.md`（未变更要求沿用 `docs/round7-rework-01.md`）完成第二次返工后更新**。此前关于“统一 7% 加价”“计费渠道默认启用”“只使用中性渠道名称”的说明已被第二次返工的客户名称与价格规则覆盖；内部渠道标识、内部标签和内部原价权限未变。以本文件和最新审核交接单为准。
+更新时间：2026-12-31（Asia/Shanghai），**按 `docs/round7-rework-03.md`（未变更要求沿用 `docs/round7-rework-02.md`、`docs/round7-rework-01.md`）完成第三次返工后更新**。此前所有关于“LiteAPI 含佣总价减佣金”“佣金未提供”“估算净价”的说法已被第三次返工覆盖：LiteAPI 是净价采购，供应商净价就是成本，没有佣金返点。内部渠道标识、内部标签和内部原价权限未变。以本文件和最新审核交接单为准。
 
 ## 1. 这一轮实际完成了什么
 
@@ -27,7 +27,7 @@
 | 渠道配置、探测、启停、授权/解除授权 | 可以 | 禁止 | 禁止 |
 | 账号权限管理 | 可以 | 禁止 | 禁止 |
 
-**对客渠道名称（第二次返工）**：普通用户以及管理员、员工生成的对客内容统一按下表映射，名称按原文展示，不附供应商英文名、渠道编号或括号说明。管理员和员工内部查看仍保留真实渠道、原价、佣金、积分和估值权限。
+**对客渠道名称（第二次返工，第三次返工沿用）**：普通用户以及管理员、员工生成的对客内容统一按下表映射，名称按原文展示，不附供应商英文名、渠道编号或括号说明。管理员和员工内部查看仍保留真实渠道、原价、FlyBest 佣金、积分和估值权限；LiteAPI 内部只显示供应商净成本（无佣金）。
 
 - 道旅 RollingGo → **奢隐**
 - LiteAPI / Nuitée → **海外优惠价**
@@ -43,7 +43,7 @@
 - 历史回放：服务端迁移和触发器会重写旧的/internal 旅行历史；不是靠 CSS 隐藏。降权后旧原价/佣金内容已被替换为“请按当前权限重新查询”的占位。
 - 切换账号继续使用第六轮的账号隔离与缓存清理；旅行比较选择按 `account_id + conversation_id` 区分。
 
-**上线前提醒**：`travel.raw_price` 现在会让持有者看到 FlyBest/LiteAPI 佣金字段，请先核对现有持有人名单，不要批量授权。
+**上线前提醒**：`travel.raw_price` 会让持有者看到 FlyBest 佣金字段以及 LiteAPI 供应商净成本，请先核对现有持有人名单，不要批量授权。
 
 ## 3. 按产品/渠道定价（服务端唯一规则）
 
@@ -53,7 +53,7 @@
 | Skiplagged 酒店 | 公开住宿价渠道二（沿用） | 公开价 1,000 | 1,000 | 本轮未提及，沿用既有零加价 |
 | FlyBest 酒店 | 高端权益价 | 房价 3,000、权益、取消条款，另列佣金 300 及结构化比例 | 房价 3,000、权益、取消条款 | 房价不加价，保留权益，隐藏佣金及比例 |
 | 道旅 RollingGo 酒店 | 奢隐 | 渠道参考价 1,000 | 1,070 | 渠道参考总价 +7% |
-| LiteAPI / Nuitée 酒店 | 海外优惠价 | 含佣总价 1,100、佣金 100、可信净价 1,000 | 1,070 | 可信净总价 +7%；已有净价不再扣佣 |
+| LiteAPI / Nuitée 酒店 | 海外优惠价 | 供应商净价即成本 1,000 | 1,070 | 净价采购、无佣金返点；全程净成本 +7%，不认零售价为成本 |
 | Directrate 积分 | 完全隐藏 | 积分、现金补差及明确标记的内部估值 | 不为普通用户调用；不显示名称、积分、估值、占位行或不可用提示，不计入展示渠道数 | 沿用 |
 | 携程问道 | 携程问道 | 标明来源的原始参考摘要 | 名称保持原样；沿用现有查询和原文可见权限 | 本次仅确认名称 |
 | 所有机票（Kiwi、Skiplagged） | 机票渠道（沿用） | 公开价 1,000 | 1,000 | 零加价，按产品优先 |
@@ -65,7 +65,12 @@
 - 只有道旅和 LiteAPI 酒店按上述口径加价一次；同一报价对象重开、复制、导出不会再次计价（锁价方案只读取 `customer_total_price`）。Skiplagged、机票、Viator 沿用各自既有规则；未知渠道默认不对客输出。
 - 普通用户的模型工具 schema 不再携带内部渠道 enum、内部标签映射或 Directrate 专用字段；客户视图回显和写入历史的工具参数会把内部渠道名归一化为对客名称、丢弃 Directrate/辅助渠道请求。模型工具结果与浏览器响应均不含内部渠道 ID。
 - 总价是权威值：`stayMoneyViews` 先确定全程总价，再反算“全部房间每晚”和“每间每晚”；尾差留在总价。2 间 × 3 晚 × 1,000 = 6,000；供应商已经返回总价时不再乘间夜数。
-- LiteAPI 优先识别供应商已给出的显式净价字段（`netPrice/net_price/netRate/net_amount/netTotal/priceNet/net` 等数字、字符串或金额对象）；显式净价直接作为可信净总价，**不再扣佣金**，只加一次 7%。没有显式净价时，只有含佣总价、佣金金额、佣金币种、扣佣依据都可信且币种一致才计算 `含佣总价 − 佣金`；任何一项缺失/冲突时内部显示“未推算净价/待核”，对客为空或“待核价”，不猜 1070。
+- **LiteAPI 净价采购（第三次返工）**：只读取明确的净价字段——房型级全程净总额 `netTotal` / `net_total` / `totalNet` / `total_net`，以及房间分项 `netPrice` / `net_price` / `netTotal` / `net_total`（数字、金额对象或带币种字符串均可，币种统一规范化，`RMB=CNY`）。`offerRetailRate`、`retailRate.total`、`commission` 等零售或佣金字段**永远不作为成本**，也不会再计算 `含佣总价 − 佣金`。
+  - 以有明确范围的房型全程净总额为准。分项只有在每个 rate 都有净价、rate 数量等于房间数、`occupancyNumber` 唯一覆盖 `1..rooms`、币种一致且分项和与净总额一致时才可用于交叉核对；没有总额时才允许按覆盖完整的房间分项求和。不能只取第一条 rate 当全单，也不能无条件乘间数。
+  - 净价金额缺失/非正数/非有限数、总分冲突、分项覆盖不全或重复、币种不一致或任何来源币种冲突，都会得到 `netKnown=false`、无确定总价，内部价格说明提示“待核价”，客户 offer 为空且不生成 `customer_quotes`；不会回退到零售价或佣金推算。
+  - 单间示例：`roomType.netTotal=1000`、`rate.netPrice=1000`、无任何零售字段 → 内部成本 1000，对客 1070。两间示例：`roomType.netTotal=2000`、两条 rate 的 `occupancyNumber` 为 1/2 且各 `netPrice=1000` → 内部总成本 2000、对客总价 2140、每间每晚 535、预计差价 140（`customer_quotes` 与对客视图一致）。
+  - 内部 `buildInternalHotelOffer` 对 LiteAPI 只保留净价成本/`net_total`/`net_known`，不输出 `gross_total` 或任何 `commission_*` 字段；`public/travel-channels.js` 的 LiteAPI 内部卡片不再显示“含佣总价/佣金未提供/减佣金”，佣金列显示“不适用（净价采购）”，价格说明显示“净价成本”。
+  - **字段边界**：`netTotal` + `netPrice` + `occupancyNumber` 是本地模拟契约；真实 LiteAPI/Nuitée 回包的净价字段名、净额覆盖范围和 occupancy 语义仍待脱敏回包或供应商说明核实，部署后必须用真实账号复核，不能把模拟字段当作供应商已确认字段。
 - FlyBest 佣金只接受结构化数字/对象字段（如 `commission.amount/currency`）；自然语言“佣金约 10%”不解析。缺失时 `commission_known=false`，内部显示“佣金未提供”；明确返回 0 才显示 0。权益和取消说明会过滤含佣金/成本字样的内容，且佣金不拼入权益或备注。
 - Directrate/Ctrip 不会为对客结果被调用；对客查询在创建适配器任务前就过滤掉它们和 MyTour/Trip Deals。未知新渠道默认不对客输出。
 
@@ -85,7 +90,7 @@
 
 - `buildCustomerHotelOffer` 只复制允许字段：价格、币种、税口径、房型、床型、餐食、取消政策、退款截止、权益、库存、需确认状态、对客参考说明等。不会复制内部渠道 ID、供应商联系人、成本、佣金、净价拆分、积分、利润、估值、沙盒标记、预订链接、原始摘要或备注。
 - 对客结果的 `rows` 删除 `channel_id`、`latency_ms`、`error_code`；`query` 删除 `channels_mode` / `requested_channels`；不返回 `customer_quotes`。
-- 普通用户视图不调用 Directrate/Ctrip；不显示积分估值、携程原文、LiteAPI 佣金推导、FlyBest 佣金。
+- 普通用户视图不调用 Directrate/Ctrip；不显示积分估值或携程原文。LiteAPI 客户视图只显示“海外优惠价”对客净价，不携带净成本/净价拆分或任何佣金字段；FlyBest 佣金仍仅内部可见。
 - 多源卡片渲染器在 `result.customer_pricing===true` 时隐藏内部佣金列、内部对比按钮和客户报价入口；管理员/员工内部卡片才显示渠道定价口径和客户报价按钮。
 
 ### 4.3 沙盒
@@ -100,13 +105,20 @@
 - 返工测试夹具：房型 `Deluxe Room - Commission 10%`、房费 3,000、佣金 300、权益含 `USD 100 酒店消费额度`；经过真实 FlyBest 适配器到 `runTravelHotelComparison` 后，普通用户 `rows[].offers[].room_name` 与员工的 `customer_quotes[].room_name` 均为安全占位，房价仍 3,000；内部 structured commission 仍为 300/10%。
 - FlyBest 权益会进入员工 `customer_quotes[].perks`。`public/app.js` 的报价预览、纯文本/复制、文本导出和图片均包含“权益”行，并再次过滤旧方案里可能残留的佣金/供应商文本；普通用户结果和模型输入、响应、工具历史记录、员工对客报价均无佣金或供应商信息。旧 customer-safe 多源历史卡片在 `public/travel-channels.js` 显示前也按同口径清理房型/床型/餐食/取消/权益/价格说明，并继续按公开渠道名称显示。
 
+### 4.5 旧道旅房价工具与旧客户历史（第三次返工）
+
+- 旧单渠道 `get_travel_hotel_rates` 的客户模式统一在服务端 `shapeTravelRateResult` 清理房型、套餐、床型、餐食和取消条款：`roomName='Deluxe Room - Commission 10%'`、`ratePlanName='RollingGo B2B'`、床型/餐食/取消含佣金或供应商文本时，对客分别替换为“房型信息待核实”“套餐信息待核实”“床型待核实”“餐食以确认单为准”“取消条款以确认单为准”（取消条款仍允许正常扣费百分比）。旧价格只加 7% 一次，客户价格牌/模型工具结果/浏览器响应和历史都不含原始内部文本；内部 `customerTravelPricing=false` 保持原始字段和原价。
+- `travelToolResultForModel` 继续移除预订/图片等内部字段，`travel-customer-pricing.ts` 的客户形态清理发生在进入模型之前。旧 customer-safe 单渠道历史在 `public/travel-channels.js` 显示前也会清理 `rates[]`；员工从内部旧原价方案生成客户报价时，`public/app.js` 的 `currentTravelQuoteView` 再用同一口径清理房型/餐食/取消，预览、复制、导出和图片只输出对客安全文本。
+- 旧道旅房价提示不再把参考均价称为“含税参考均价”：供应商只返回券前参考价，不提供税费依据；统一写明“税费口径未标明，需核实”。内部/对客卡片的税费都显示未知，不参与严格最低价。
+
 ## 5. 酒店匹配、人数与金额（P1）
 
 - `hotelNameMatchScore` 不再删除“酒店/饭店/度假村/府邸”等语义词，并加入物业类型冲突判断：`广州瑰丽府邸` 与 `广州瑰丽酒店` 不匹配。
 - `decideHotelMatch` 用于 LiteAPI 等身份查询：即使只返回一家也校验名称与城市；多个相近候选而无法唯一确定时返回 needs_input 人工确认，不自动选第一；优先使用调用方提供的已确认 `providerHotelId` 提示。
 - 人数/年龄/间数/晚数在入口严格校验；超出单渠道能力时返回 needs_input 提示，不静默 clamp。儿童必须提供与人数一致的年龄数组。
 - Trivago/Skiplagged 酒店价格保留供应商总价优先；供应商没有总价时按渠道既定的夜间价回退，并标记 `total_is_estimate`。Skiplagged 仅搜索页起价没有总价时不给客户生成总价。
-- 税费字段缺失或只有部分房间有 `taxesAndFees` 时，LiteAPI 的 `taxIncluded` 为 null，不判作含税。
+- 税费口径必须由明确布尔字段支撑：LiteAPI 每个 rate 的 `taxesAndFees` 列表都必须是数组，且每个税费项的 `included` 必须是布尔值；显式 `included=true` 才为含税，出现 `included=false` 为未含税，缺列表、缺 `included`、空税费数组或任一房间未声明都返回 `taxIncluded=null`（未知），不判作含税。未知税费 offer 不进入严格最低价可比组。
+- RollingGo（道旅）响应没有税费字段/依据，`travel-comparison.ts` 不再固定写 `taxIncluded:true`，改为 `null`（未知）；旧单渠道工具提示同步改为“参考均价（税费口径未标明，需核实）”。Trivago/Skiplagged 等无税费依据的渠道继续为未知。
 - 可比组要求同酒店、日期、入住人数/间数、币种、价格口径、房型、床型、早餐份数（无早/单早/双早/未知不混组）、税费、权益、退款截止时间、扣款/取消条件全部明确且一致；库存未确认、is_on_request 非明确 false、沙盒、积分/自然语言估值不进组；至少两个不同渠道；排序以总价为准。内部不同价格口径（渠道参考价/公开价/净价/权益价）不混排为同一最低价。
 - 其他渠道缺少床型/餐食/税费/取消截止等真实字段时并列展示并说明缺项，不伪造字段或承诺最低。
 - FlyBest 当前工具未核实儿童人数和年龄字段：携带儿童（`children>0` 或提供 `child_ages`）时，在 MyTour 酒店身份查询和 OAuth 刷新**之前**停止该渠道，返回 needs_input，明确提示当前不支持携带儿童，不生成报价、不进入可比组、不产生客户报价；纯成人查询保持正常。MyTour 被停用时的既有拦截仍保留。
@@ -148,38 +160,40 @@
 
 ### 9.1 本地模拟（全部通过）
 
-- Node 单测：`58/58`，零跳过（在第一次返工 56 项基础上增加第二次返工行为测试）。
+- Node 单测：`60/60`，零跳过（第二次返工 58 项基础上增加第三次返工行为测试）。
   - 新增 `tests/round7-rework-permission-oauth-regression.mjs`：管理员/员工/普通用户/未批准账号的真实请求处理器、管理接口 403/503、连接测试不隐式启用、OAuth state 单次/过期/管理员降权/解除后旧回调/重授权后旧回调/刷新期间解除授权。
-  - 新增 `tests/round7-rework-pricing-isolation-regression.mjs`：每个渠道的定价断言、2 间×3 晚×1000=6000、总价权威与尾差、LiteAPI 佣金/净价、FlyBest 佣金/权益过滤、酒店身份错店/歧义、对客字段白名单、沙盒隔离；第二次返工加入 `Deluxe Room - Commission 10%` 夹具、房型/套餐回退/餐食/床型/取消/权益清理、USD 100 权益进入员工客户报价、儿童在 MyTour/OAuth 前阻止及纯成人对照。
+  - 新增 `tests/round7-rework-pricing-isolation-regression.mjs`：每个渠道的定价断言、2 间×3 晚×1000=6000、总价权威与尾差、LiteAPI 净价成本/无佣金、FlyBest 佣金/权益过滤、酒店身份错店/歧义、对客字段白名单、沙盒隔离；第二次返工加入 `Deluxe Room - Commission 10%` 夹具、房型/套餐回退/餐食/床型/取消/权益清理、USD 100 权益进入员工客户报价、儿童在 MyTour/OAuth 前阻止及纯成人对照；第三次返工改为净价采购夹具（404.74 净总价等）。
   - 新增 `tests/round7-rework-preferences-migration-regression.mjs`：PGlite 执行真实迁移后，用真实 `recordTravelChannelObservations` 首次插入再读取，验证未设置仍启用、明确关闭保持关闭、连接测试、连续查询、并发保存、收费渠道始终默认关闭。
-  - 新增 `tests/round7-rework-customer-labels-regression.mjs`：服务端渠道名称映射与价格规则，默认查询/点名查询/全部渠道/无结果，普通用户、员工内部、管理员内部及两者生成的客户报价，Directrate 客户完全隐藏（不调用、无占位/提示/计数）而内部积分仍可见，LiteAPI 显式净价不再扣佣。
-  - 扩展 `tests/round6-agent-tool-loop-regression.mjs`：真实 AI handler 下验证数据库 OAuth 令牌参与工具可用性、模型实际调用 `compare_travel_hotels`、员工/管理员内部 Directrate 积分、普通用户隐藏与强制调用拒绝、客户工具 schema/参数/历史不含内部渠道 ID。
+  - 新增 `tests/round7-rework-customer-labels-regression.mjs`：服务端渠道名称映射与价格规则，默认查询/点名查询/全部渠道/无结果，普通用户、员工内部、管理员内部及两者生成的客户报价，Directrate 客户完全隐藏（不调用/无占位/提示/计数）而内部积分仍可见，LiteAPI 供应商净价作为成本 +7%、佣金字段被忽略。
+  - 新增 `tests/round7-rework03-liteapi-net-regression.mjs`：纯净价响应（无零售字段）、单间 1000→1070、两间总额 2000→客户 2140（每间每晚 535、差价 140）、每间净价不等且可核对总额、无总额时仅在完整覆盖时求和、缺失/重复 occupancy/币种冲突/总分冲突/零售与佣金-only 等 8 种待核价状态、含税/未含税/缺 included/空列表/部分房间未知、未知税费不参与严格最低价。
+  - 新增 `tests/round7-rework03-legacy-rates-regression.mjs`：旧道旅房型/套餐/床型/餐食/取消的服务端清理、7% 只加一次、内部原始文本保留、`travelToolResultForModel` 后仍无内部文本与预订链接。
+  - 扩展 `tests/round6-agent-tool-loop-regression.mjs`：真实 AI handler 下验证数据库 OAuth 令牌参与工具可用性、模型实际调用 `compare_travel_hotels`、员工/管理员内部 Directrate 积分、普通用户隐藏与强制调用拒绝、客户工具 schema/参数/历史不含内部渠道 ID；第三次返工新增旧 `get_travel_hotel_rates` 对客响应/模型输入清理与内部原文保留场景。
   - 新增 `tests/round7-rework-security-regression.mjs`：HTTP/JSON-RPC/工具/嵌套业务/OAuth 错误中的测试凭据不落入结果、模型输入、工具记录、审计或遥测；全局/管理员停用与配置读取失败时外呼为 0。
   - 既有 53 项安全/回归断言保留并更新通过。
 - SQL 行为（PGlite 隔离数据库）：四组脚本全部通过；验证 `enabled/is_default/preference_configured` 默认 false、升级时管理员旧偏好回填、OAuth 版本列、RLS/令牌权限、旧旅行消息/工具记录重写、新内部记录脱敏、customer-safe 记录保留；新增普通会话缺 `travel_results` 键/空数组/普通记账消息的摘要与 metadata 保留、仅真实旅行工具记录仍清理、迁移重跑幂等且脱敏占位稳定。
 - 浏览器（Edge headless）：
   - 第七轮专用脚本通过：11 渠道、四种独立状态、Secret 名称弹窗、保存/测试/授权跳转、测试可能收费的确认、桌面/390px 无溢出、三类多源卡片；新增客户/旧历史渠道名称归一化、旧卡片佣金/供应商文本清理、Directrate 行与含隐藏渠道的可比组过滤、内部保留积分渠道标签断言。
-  - 原有全量浏览器 E2E 通过：旧单渠道卡片、客户报价白名单/复制/导出/图片/草稿、订单保存、批量导入、账号切换、AI 草稿与拒绝对象保护；新增 FlyBest 客户报价（房型占位、3000 总价、USD 100 权益）在预览/复制/导出文本/图片中的断言和重开不二次加价断言。
+  - 原有全量浏览器 E2E 通过：旧单渠道卡片、客户报价白名单/复制/导出/图片/草稿、订单保存、批量导入、账号切换、AI 草稿与拒绝对象保护；新增 FlyBest 客户报价（房型占位、3000 总价、USD 100 权益）在预览/复制/导出文本/图片中的断言和重开不二次加价断言；第三次返工新增 LiteAPI 两间 2140 报价（535/间/晚）、旧道旅员工客户报价安全占位、旧 customer-safe 单渠道历史卡片清理，均在预览/复制/导出/图片中验证。
 - `tsc -p tsconfig.round6.json`、`tsc -p tsconfig.round7.json` 均通过。
 - Edge 入口（`admin-travel-channels/index.ts`、`travel-channel-oauth/index.ts`）使用 Deno shim 严格类型检查通过；入口语法检查通过。**入口本身没有在真实 Deno/Supabase 运行时执行**；request-level 测试是 Node 直接调用 `handler.ts`。
 - `git diff --check` 通过。
 
 ### 9.2 真实只读联调
 
-- 第二次返工没有新增真实供应商、真实 OAuth 或真实模型联调；本节记录的是第一次返工后留存的免 Key 公共只读证据，不能替代第二次返工的部署后联调。第一次返工后再次执行免 Key 公共只读查询（合成日期/人数，无凭据、无预订/支付）：Trivago、Skiplagged 酒店、Skiplagged 机票、Kiwi、Viator、MyTour 最终一次全部成功（Trivago 2 个报价、Skiplagged 酒店 16 个、Skiplagged 机票 3 个、Kiwi 3 个、Viator 3 个、MyTour 1 个身份匹配）。重试过程中曾遇到公共 MCP 的 429 限流，随后重试成功；安全错误提示没有泄露供应商文本。结果保存在仓库外 `E:\hotelmanage-round7-evidence\rework-live-adapter-check.json` 与 `.log`；脚本为同目录 `rework-live-check.mjs`。
+- 第二次、第三次返工均没有新增真实供应商、真实 OAuth 或真实模型联调；本节记录的是第一次返工后留存的免 Key 公共只读证据，不能替代后续部署后联调。第一次返工后再次执行免 Key 公共只读查询（合成日期/人数，无凭据、无预订/支付）：Trivago、Skiplagged 酒店、Skiplagged 机票、Kiwi、Viator、MyTour 最终一次全部成功（Trivago 2 个报价、Skiplagged 酒店 16 个、Skiplagged 机票 3 个、Kiwi 3 个、Viator 3 个、MyTour 1 个身份匹配）。重试过程中曾遇到公共 MCP 的 429 限流，随后重试成功；安全错误提示没有泄露供应商文本。结果保存在仓库外 `E:\hotelmanage-round7-evidence\rework-live-adapter-check.json` 与 `.log`；脚本为同目录 `rework-live-check.mjs`。
 - 额外用公开 Trivago 接口核对多间口径（2027-03-15→17，Rosewood Guangzhou，2 间）：`price_per_night` 从 1 间的 29,879 变为 2 间的 59,758，`price_per_stay` 从 59,758 变为 119,516，证明返回的夜间价/总价覆盖全部房间；因此 Trivago 缺少总价时用 `nightly × nights`（不再乘 rooms）是正确回退，展示的“每间每晚”由总价反算。Skiplagged 详情同时存在 `pricePerNightInDollars` 与 `totalPriceInDollars` 时优先使用供应商总价，只有夜间价时以 `nightly × nights` 回退；搜索页只有起价时不给总价。
 - 返工前曾成功的免 Key 查询仍保留旧证据：Trivago、Skiplagged 酒店/详情、Skiplagged 机票、Kiwi、Viator、MyTour。
 
 ### 9.3 尚未验证（必须如实告知上线负责人）
 
-- **第二次返工的真实 OAuth、真实供应商（含 FlyBest 权益字段）和真实模型联调均未执行；本次复审的通过数全部来自本地模拟、真实 handler 控制模型、PGlite 或 Edge headless 浏览器。**
+- **第二次、第三次返工的真实 OAuth、真实供应商（含 FlyBest 权益字段、LiteAPI 净价/多房 occupancy/税费字段）和真实模型联调均未执行；本次复审的通过数全部来自本地模拟、真实 handler 控制模型、PGlite 或 Edge headless 浏览器。**
 - **未部署，未在生产 Supabase 执行迁移，未在真实 Edge Function 运行时执行管理接口/回调。**
-- **LiteAPI、Directrate、携程问道未做真实密钥调用。** 金额、身份、错误隔离均由模拟响应验证；真实套餐结构、佣金字段和计费单位仍需部署后用测试账号核对。
+- **LiteAPI、Directrate、携程问道未做真实密钥调用。** 金额、身份、错误隔离均由模拟响应验证；真实 LiteAPI 回包的净价字段名、净额覆盖房间/间夜范围、occupancyNumber 语义、税费字段与计费单位仍需部署后用测试账号核对。`netTotal`/`netPrice`/`occupancyNumber` 是本次本地模拟契约，不代表供应商已确认字段。
 - **FlyBest OAuth 完整真实授权未完成。** PKCE/注册/换码/版本原子性由模拟请求测试；真实 FlyBest 返回的佣金字段名、币种、比例/基数结构尚未真实观察，当前只按结构化试探字段解析，不能把模拟字段当成供应商已确认字段。
 - **FlyBest 首次真实 rate 返回结构**仍需人工核对；仅无结构文本时返回 reference_text，内部可见、对客不转发。
 - **Trip Deals 官方工具列表仍为空**，只验证真实握手和“重新检测”。
 - **真实模型调用新工具的完整对话未验证**；新工具 schema、路由、prompt 和真实 AI handler 的旧工具路径由单测/Node 控制模型测试覆盖，没有使用真实 `AI_API_KEY` 跑模型工具选择。
-- 生产供应商价格单位/计费（LiteAPI 含佣报价、Directrate credits、问道额度、FlyBest 权益价含税与取消截止）需要部署后实测确认。
+- 生产供应商价格单位/计费（LiteAPI 净价/税费字段与多房口径、Directrate credits、问道额度、FlyBest 权益价含税与取消截止）需要部署后实测确认。
 - PGlite 与生产 Supabase Postgres/RLS/触发器在并发和权限细节上可能仍有差异。
 - 供应商实际返回的 OAuth client/refresh token 可能轮换；代码按版本 CAS 处理，但没有真实并发授权演练。
 
@@ -195,7 +209,7 @@
    - 逐个测试时注意 Ctrip 等可能计费的提示；
    - FlyBest 点“登录授权”，完成邮箱验证后刷新并测试；
    - 明确启用并设置默认参与后再开始普通 AI 查询。**计费渠道未设置偏好时默认关闭，不会自动消耗额度。**
-6. 核对哪些账号持有 `travel.raw_price`（现在会看到佣金），不要给员工授予 admin。
+6. 核对哪些账号持有 `travel.raw_price`（现在会看到 FlyBest 佣金以及 LiteAPI 供应商净成本），不要给员工授予 admin。
 
 相关环境开关仍为：`TRAVEL_PROVIDER=rollinggo`、`ROLLINGGO_API_KEY`、`TRAVEL_SEARCH_ENABLED=false`（全局总关闭）、`TRAVEL_CHANNEL_<ID>_ENABLED=false`（单渠道环境关闭）、`LITEAPI_API_KEY`、`DIRECTRATE_API_KEY`、`CTRIP_WENDAO_TOKEN`、`TRAVEL_FLYBEST_CALLBACK_URL`（可选自定义 HTTPS 回调）。Secret 值只在 Supabase 后台配置，不进入前端、Git 或聊天。
 
@@ -223,6 +237,9 @@ node node_modules/typescript/bin/tsc -p tsconfig.round7.json
 - OAuth 令牌仍保存在服务端专用表，列值依赖 Supabase 数据库权限、RLS（无客户端策略）和静态加密；没有额外 KMS/Vault 应用层加密，这是本轮沿用既有取舍，需上线安全评审确认。
 - FlyBest 佣金实际字段需真实授权后核对；当前解析器只接受结构化字段，不会套用其他渠道比例或从自然语言猜。
 - FlyBest 当前不支持携带儿童查询（未核实供应商字段）；系统会在查酒店身份和刷新 OAuth 前停止并提示，不会生成只算成人的报价。后续若供应商确认字段，需要补真实字段映射和回归。
+- LiteAPI 当前只信任显式 `netTotal` / `net_total` / `totalNet` / `total_net`（房型全程净总额）和 `netPrice` / `net_price` / `netTotal` / `net_total`（房间分项）以及 `occupancyNumber` 覆盖信息，这是本地模拟契约；真实供应商若使用其他字段名或 occupancy 语义，系统会保守显示“待核价”而不是猜成本。上线后需用脱敏真实回包补充字段映射与回归。
+- RollingGo、Trivago、Skiplagged 等没有明确税费字段的渠道，税费口径一律保持未知，不进入严格最低价可比组；旧单渠道房型参考价也不再把税费写成含税。跨渠道最低价仍受库存、税费等字段缺失限制，保留并列展示。
+- 第三次返工的客户端清理可改善旧 customer-safe 历史卡片的显示，但已经持久化的旧原始 metadata 若含不安全文本，仍需要在备份后做数据清理/重新查询或迁移；客户端显示清理不能替代数据库处置。
 - `preference_configured` 依赖管理员保存时写入 `updated_by` 区分旧偏好与遥测行；升级前仅由遥测/测试写入、从未被管理员保存过的行会被当作未设置，管理员如曾用旧版本隐藏设置但数据库没有 `updated_by`，需重新保存一次。
 - Directrate 积分仍仅内部参考，不进入对客报价和最低价组；Ctrip 问道原文仅内部可见。
 - 真实模型调用新工具、真实付费渠道金额、真实 OAuth 和供应商计费单位尚未验证，不以本地模拟通过代替真实验收。

@@ -32,7 +32,8 @@ assert.match(source, /if \(toolResult\.travel_reference\) travelResults\.push/, 
 assert.match(source, /travel_results: travelResults/, 'the final chat payload must include structured travel cards');
 assert.match(source, /if \(!result\.ok\) throw new Error/, 'failed supplier queries must not be passed off as real results');
 assert.match(source, /'以上为当前账号可见的奢隐实时搜索参考价/, 'search results must carry a reference-price disclaimer');
-assert.match(source, /'average_price 是当前账号可见的每间夜含税参考均价参考值/, 'room-rate results must carry a reference-price disclaimer');
+assert.match(source, /'average_price 是当前账号可见的每间夜参考均价参考值（税费口径未标明/, 'room-rate results must carry a reference-price disclaimer with an unknown tax basis');
+assert.doesNotMatch(source, /每间夜含税参考均价/, 'RollingGo has no tax-basis field; the legacy prompt must not call the reference price tax-included');
 assert.match(source, /来源为奢隐、查询时间、价格为参考价/, 'assistant prompt must require source, time and reference-price disclosure');
 assert.doesNotMatch(source, /道旅|RollingGo/, 'AI prompts and tool results must not expose the upstream brand');
 assert.doesNotMatch(source, /provider: result\.provider/, 'supplier provider identifiers must not be exposed to the model');

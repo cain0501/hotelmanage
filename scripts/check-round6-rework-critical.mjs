@@ -584,6 +584,197 @@ export async function checkRound6ReworkCritical(page) {
   assert.match(flyBestCustomerQuote.imageName, /^customer-quote-\d{8}\.png$/);
   console.log('Round 7 rework 02 browser: FlyBest customer quote preview/copy/export/image keep the cleaned USD 100 perk and 3000 total, hide commission/supplier text, and reopening does not markup twice');
 
+  // Round 7 rework 03: LiteAPI multi-room customer quote (cost 2000 → sale
+  // 2140, 535 per room/night) and the legacy RollingGo rate entry (unsafe
+  // room/plan/bed/meal/cancel text) must both be safe in preview/copy/export/
+  // image and must keep their server-locked customer total on reopen.
+  const rework03QuoteCases = await page.evaluate(async () => {
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const priceInput = byId('travelQuotePrice');
+    const saved = {
+      quote: travelQuote, draft: aiDraft, status: byId('aiAccountingStatus').textContent, statusClass: byId('aiAccountingStatus').className,
+      quoteStatus: byId('travelQuoteStatus').textContent, quoteStatusClass: byId('travelQuoteStatus').className,
+      copy: copyAssistantText, createUrl: URL.createObjectURL, anchorClick: HTMLAnchorElement.prototype.click,
+      toBlob: HTMLCanvasElement.prototype.toBlob, fillText: CanvasRenderingContext2D.prototype.fillText,
+      price: priceInput.value, priceDisabled: priceInput.disabled, priceReadOnly: priceInput.readOnly,
+      currency: byId('travelQuoteCurrency').value, validUntil: byId('travelQuoteValidUntil').value, note: byId('travelQuoteNote').value,
+    };
+    const out = {};
+    const dialog = byId('travelQuoteDialog');
+    const copied = [];
+    const drawn = [];
+    let currentBlob = null;
+    let downloadName = '';
+    const inspectQuote = async entry => {
+      aiDraft = null; travelQuote = null;
+      if (dialog.open) dialog.close();
+      startTravelQuote(entry);
+      const first = currentTravelQuoteView();
+      const record = {
+        firstOk: first.ok,
+        firstPrice: first.ok ? first.view.total : null,
+        firstError: first.ok ? '' : first.error,
+      };
+      // Reopen the same stored plan. It is server-priced, so the total must
+      // remain exactly the same and no second markup may appear.
+      startTravelQuote({ ...entry });
+      const reopened = currentTravelQuoteView();
+      record.reopenedOk = reopened.ok;
+      record.reopenedPrice = reopened.ok ? reopened.view.total : null;
+      record.reopenedRoom = reopened.ok ? reopened.view.room_name : '';
+      record.reopenedMeal = reopened.ok ? reopened.view.meal_plan : '';
+      record.reopenedCancel = reopened.ok ? reopened.view.cancel_policy : '';
+      record.plain = reopened.ok ? travelQuotePlainText(reopened.view) : '';
+      byId('travelQuoteNote').value = '';
+      syncTravelQuoteFromForm();
+      record.preview = byId('travelQuotePreview').innerText;
+      if (!dialog.open) dialog.showModal();
+      copied.length = 0;
+      dialog.querySelector('[data-copy-travel-quote]').click();
+      await sleep(0);
+      record.copy = copied[0] || '';
+      let blob = null;
+      downloadName = '';
+      currentBlob = null;
+      URL.createObjectURL = value => { blob = value; currentBlob = value; return 'blob:rework03-quote'; };
+      HTMLAnchorElement.prototype.click = function click() { downloadName = this.download; };
+      dialog.querySelector('[data-export-travel-quote]').click();
+      await sleep(0);
+      record.exportText = blob ? await blob.text() : '';
+      record.exportName = downloadName;
+      drawn.length = 0;
+      currentBlob = null;
+      downloadName = '';
+      CanvasRenderingContext2D.prototype.fillText = function fillText(text, ...rest) {
+        if (this.canvas?.width === 1240) drawn.push(String(text));
+        return saved.fillText.call(this, text, ...rest);
+      };
+      HTMLCanvasElement.prototype.toBlob = function toBlob(callback) { callback(new Blob(['synthetic-rework03-png'], { type: 'image/png' })); };
+      dialog.querySelector('[data-download-travel-quote-image]').click();
+      await sleep(20);
+      record.imageText = drawn.join('\n');
+      record.imageName = downloadName;
+      record.afterReopenPrice = (() => {
+        const view = currentTravelQuoteView();
+        return view.ok ? view.view.total : null;
+      })();
+      dialog.close();
+      return record;
+    };
+    const liteapiEntry = {
+      rate_plan_id: 'RP-LITEAPI-2ROOMS', room_name: 'Deluxe King Room', average_price: 535, currency: 'CNY',
+      meal_plan: 'Breakfast Included', cancel_policy: '2027-03-14 前可免费取消', is_on_request: false,
+      price_nature: 'customer_reference', cost_basis_available: false, inventory_status: 'known', inventory_remaining: 2,
+      hotel_name: 'Rosewood Guangzhou', check_in: '2027-03-15', check_out: '2027-03-17', nights: 2, rooms: 2,
+      retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: assistantConversationId,
+      scope: 'liteapi-net-multiro-room', price_locked: true, customer_total_price: 2140, customer_average_price: 535,
+      channel_label: '海外优惠价',
+    };
+    const legacyEntry = {
+      rate_plan_id: 'RP-LEGACY-UNSAFE', room_name: 'Deluxe Room - Commission 10%', rate_plan_name: 'RollingGo B2B',
+      average_price: 1000, currency: 'CNY', meal_plan: 'Breakfast - Commission 10%',
+      cancel_policy: 'Free cancellation; FlyBest rate', is_on_request: false,
+      price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 2,
+      hotel_name: '示例酒店', check_in: '2027-03-15', check_out: '2027-03-16', nights: 1, rooms: 1,
+      retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: assistantConversationId,
+      scope: 'legacy-unsafe', customer_total_price: 1070, customer_average_price: 1070,
+    };
+    try {
+      copyAssistantText = async text => { copied.push(String(text)); return true; };
+      out.liteapi = await inspectQuote(liteapiEntry);
+      out.legacy = await inspectQuote(legacyEntry);
+
+      // Old customer-safe legacy rate history: the client-side normalizer must
+      // also clean it before the existing card renderer sees it.
+      const legacyHistory = {
+        kind: 'hotel_rate_plans', provider: 'rollinggo', live: true, retrieved_at: new Date().toISOString(),
+        hotel_id: '900001', hotel_name: '示例酒店', booking_disabled: true, customer_pricing: true, customer_sanitized: true,
+        channel_id: 'rollinggo', channel_label: '奢隐主渠道', check_in: '2027-03-15', check_out: '2027-03-16', nights: 1, rooms: 1,
+        guests: 2, children: 0, child_ages: [],
+        rates: [{
+          rate_plan_id: 'RP-HISTORY-UNSAFE', room_name: 'Deluxe Room - Commission 10%', rate_plan_name: 'RollingGo B2B',
+          bed_type: 'King - Net Rate', meal_plan: 'Breakfast - Commission 10%', cancel_policy: 'Free cancellation; FlyBest rate',
+          average_price: 1070, currency: 'CNY', price_nature: 'customer_reference', cost_basis_available: false,
+          inventory_status: 'unknown', inventory_remaining: null, is_on_request: null,
+          customer_total_price: 1070, customer_average_price: 1070,
+        }],
+      };
+      const host = document.createElement('div');
+      host.id = 'rework03-legacy-rate-history';
+      document.body.appendChild(host);
+      host.innerHTML = renderAssistantTravelResults([legacyHistory]);
+      out.legacyHistoryHtml = host.innerHTML;
+      out.legacyHistoryText = host.innerText;
+      host.remove();
+    } finally {
+      copyAssistantText = saved.copy;
+      URL.createObjectURL = saved.createUrl;
+      HTMLAnchorElement.prototype.click = saved.anchorClick;
+      HTMLCanvasElement.prototype.toBlob = saved.toBlob;
+      CanvasRenderingContext2D.prototype.fillText = saved.fillText;
+      travelQuote = saved.quote; aiDraft = saved.draft;
+      byId('aiAccountingStatus').textContent = saved.status; byId('aiAccountingStatus').className = saved.statusClass;
+      byId('travelQuoteStatus').textContent = saved.quoteStatus; byId('travelQuoteStatus').className = saved.quoteStatusClass;
+      priceInput.value = saved.price; priceInput.disabled = saved.priceDisabled; priceInput.readOnly = saved.priceReadOnly;
+      byId('travelQuoteCurrency').value = saved.currency;
+      byId('travelQuoteValidUntil').value = saved.validUntil; byId('travelQuoteNote').value = saved.note;
+      if (dialog.open) dialog.close();
+      if (aiDraft) renderAiDraft(); else resetAiDraftUi();
+    }
+    return out;
+  });
+  assert.equal(rework03QuoteCases.liteapi.firstOk, true, rework03QuoteCases.liteapi.firstError);
+  assert.equal(rework03QuoteCases.liteapi.reopenedOk, true);
+  assert.equal(rework03QuoteCases.liteapi.firstPrice, 2140);
+  assert.equal(rework03QuoteCases.liteapi.reopenedPrice, 2140, 'reopening the LiteAPI multi-room quote must not mark up twice');
+  assert.equal(rework03QuoteCases.liteapi.afterReopenPrice, 2140);
+  assert.equal(rework03QuoteCases.liteapi.reopenedRoom, 'Deluxe King Room');
+  for (const [label, text] of [
+    ['preview', rework03QuoteCases.liteapi.preview], ['plain text', rework03QuoteCases.liteapi.plain],
+    ['copy', rework03QuoteCases.liteapi.copy], ['export', rework03QuoteCases.liteapi.exportText], ['image', rework03QuoteCases.liteapi.imageText],
+  ]) {
+    assert.match(text, /¥2,140/, `LiteAPI multi-room ${label} must show the 2140 customer total`);
+    for (const forbidden of ['佣金', 'commission', '成本', '供应商', '佣金未提供', '¥2,000', '2,000', '含佣']) {
+      assert.equal(text.includes(forbidden), false, `LiteAPI multi-room ${label} must not expose ${forbidden}`);
+    }
+  }
+  assert.match(rework03QuoteCases.liteapi.plain, /2 晚 · 2 间/);
+  assert.match(rework03QuoteCases.liteapi.exportName, /^customer-quote-\d{8}\.txt$/);
+  assert.match(rework03QuoteCases.liteapi.imageName, /^customer-quote-\d{8}\.png$/);
+
+  assert.equal(rework03QuoteCases.legacy.firstOk, true, rework03QuoteCases.legacy.firstError);
+  assert.equal(rework03QuoteCases.legacy.reopenedOk, true);
+  assert.equal(rework03QuoteCases.legacy.firstPrice, 1070);
+  assert.equal(rework03QuoteCases.legacy.reopenedPrice, 1070, 'reopening the legacy quote must not apply +7% again');
+  assert.equal(rework03QuoteCases.legacy.afterReopenPrice, 1070);
+  assert.equal(rework03QuoteCases.legacy.reopenedRoom, '房型信息待核实');
+  assert.equal(rework03QuoteCases.legacy.reopenedMeal, '餐食以确认单为准');
+  assert.equal(rework03QuoteCases.legacy.reopenedCancel, '取消条款以确认单为准');
+  for (const [label, text] of [
+    ['preview', rework03QuoteCases.legacy.preview], ['plain text', rework03QuoteCases.legacy.plain],
+    ['copy', rework03QuoteCases.legacy.copy], ['export', rework03QuoteCases.legacy.exportText], ['image', rework03QuoteCases.legacy.imageText],
+  ]) {
+    assert.match(text, /房型信息待核实/, `legacy ${label} must show the safe room placeholder`);
+    assert.match(text, /餐食以确认单为准/, `legacy ${label} must show the safe meal placeholder`);
+    assert.match(text, /取消条款以确认单为准/, `legacy ${label} must show the safe cancellation placeholder`);
+    assert.match(text, /¥1,070/, `legacy ${label} must keep the 1070 customer total`);
+    for (const forbidden of ['Deluxe Room', 'Commission', 'RollingGo', 'B2B', 'King - Net Rate', 'Breakfast - Commission', 'FlyBest', '10%', '佣金', '1144.9', '1,144.9']) {
+      assert.equal(text.includes(forbidden), false, `legacy ${label} must not expose ${forbidden}`);
+    }
+  }
+  assert.match(rework03QuoteCases.legacy.preview, /奢隐/);
+  assert.match(rework03QuoteCases.legacy.imageText, /奢隐/);
+  const legacyHistoryText = rework03QuoteCases.legacyHistoryText;
+  assert.match(legacyHistoryText, /房型信息待核实/);
+  assert.match(legacyHistoryText, /床型待核实/);
+  assert.match(legacyHistoryText, /餐食以确认单为准/);
+  assert.match(legacyHistoryText, /取消条款以确认单为准/);
+  assert.match(legacyHistoryText, /奢隐/);
+  for (const forbidden of ['Deluxe Room', 'Commission', 'RollingGo', 'B2B', 'King - Net Rate', 'Breakfast - Commission', 'FlyBest', '10%', '佣金未提供']) {
+    assert.equal(rework03QuoteCases.legacyHistoryHtml.includes(forbidden), false, `legacy customer history must not expose ${forbidden}`);
+  }
+  console.log('Round 7 rework 03 browser: LiteAPI 2-room customer quote (2140, 535/room/night) and legacy RollingGo quote keep server prices, clean room/plan/bed/meal/cancel text, show only 奢隐 where a source is shown, and remain safe on reopen/copy/export/image');
+
   const r6a = await page.evaluate(async ({ customerResult, rawResult, rawMultiResult, legacyResult }) => {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const saved = {

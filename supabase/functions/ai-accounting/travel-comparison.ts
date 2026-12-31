@@ -181,7 +181,6 @@ export type ComparisonOffer = {
   commission_currency?: string;
   commission_rate_percent?: number;
   commission_basis?: string;
-  gross_total?: number;
   net_total?: number;
   net_known?: boolean;
   hotel_name?: string;
@@ -547,7 +546,9 @@ function mapRollingGoRate(rate: TravelRate, hotel: TravelHotel, nights: number, 
     totalPrice: Math.round(rate.amount * nights * rooms * 100) / 100,
     totalIsEstimate: true,
     priceBasis: 'channel_reference',
-    taxIncluded: true,
+    // RollingGo returns a reference nightly rate without a tax-basis field.
+    // An unknown basis must never be reported as tax-included.
+    taxIncluded: null,
     roomName: rate.roomName,
     bedType: rate.bedTypeDescription,
     mealPlan: rate.mealPlan,
@@ -767,14 +768,16 @@ export function buildInternalHotelOffer(
     is_on_request: offer.isOnRequest ?? null,
     is_sandbox: offer.isSandbox === true,
     price_note: neutralizeOfferNote(offer, label),
-    ...(offer.grossTotalPrice !== undefined ? { gross_total: offer.grossTotalPrice } : {}),
     ...(offer.netTotalPrice !== undefined ? { net_total: offer.netTotalPrice } : {}),
     ...(offer.netKnown !== undefined ? { net_known: offer.netKnown } : {}),
-    ...(offer.commissionKnown !== undefined ? { commission_known: offer.commissionKnown } : {}),
-    ...(offer.commissionAmount !== undefined ? { commission_amount: offer.commissionAmount } : {}),
-    ...(offer.commissionCurrency !== undefined ? { commission_currency: offer.commissionCurrency } : {}),
-    ...(offer.commissionRatePercent !== undefined ? { commission_rate_percent: offer.commissionRatePercent } : {}),
-    ...(offer.commissionBasis !== undefined ? { commission_basis: offer.commissionBasis } : {}),
+    // LiteAPI is net-price procurement: supplier net is the cost and there is
+    // no commission rebate. Never expose commission fields for this channel,
+    // even if a future adapter payload accidentally carries them.
+    ...(channelId !== 'liteapi' && offer.commissionKnown !== undefined ? { commission_known: offer.commissionKnown } : {}),
+    ...(channelId !== 'liteapi' && offer.commissionAmount !== undefined ? { commission_amount: offer.commissionAmount } : {}),
+    ...(channelId !== 'liteapi' && offer.commissionCurrency !== undefined ? { commission_currency: offer.commissionCurrency } : {}),
+    ...(channelId !== 'liteapi' && offer.commissionRatePercent !== undefined ? { commission_rate_percent: offer.commissionRatePercent } : {}),
+    ...(channelId !== 'liteapi' && offer.commissionBasis !== undefined ? { commission_basis: offer.commissionBasis } : {}),
     hotel_name: offer.hotelName,
   };
 }

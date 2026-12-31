@@ -124,64 +124,152 @@ function firstAmount(value: unknown): { amount?: number; currency?: string } {
   return amount !== undefined ? { amount } : {};
 }
 
-function sumAmounts(value: unknown): { amount: number; currency?: string } | null {
-  if (!Array.isArray(value)) return null;
-  let total = 0;
-  let currency: string | undefined;
-  let found = false;
-  for (const item of value) {
-    const parsed = firstAmount(item);
-    if (parsed.amount === undefined) continue;
-    if (currency && parsed.currency && parsed.currency !== currency) continue;
-    currency = currency || parsed.currency;
-    total += parsed.amount;
-    found = true;
-  }
-  return found ? { amount: total, currency } : null;
+const LITEAPI_ROOM_NET_TOTAL_FIELDS = ['netTotal', 'net_total', 'totalNet', 'total_net'];
+const LITEAPI_RATE_NET_FIELDS = ['netPrice', 'net_price', 'netTotal', 'net_total'];
+
+type LiteApiMoneyReading = {
+  amount?: number;
+  currency?: string;
+  present: boolean;
+  invalid: boolean;
+  conflict: boolean;
+};
+
+function normalizeLiteApiCurrency(value: unknown): string | undefined {
+  const code = asString(value);
+  if (!code) return undefined;
+  const upper = code.trim().toUpperCase();
+  return upper === 'RMB' ? 'CNY' : upper;
 }
 
-function commissionSum(value: unknown): { amount: number; currency?: string } | null {
-  if (Array.isArray(value)) return sumAmounts(value);
+function liteApiMoney(value: unknown): { amount?: number; currency?: string } {
   if (isRecord(value)) {
-    const parsed = firstAmount(value);
-    return parsed.amount === undefined ? null : { amount: parsed.amount, currency: parsed.currency };
+    const raw = value.amount ?? value.value ?? value.total;
+    const parsed = typeof raw === 'string' ? parseLocalizedAmount(raw) : firstAmount(raw);
+    const currency = normalizeLiteApiCurrency(value.currency)
+      || normalizeLiteApiCurrency(value.currencyCode)
+      || normalizeLiteApiCurrency(value.currency_code)
+      || normalizeLiteApiCurrency(value.priceCurrency)
+      || normalizeLiteApiCurrency(parsed.currency);
+    return {
+      ...(typeof parsed.amount === 'number' && Number.isFinite(parsed.amount) ? { amount: parsed.amount } : {}),
+      ...(currency ? { currency } : {}),
+    };
+  }
+  if (typeof value === 'string') {
+    const parsed = parseLocalizedAmount(value);
+    const currency = normalizeLiteApiCurrency(parsed.currency);
+    return {
+      ...(typeof parsed.amount === 'number' && Number.isFinite(parsed.amount) ? { amount: parsed.amount } : {}),
+      ...(currency ? { currency } : {}),
+    };
   }
   if (typeof value === 'number' && Number.isFinite(value)) return { amount: value };
-  return null;
+  return {};
 }
 
-const LITEAPI_SUPPLIER_NET_KEYS = [
-  'netPrice', 'net_price', 'netRate', 'net_rate', 'netAmount', 'net_amount',
-  'netTotal', 'net_total', 'priceNet', 'price_net', 'netPriceAmount', 'net_price_amount', 'net',
-];
-
 /**
- * Some LiteAPI responses already contain a supplier-stated net amount. In
- * that case it is the trusted net and we must not subtract commission again.
- * Only explicit net-named structured/number fields are accepted.
+ * Read explicit net-named fields from one container. Multiple present net
+ * fields must agree; zero/negative/NaN amounts and differing currencies are
+ * conflicts. Retail prices and commission fields are deliberately never read.
  */
-function liteApiSupplierNet(
+function liteApiReadNetFields(container: Record<string, unknown>, keys: string[]): LiteApiMoneyReading {
+  const amounts: number[] = [];
+  const currencies = new Set<string>();
+  let present = false;
+  let invalid = false;
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(container, key)) continue;
+    const raw = container[key];
+    if (raw === undefined || raw === null || raw === '') continue;
+    present = true;
+    const parsed = liteApiMoney(raw);
+    if (parsed.currency) currencies.add(parsed.currency);
+    if (parsed.amount === undefined || !Number.isFinite(parsed.amount) || parsed.amount <= 0) {
+      invalid = true;
+      continue;
+    }
+    amounts.push(Math.round((parsed.amount + Number.EPSILON) * 100) / 100);
+  }
+  if (!amounts.length) {
+    return {
+      ...(currencies.size === 1 ? { currency: Array.from(currencies)[0] } : {}),
+      present,
+      invalid,
+      conflict: currencies.size > 1,
+    };
+  }
+  const amount = amounts[0];
+  const conflict = amounts.some(item => Math.abs(item - amount) > 0.01) || currencies.size > 1;
+  return {
+    amount,
+    ...(currencies.size === 1 ? { currency: Array.from(currencies)[0] } : {}),
+    present,
+    invalid,
+    conflict,
+  };
+}
+
+function liteApiDeclaredCurrencies(
   roomType: Record<string, unknown>,
-  rate: Record<string, unknown>,
-  fallbackCurrency?: string,
-): { amount?: number; currency?: string } {
-  for (const container of [rate, roomType]) {
-    for (const key of LITEAPI_SUPPLIER_NET_KEYS) {
-      if (!(key in container)) continue;
-      const value = container[key];
-      if (value === null || value === undefined || value === '') continue;
-      const parsed = isRecord(value)
-        ? firstAmount(value)
-        : typeof value === 'string'
-          ? parseLocalizedAmount(value)
-          : firstAmount(value);
-      if (parsed.amount === undefined || !(parsed.amount > 0)) continue;
-      const currency = parsed.currency
-        || asString(container.currency) || asString(container.priceCurrency) || fallbackCurrency;
-      return { amount: parsed.amount, ...(currency ? { currency: String(currency).toUpperCase() } : {}) };
+  rates: Record<string, unknown>[],
+): Set<string> {
+  const currencies = new Set<string>();
+  const add = (value: unknown) => {
+    const currency = normalizeLiteApiCurrency(value);
+    if (currency) currencies.add(currency);
+  };
+  const addMoney = (value: unknown) => {
+    if (Array.isArray(value)) {
+      for (const item of value) addMoney(item);
+      return;
+    }
+    if (isRecord(value)) {
+      add(value.currency);
+      add(value.currencyCode);
+      add(value.currency_code);
+      add(value.priceCurrency);
+      add(liteApiMoney(value).currency);
+      return;
+    }
+    if (typeof value === 'string') add(liteApiMoney(value).currency);
+  };
+  for (const container of [roomType, ...rates]) {
+    add(container.currency);
+    add(container.currencyCode);
+    add(container.currency_code);
+    add(container.priceCurrency);
+    addMoney(container.offerRetailRate);
+    const retail = isRecord(container.retailRate) ? container.retailRate : null;
+    if (retail) {
+      add(retail.currency);
+      add(retail.currencyCode);
+      add(retail.currency_code);
+      add(retail.priceCurrency);
+      addMoney(retail.total);
     }
   }
-  return {};
+  return currencies;
+}
+
+/**
+ * Tax inclusion needs explicit boolean evidence for every returned tax item.
+ * A missing list, an omitted `included`, or a list without any explicit item
+ * makes the tax basis unknown; it is never treated as included.
+ */
+function liteApiTaxIncluded(rates: Record<string, unknown>[]): boolean | null {
+  const items: Record<string, unknown>[] = [];
+  for (const rate of rates) {
+    const retail = isRecord(rate.retailRate) ? rate.retailRate : null;
+    if (!retail || !Array.isArray(retail.taxesAndFees)) return null;
+    for (const item of retail.taxesAndFees) {
+      if (!isRecord(item)) return null;
+      if (typeof item.included !== 'boolean') return null;
+      items.push(item);
+    }
+  }
+  if (!items.length) return null;
+  return items.every(item => item.included === true);
 }
 
 const roundMoney = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -247,73 +335,65 @@ function liteApiOfferFromRoomType(
   const rates = Array.isArray(roomType.rates) ? roomType.rates.filter(isRecord) : [];
   if (!rates.length) return null;
   const first = rates[0];
-  const offerRetail = firstAmount(roomType.offerRetailRate);
-  let grossTotal = offerRetail.amount;
-  let grossCurrency = offerRetail.currency;
-  const rateCurrencies = rates
-    .map(rate => {
-      const retail = isRecord(rate.retailRate) ? rate.retailRate : {};
-      return sumAmounts(retail.total)?.currency || asString(rate.currency);
-    })
-    .filter((value): value is string => Boolean(value));
-  if (!grossCurrency && rateCurrencies.length && new Set(rateCurrencies).size === 1) grossCurrency = rateCurrencies[0];
-  if (grossTotal === undefined) {
-    const summed = rates
-      .map(rate => sumAmounts(isRecord(rate.retailRate) ? rate.retailRate.total : undefined))
-      .filter((item): item is { amount: number; currency?: string } => Boolean(item));
-    if (!summed.length) return null;
-    grossTotal = summed.reduce((sum, item) => sum + item.amount, 0);
-    grossCurrency = summed.find(item => item.currency)?.currency;
+  const roomTotal = liteApiReadNetFields(roomType, LITEAPI_ROOM_NET_TOTAL_FIELDS);
+  const rateReadings = rates.map((rate) => {
+    const occupancy = asNumber(rate.occupancyNumber);
+    return {
+      reading: liteApiReadNetFields(rate, LITEAPI_RATE_NET_FIELDS),
+      occupancy: occupancy !== undefined && Number.isInteger(occupancy) ? occupancy : undefined,
+    };
+  });
+  const currencies = liteApiDeclaredCurrencies(roomType, rates);
+  if (roomTotal.currency) currencies.add(roomTotal.currency);
+  for (const item of rateReadings) {
+    if (item.reading.currency) currencies.add(item.reading.currency);
   }
-  if (!(grossTotal > 0)) return null;
-  let commissionTotal = 0;
-  let commissionCurrency: string | undefined;
-  let commissionDeclared = true;
-  let commissionCurrencyConflict = false;
-  for (const rate of rates) {
-    const commission = commissionSum(rate.commission);
-    if (!commission) {
-      commissionDeclared = false;
-      continue;
+  const currency = currencies.size === 1 ? Array.from(currencies)[0] : undefined;
+  const rateInvalid = rateReadings.some(item => item.reading.invalid || item.reading.conflict);
+  const allRatesHaveNet = rateReadings.every(item =>
+    item.reading.present && item.reading.amount !== undefined && !item.reading.invalid && !item.reading.conflict);
+  let coverageComplete = false;
+  if (allRatesHaveNet) {
+    if (rooms === 1) {
+      coverageComplete = rateReadings.length === 1
+        && (rateReadings[0].occupancy === undefined || rateReadings[0].occupancy === 1);
+    } else {
+      const occupancies = rateReadings.map(item => item.occupancy);
+      coverageComplete = rateReadings.length === rooms
+        && occupancies.every(value => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= rooms)
+        && new Set(occupancies).size === rooms;
     }
-    if (commissionCurrency && commission.currency && commission.currency !== commissionCurrency) {
-      commissionCurrencyConflict = true;
-      continue;
-    }
-    commissionCurrency = commission.currency || commissionCurrency;
-    commissionTotal += commission.amount;
   }
-  const commissionKnown = commissionDeclared && !commissionCurrencyConflict;
-  const commissionCurrencyVerified = commissionTotal === 0
-    || Boolean(commissionCurrency && grossCurrency && commissionCurrency === grossCurrency);
-  const supplierNet = liteApiSupplierNet(roomType, first, grossCurrency || commissionCurrency);
-  const supplierNetKnown = typeof supplierNet.amount === 'number' && supplierNet.amount > 0 && Boolean(supplierNet.currency);
-  const computedNetKnown = commissionKnown
-    && Boolean(grossCurrency)
-    && commissionCurrencyVerified
-    && commissionTotal >= 0
-    && commissionTotal <= grossTotal;
-  const netKnown = supplierNetKnown || computedNetKnown;
-  const netTotal = supplierNetKnown
-    ? roundMoney(supplierNet.amount as number)
-    : computedNetKnown ? roundMoney(grossTotal - commissionTotal) : undefined;
-  const currency = supplierNet.currency || grossCurrency || commissionCurrency || undefined;
-  const pricePerNight = netTotal === undefined
-    ? undefined
-    : roundMoney(netTotal / Math.max(1, nights) / Math.max(1, rooms));
+  const componentSum = coverageComplete
+    ? roundMoney(rateReadings.reduce((sum, item) => sum + (item.reading.amount as number), 0))
+    : undefined;
+  const totalValid = roomTotal.present && !roomTotal.invalid && !roomTotal.conflict && roomTotal.amount !== undefined;
+  let netTotal: number | undefined;
+  let netSource: 'room_total' | 'rate_sum' | undefined;
+  if (currencies.size !== 1 || rateInvalid) {
+    // An inconsistent or partial response must not become a definite cost.
+    netTotal = undefined;
+  } else if (totalValid) {
+    // The explicit full-stay net total wins. If every room has a verified
+    // component, it must agree with the total; otherwise the price is pending.
+    if (coverageComplete && componentSum !== undefined && Math.abs(componentSum - (roomTotal.amount as number)) > 0.01) {
+      netTotal = undefined;
+    } else {
+      netTotal = roundMoney(roomTotal.amount as number);
+      netSource = 'room_total';
+    }
+  } else if (!roomTotal.present && coverageComplete && componentSum !== undefined) {
+    // Only sum components when they cover every room exactly once.
+    netTotal = componentSum;
+    netSource = 'rate_sum';
+  }
+  const netKnown = netTotal !== undefined && Boolean(currency);
+  const pricePerNight = netKnown
+    ? roundMoney((netTotal as number) / Math.max(1, nights) / Math.max(1, rooms))
+    : undefined;
   const name = asString(first.name);
   const boardName = asString(first.boardName) || asString(first.boardType);
-  const taxLists = rates.map(rate => {
-    const retail = isRecord(rate.retailRate) ? rate.retailRate : {};
-    return Array.isArray(retail.taxesAndFees) ? retail.taxesAndFees.filter(isRecord) : null;
-  });
-  let taxIncluded: boolean | null = null;
-  // Every returned rate must state its tax fields. A single missing list makes
-  // the whole offer's tax basis unknown; "some rates known" is not proof.
-  const knownTaxLists = taxLists.filter((item): item is Record<string, unknown>[] => item !== null);
-  if (knownTaxLists.length === rates.length) {
-    taxIncluded = knownTaxLists.every(list => list.every(item => item.included !== false || Number(item.amount) === 0));
-  }
+  const taxIncluded = liteApiTaxIncluded(rates);
   const cancel = cancellationFromLiteApi(first);
   return {
     priceKind: 'cash',
@@ -323,7 +403,7 @@ function liteApiOfferFromRoomType(
     totalIsEstimate: false,
     priceBasis: 'net_estimate',
     taxIncluded,
-    roomName: name || asString(first.name) || '房型名称未返回',
+    roomName: name || asString(roomType.name) || '房型名称未返回',
     roomNameEn: name,
     mealPlan: normalizeMealLabel(boardName),
     cancellationPolicy: cancel.text,
@@ -331,24 +411,15 @@ function liteApiOfferFromRoomType(
     inventoryStatus: 'unknown',
     isOnRequest: null,
     isSandbox: sandbox,
-    grossTotalPrice: roundMoney(grossTotal),
     netTotalPrice: netTotal,
     netKnown,
-    commissionKnown,
-    ...(commissionKnown ? { commissionAmount: roundMoney(commissionTotal) } : {}),
-    ...(commissionCurrency ? { commissionCurrency } : {}),
-    ...(commissionKnown ? { commissionBasis: 'stay_total' } : {}),
     hotelName: undefined,
     providerHotelId: hotelId,
     priceNote: [
-      'LiteAPI 渠道价',
-      supplierNetKnown
-        ? `含佣总价 ${roundMoney(grossTotal)}${grossCurrency ? ` ${grossCurrency}` : ''}，供应商已返回净价 ${netTotal}${currency ? ` ${currency}` : ''}，未再次扣佣；${commissionKnown ? `佣金 ${roundMoney(commissionTotal)}` : '佣金未提供'}`
-        : netKnown
-        ? `含佣总价 ${roundMoney(grossTotal)}${currency ? ` ${currency}` : ''}，佣金 ${roundMoney(commissionTotal)}，已按总价扣佣一次估算净价 ${netTotal}`
-        : commissionKnown
-          ? '已返回佣金金额，但币种或扣佣依据不完整，未推算净价或对客售价'
-          : '未返回可验证的佣金结构，未推算净价或对客售价',
+      'LiteAPI 供应商净价，净价即成本',
+      netKnown
+        ? `全程净价 ${roundMoney(netTotal as number)}${currency ? ` ${currency}` : ''}（${nights} 晚 × ${rooms} 间，${netSource === 'room_total' ? '供应商全程净总价' : '按完整房间净价合计'}）`
+        : '净价金额、币种或覆盖范围无法核实，待核价，不对客报价',
       sandbox ? '沙盒价格，不承诺真实可订' : '请以预订/确认时价格为准',
       boardName ? `餐食：${boardName}` : '',
     ].filter(Boolean).join('；'),
@@ -448,11 +519,12 @@ export async function queryLiteApiHotel(
       selected_hotel_name: selectedName,
       provider_hotel_id: asString(selected.hotelId),
       sandbox,
-      commission_adjusted: offers.some(offer => offer.netKnown === true),
+      net_cost_verified: offers.some(offer => offer.netKnown === true),
+      net_cost_pending: offers.filter(offer => offer.netKnown !== true).length,
       identity_verified: true,
       note: sandbox
         ? 'LiteAPI 沙盒价格，不是真实可订报价；仅用于接口验证。'
-        : 'LiteAPI 只有金额、币种和佣金依据完整时才折算净价；实际扣佣与税费以预订为准。',
+        : 'LiteAPI 供应商净价即成本；净价金额、币种或房间覆盖范围不明确时显示待核价，实际以确认单为准。',
     });
   } catch (error) {
     return failureResult('liteapi', startedAt, safeTravelHint('LiteAPI', error), undefined, safeTravelDiagnostic(error));

@@ -250,7 +250,7 @@ function comparisonSamples() {
       },
       {
         channel_id: 'liteapi', channel_label: '净价渠道', status: 'ok', message: '', retrieved_at: '2026-12-31T02:55:23.000Z', latency_ms: 2100,
-        offers: [room({ price_per_night: 4999, total_price: 9998, room_name: 'Deluxe King Room', bed_type: 'King', meal_plan: 'Breakfast Included', is_sandbox: true, price_note: '沙盒价格，不承诺真实可订；已按总额减佣金估算净价。' })],
+        offers: [room({ price_per_night: 4999, total_price: 9998, room_name: 'Deluxe King Room', bed_type: 'King', meal_plan: 'Breakfast Included', is_sandbox: true, price_basis: 'net_estimate', net_total: 9998, net_known: true, price_note: '沙盒价格，不承诺真实可订；供应商净价，净价采购。' })],
       },
       {
         channel_id: 'directrate', channel_label: '积分渠道', status: 'ok', message: '', retrieved_at: '2026-12-31T02:55:24.000Z', latency_ms: 1680,
@@ -543,6 +543,11 @@ window.open=function(){return null;};
   assert.match(rendered, /预计佣金/);
   assert.match(rendered, /生成客户报价（按普通用户规则）/);
   assert.match(rendered, /data-travel-price-quote=/);
+  assert.match(rendered, /净价成本/);
+  assert.match(rendered, /不适用（净价采购）/);
+  assert.equal(rendered.includes('佣金未提供'), false, 'a LiteAPI internal card must not claim commission is unavailable');
+  assert.equal(rendered.includes('含佣总价'), false, 'a LiteAPI internal card must not show a gross-minus-commission basis');
+  assert.equal(rendered.includes('减佣金'), false);
   assert.match(rendered, /多源机票参考价/);
   assert.match(rendered, /多源活动参考价/);
   assert.match(rendered, /只读参考：不锁价、不预订、不支付/);
