@@ -1,0 +1,546 @@
+{
+  "fixture": "r8-timeout-mixed-internal",
+  "audience": "internal",
+  "scenario": "A09",
+  "description": "三家现金渠道：Trivago 约 1 秒成功、Skiplagged 抛错、RollingGo 约 5 秒成功；先到先显示，失败只影响自身。",
+  "generated_at": "2027-01-01T00:00:00.000Z",
+  "note": "Synthetic protocol sample; not real supplier data. Prices are illustrative.",
+  "mock_calls": {
+    "rollinggo": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "searchHotels",
+        "getHotelDetail"
+      ]
+    },
+    "trivago": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "hotel_search"
+      ]
+    },
+    "skiplagged": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "hotel_search"
+      ]
+    },
+    "mytour": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "flybest": {
+      "called": false,
+      "adapter_calls": 0,
+      "upstream_tools": [
+        "sabre_hotel_rates_coded"
+      ]
+    },
+    "liteapi": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "directrate": {
+      "called": false,
+      "adapter_calls": 0,
+      "upstream_tools": [
+        "award"
+      ]
+    },
+    "ctrip": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "kiwi": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "viator": {
+      "called": false,
+      "adapter_calls": 0
+    }
+  },
+  "events": [
+    {
+      "type": "query_started",
+      "request_id": "r8-timeout-mixed",
+      "conversation_id": "r8-chat",
+      "seq": 1,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": false,
+      "query": {
+        "hotel_name": "Rosewood Guangzhou",
+        "city": "Guangzhou",
+        "country": "CN",
+        "check_in": "2027-06-01",
+        "check_out": "2027-06-03",
+        "nights": 2,
+        "rooms": 1,
+        "adults_per_room": 2,
+        "children": 0,
+        "child_ages": [],
+        "currency": "CNY",
+        "room_keyword": null,
+        "channels_mode": "default",
+        "requested_channels": []
+      },
+      "plan": {
+        "mode": "default",
+        "requested_channels": [],
+        "hotel": {
+          "name": "Rosewood Guangzhou",
+          "city": "Guangzhou",
+          "points_eligibility": "unknown",
+          "perks_eligibility": "unknown",
+          "profile_source": "none"
+        },
+        "selected": [
+          {
+            "channel_id": "rollinggo",
+            "channel_label": "奢隐主渠道",
+            "role": "cash",
+            "selection": "default_cash"
+          },
+          {
+            "channel_id": "trivago",
+            "channel_label": "公开住宿价渠道一",
+            "role": "cash",
+            "selection": "default_cash"
+          },
+          {
+            "channel_id": "skiplagged",
+            "channel_label": "公开住宿价渠道二",
+            "role": "cash",
+            "selection": "default_cash"
+          }
+        ],
+        "helpers": [],
+        "skipped": [
+          {
+            "channel_id": "flybest",
+            "channel_label": "权益价渠道二",
+            "role": "benefits",
+            "reason_code": "eligibility_unknown",
+            "reason": "酒店资料未确认权益资格，未盲查 FlyBest。"
+          },
+          {
+            "channel_id": "directrate",
+            "channel_label": "积分渠道",
+            "role": "points",
+            "reason_code": "eligibility_unknown",
+            "reason": "酒店资料未确认积分资格，未盲查 Directrate。"
+          },
+          {
+            "channel_id": "ctrip",
+            "channel_label": "独立授权渠道一",
+            "role": "cash",
+            "reason_code": "not_requested",
+            "reason": "携程问道默认不自动补查。"
+          },
+          {
+            "channel_id": "liteapi",
+            "channel_label": "净价渠道",
+            "role": "cash",
+            "reason_code": "disabled",
+            "reason": "渠道当前未启用。"
+          }
+        ]
+      }
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-timeout-mixed",
+      "conversation_id": "r8-chat",
+      "seq": 2,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": false,
+      "row_id": "row_0d173a27194402f2",
+      "channel_id": "rollinggo",
+      "channel_label": "奢隐主渠道",
+      "role": "cash"
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-timeout-mixed",
+      "conversation_id": "r8-chat",
+      "seq": 3,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": false,
+      "row_id": "row_0d6c3860551659bc",
+      "channel_id": "trivago",
+      "channel_label": "公开住宿价渠道一",
+      "role": "cash"
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-timeout-mixed",
+      "conversation_id": "r8-chat",
+      "seq": 4,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": false,
+      "row_id": "row_02fb5f236d382b7c",
+      "channel_id": "skiplagged",
+      "channel_label": "公开住宿价渠道二",
+      "role": "cash"
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-timeout-mixed",
+      "conversation_id": "r8-chat",
+      "seq": 5,
+      "at": "2027-01-01T00:00:01.000Z",
+      "customer_pricing": false,
+      "row_id": "row_0d6c3860551659bc",
+      "row": {
+        "row_id": "row_0d6c3860551659bc",
+        "channel_id": "trivago",
+        "channel_label": "公开住宿价渠道一",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-01T00:00:01.000Z",
+        "latency_ms": 1000,
+        "offers": [
+          {
+            "offer_id": "offer_1332454826fac34e",
+            "price_kind": "cash",
+            "currency": "CNY",
+            "price_basis": "public_price",
+            "price_per_night": 2150,
+            "total_price": 4300,
+            "price_per_room_per_night": 2150,
+            "price_all_rooms_per_night": 2150,
+            "total_is_estimate": false,
+            "tax_included": false,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "is_sandbox": false,
+            "price_note": "只读参考价，最终以确认单为准。",
+            "hotel_name": "Rosewood Guangzhou"
+          }
+        ]
+      }
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-timeout-mixed",
+      "conversation_id": "r8-chat",
+      "seq": 6,
+      "at": "2027-01-01T00:00:01.200Z",
+      "customer_pricing": false,
+      "row_id": "row_02fb5f236d382b7c",
+      "row": {
+        "row_id": "row_02fb5f236d382b7c",
+        "channel_id": "skiplagged",
+        "channel_label": "公开住宿价渠道二",
+        "status": "error",
+        "message": "该渠道查询超时或失败，未返回报价。",
+        "retrieved_at": "2027-01-01T00:00:01.200Z",
+        "latency_ms": 1200,
+        "error_code": "TIMEOUT",
+        "offers": []
+      }
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-timeout-mixed",
+      "conversation_id": "r8-chat",
+      "seq": 7,
+      "at": "2027-01-01T00:00:05.000Z",
+      "customer_pricing": false,
+      "row_id": "row_0d173a27194402f2",
+      "row": {
+        "row_id": "row_0d173a27194402f2",
+        "channel_id": "rollinggo",
+        "channel_label": "奢隐主渠道",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-01T00:00:05.000Z",
+        "latency_ms": 5000,
+        "offers": [
+          {
+            "offer_id": "offer_ce1067a1a65d543e",
+            "price_kind": "cash",
+            "currency": "CNY",
+            "price_basis": "channel_reference",
+            "price_per_night": 2300,
+            "total_price": 4600,
+            "price_per_room_per_night": 2300,
+            "price_all_rooms_per_night": 2300,
+            "total_is_estimate": true,
+            "tax_included": null,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "is_sandbox": false,
+            "price_note": "只读参考价，最终以确认单为准。",
+            "hotel_name": "Rosewood Guangzhou"
+          }
+        ]
+      }
+    },
+    {
+      "type": "query_completed",
+      "request_id": "r8-timeout-mixed",
+      "conversation_id": "r8-chat",
+      "seq": 8,
+      "at": "2027-01-01T00:00:05.050Z",
+      "customer_pricing": false,
+      "elapsed_ms": 5050,
+      "result": {
+        "kind": "hotel_channel_comparison",
+        "query": {
+          "hotel_name": "Rosewood Guangzhou",
+          "city": "Guangzhou",
+          "country": "CN",
+          "check_in": "2027-06-01",
+          "check_out": "2027-06-03",
+          "nights": 2,
+          "rooms": 1,
+          "adults_per_room": 2,
+          "children": 0,
+          "child_ages": [],
+          "currency": "CNY",
+          "room_keyword": null,
+          "channels_mode": "default",
+          "requested_channels": []
+        },
+        "retrieved_at": "2027-01-01T00:00:05.050Z",
+        "rows": [
+          {
+            "row_id": "row_0d173a27194402f2",
+            "channel_id": "rollinggo",
+            "channel_label": "奢隐主渠道",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-01T00:00:05.000Z",
+            "latency_ms": 5000,
+            "offers": [
+              {
+                "offer_id": "offer_ce1067a1a65d543e",
+                "price_kind": "cash",
+                "currency": "CNY",
+                "price_basis": "channel_reference",
+                "price_per_night": 2300,
+                "total_price": 4600,
+                "price_per_room_per_night": 2300,
+                "price_all_rooms_per_night": 2300,
+                "total_is_estimate": true,
+                "tax_included": null,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "is_sandbox": false,
+                "price_note": "只读参考价，最终以确认单为准。",
+                "hotel_name": "Rosewood Guangzhou"
+              }
+            ]
+          },
+          {
+            "row_id": "row_0d6c3860551659bc",
+            "channel_id": "trivago",
+            "channel_label": "公开住宿价渠道一",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-01T00:00:01.000Z",
+            "latency_ms": 1000,
+            "offers": [
+              {
+                "offer_id": "offer_1332454826fac34e",
+                "price_kind": "cash",
+                "currency": "CNY",
+                "price_basis": "public_price",
+                "price_per_night": 2150,
+                "total_price": 4300,
+                "price_per_room_per_night": 2150,
+                "price_all_rooms_per_night": 2150,
+                "total_is_estimate": false,
+                "tax_included": false,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "is_sandbox": false,
+                "price_note": "只读参考价，最终以确认单为准。",
+                "hotel_name": "Rosewood Guangzhou"
+              }
+            ]
+          },
+          {
+            "row_id": "row_02fb5f236d382b7c",
+            "channel_id": "skiplagged",
+            "channel_label": "公开住宿价渠道二",
+            "status": "error",
+            "message": "该渠道查询超时或失败，未返回报价。",
+            "retrieved_at": "2027-01-01T00:00:01.200Z",
+            "latency_ms": 1200,
+            "error_code": "TIMEOUT",
+            "offers": []
+          }
+        ],
+        "comparable_groups": [],
+        "reference_groups": [],
+        "customer_pricing": false,
+        "read_only": true,
+        "notes": [
+          "只读参考价：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。",
+          "内部净价、公开零售价、渠道参考价、含权益售价和积分价值分别标明，不混排为同口径最低价。",
+          "只有“可直接比较的条件组”里酒店、日期、人数/间数、币种、价格口径、房型、床型、早餐份数、税费、权益及取消扣款条件完全一致时才比较最低价。",
+          "沙盒、无房、库存未确认、需人工确认、关键条件未知和非现金估值不进入最低价；显式指定的渠道仍保留说明行，不会静默省略。"
+        ],
+        "customer_quotes": [
+          {
+            "offer_id": "offer_ce1067a1a65d543e",
+            "hotel_name": "Rosewood Guangzhou",
+            "room_name": "Deluxe King Room",
+            "check_in": "2027-06-01",
+            "check_out": "2027-06-03",
+            "nights": 2,
+            "rooms": 1,
+            "currency": "CNY",
+            "average_price": 2461,
+            "customer_total_price": 4922,
+            "customer_average_price": 2461,
+            "meal_plan": "Breakfast for 2",
+            "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+            "retrieved_at": "2027-01-01T00:00:05.000Z",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "price_nature": "customer_reference",
+            "cost_basis_available": false,
+            "price_locked": true,
+            "channel_label": "奢隐"
+          },
+          {
+            "offer_id": "offer_1332454826fac34e",
+            "hotel_name": "Rosewood Guangzhou",
+            "room_name": "Deluxe King Room",
+            "check_in": "2027-06-01",
+            "check_out": "2027-06-03",
+            "nights": 2,
+            "rooms": 1,
+            "currency": "CNY",
+            "average_price": 2150,
+            "customer_total_price": 4300,
+            "customer_average_price": 2150,
+            "meal_plan": "Breakfast for 2",
+            "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+            "retrieved_at": "2027-01-01T00:00:01.000Z",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "price_nature": "customer_reference",
+            "cost_basis_available": false,
+            "price_locked": true,
+            "channel_label": "海外公开价"
+          }
+        ],
+        "planning": {
+          "mode": "default",
+          "requested_channels": [],
+          "hotel": {
+            "name": "Rosewood Guangzhou",
+            "city": "Guangzhou",
+            "points_eligibility": "unknown",
+            "perks_eligibility": "unknown",
+            "profile_source": "none"
+          },
+          "selected": [
+            {
+              "channel_id": "rollinggo",
+              "channel_label": "奢隐主渠道",
+              "role": "cash",
+              "selection": "default_cash"
+            },
+            {
+              "channel_id": "trivago",
+              "channel_label": "公开住宿价渠道一",
+              "role": "cash",
+              "selection": "default_cash"
+            },
+            {
+              "channel_id": "skiplagged",
+              "channel_label": "公开住宿价渠道二",
+              "role": "cash",
+              "selection": "default_cash"
+            }
+          ],
+          "helpers": [],
+          "skipped": [
+            {
+              "channel_id": "flybest",
+              "channel_label": "权益价渠道二",
+              "role": "benefits",
+              "reason_code": "eligibility_unknown",
+              "reason": "酒店资料未确认权益资格，未盲查 FlyBest。"
+            },
+            {
+              "channel_id": "directrate",
+              "channel_label": "积分渠道",
+              "role": "points",
+              "reason_code": "eligibility_unknown",
+              "reason": "酒店资料未确认积分资格，未盲查 Directrate。"
+            },
+            {
+              "channel_id": "ctrip",
+              "channel_label": "独立授权渠道一",
+              "role": "cash",
+              "reason_code": "not_requested",
+              "reason": "携程问道默认不自动补查。"
+            },
+            {
+              "channel_id": "liteapi",
+              "channel_label": "净价渠道",
+              "role": "cash",
+              "reason_code": "disabled",
+              "reason": "渠道当前未启用。"
+            }
+          ],
+          "cache": {
+            "hits": [],
+            "misses": [
+              "rollinggo",
+              "trivago",
+              "skiplagged"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

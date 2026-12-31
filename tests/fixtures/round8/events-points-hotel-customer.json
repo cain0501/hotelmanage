@@ -1,0 +1,588 @@
+{
+  "fixture": "r8-points-hotel-customer",
+  "audience": "customer",
+  "scenario": "A02/A08",
+  "description": "有积分资格的瑞吉酒店（内部）：现金、FlyBest 权益和 Directrate 积分；积分每万分价值低于万豪参考基准。",
+  "generated_at": "2027-01-01T00:00:00.000Z",
+  "note": "Synthetic customer-safe protocol sample; not real supplier data. Prices are illustrative.",
+  "mock_calls": {
+    "rollinggo": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "searchHotels",
+        "getHotelDetail"
+      ]
+    },
+    "trivago": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "hotel_search"
+      ]
+    },
+    "skiplagged": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "hotel_search"
+      ]
+    },
+    "mytour": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "flybest": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "sabre_hotel_rates_coded"
+      ]
+    },
+    "liteapi": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "directrate": {
+      "called": false,
+      "adapter_calls": 0,
+      "upstream_tools": [
+        "award"
+      ]
+    },
+    "ctrip": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "kiwi": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "viator": {
+      "called": false,
+      "adapter_calls": 0
+    }
+  },
+  "events": [
+    {
+      "type": "query_started",
+      "request_id": "r8-points-hotel",
+      "conversation_id": "r8-chat",
+      "seq": 1,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": true,
+      "query": {
+        "hotel_name": "The St. Regis Guangzhou",
+        "city": "Guangzhou",
+        "country": "CN",
+        "check_in": "2027-04-10",
+        "check_out": "2027-04-12",
+        "nights": 2,
+        "rooms": 1,
+        "adults_per_room": 2,
+        "children": 0,
+        "child_ages": [],
+        "currency": "CNY",
+        "room_keyword": null
+      },
+      "plan": {
+        "mode": "default",
+        "selected": [
+          {
+            "channel_label": "奢隐",
+            "role": "cash"
+          },
+          {
+            "channel_label": "海外公开价",
+            "role": "cash"
+          },
+          {
+            "channel_label": "公开住宿价渠道二",
+            "role": "cash"
+          },
+          {
+            "channel_label": "高端权益价",
+            "role": "benefits"
+          }
+        ]
+      }
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-points-hotel",
+      "conversation_id": "r8-chat",
+      "seq": 2,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": true,
+      "row_id": "row_0d173a27194402f2",
+      "channel_label": "奢隐",
+      "role": "cash"
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-points-hotel",
+      "conversation_id": "r8-chat",
+      "seq": 3,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": true,
+      "row_id": "row_0d6c3860551659bc",
+      "channel_label": "海外公开价",
+      "role": "cash"
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-points-hotel",
+      "conversation_id": "r8-chat",
+      "seq": 4,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": true,
+      "row_id": "row_02fb5f236d382b7c",
+      "channel_label": "公开住宿价渠道二",
+      "role": "cash"
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-points-hotel",
+      "conversation_id": "r8-chat",
+      "seq": 5,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": true,
+      "row_id": "row_3d11da872121c0eb",
+      "channel_label": "高端权益价",
+      "role": "benefits"
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-points-hotel",
+      "conversation_id": "r8-chat",
+      "seq": 6,
+      "at": "2027-01-01T00:00:00.900Z",
+      "customer_pricing": true,
+      "row_id": "row_0d6c3860551659bc",
+      "row": {
+        "row_id": "row_0d6c3860551659bc",
+        "channel_label": "海外公开价",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-01T00:00:00.900Z",
+        "offers": [
+          {
+            "offer_id": "offer_0782bf08ac01984e",
+            "price_kind": "cash",
+            "currency": "CNY",
+            "price_per_night": 940,
+            "total_price": 1880,
+            "price_per_room_per_night": 940,
+            "price_all_rooms_per_night": 940,
+            "tax_included": false,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "hotel_name": "The St. Regis Guangzhou",
+            "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+            "is_customer_price": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-points-hotel",
+      "conversation_id": "r8-chat",
+      "seq": 7,
+      "at": "2027-01-01T00:00:01.100Z",
+      "customer_pricing": true,
+      "row_id": "row_02fb5f236d382b7c",
+      "row": {
+        "row_id": "row_02fb5f236d382b7c",
+        "channel_label": "公开住宿价渠道二",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-01T00:00:01.100Z",
+        "offers": [
+          {
+            "offer_id": "offer_df158a99dcf91a46",
+            "price_kind": "cash",
+            "currency": "CNY",
+            "price_per_night": 935,
+            "total_price": 1870,
+            "price_per_room_per_night": 935,
+            "price_all_rooms_per_night": 935,
+            "tax_included": null,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "hotel_name": "The St. Regis Guangzhou",
+            "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+            "is_customer_price": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-points-hotel",
+      "conversation_id": "r8-chat",
+      "seq": 8,
+      "at": "2027-01-01T00:00:01.500Z",
+      "customer_pricing": true,
+      "row_id": "row_0d173a27194402f2",
+      "row": {
+        "row_id": "row_0d173a27194402f2",
+        "channel_label": "奢隐",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-01T00:00:01.500Z",
+        "offers": [
+          {
+            "offer_id": "offer_cc801861b051e748",
+            "price_kind": "cash",
+            "currency": "CNY",
+            "price_per_night": 1016.5,
+            "total_price": 2033,
+            "price_per_room_per_night": 1016.5,
+            "price_all_rooms_per_night": 1016.5,
+            "tax_included": null,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "hotel_name": "The St. Regis Guangzhou",
+            "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+            "is_customer_price": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-points-hotel",
+      "conversation_id": "r8-chat",
+      "seq": 9,
+      "at": "2027-01-01T00:00:02.200Z",
+      "customer_pricing": true,
+      "row_id": "row_3d11da872121c0eb",
+      "row": {
+        "row_id": "row_3d11da872121c0eb",
+        "channel_label": "高端权益价",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-01T00:00:02.200Z",
+        "offers": [
+          {
+            "offer_id": "offer_b4c455855f2199d1",
+            "price_kind": "perks",
+            "currency": "CNY",
+            "price_per_night": 975,
+            "total_price": 1950,
+            "price_per_room_per_night": 975,
+            "price_all_rooms_per_night": 975,
+            "tax_included": null,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation before 2027-03-14 18:00",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "perks": [
+              "每日双早",
+              "延迟退房至 14:00（视房态）"
+            ],
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "hotel_name": "The St. Regis Guangzhou",
+            "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+            "is_customer_price": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "query_completed",
+      "request_id": "r8-points-hotel",
+      "conversation_id": "r8-chat",
+      "seq": 10,
+      "at": "2027-01-01T00:00:02.900Z",
+      "customer_pricing": true,
+      "elapsed_ms": 2900,
+      "result": {
+        "kind": "hotel_channel_comparison",
+        "query": {
+          "hotel_name": "The St. Regis Guangzhou",
+          "city": "Guangzhou",
+          "country": "CN",
+          "check_in": "2027-04-10",
+          "check_out": "2027-04-12",
+          "nights": 2,
+          "rooms": 1,
+          "adults_per_room": 2,
+          "children": 0,
+          "child_ages": [],
+          "currency": "CNY",
+          "room_keyword": null
+        },
+        "retrieved_at": "2027-01-01T00:00:02.900Z",
+        "rows": [
+          {
+            "row_id": "row_0d173a27194402f2",
+            "channel_label": "奢隐",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-01T00:00:01.500Z",
+            "offers": [
+              {
+                "offer_id": "offer_cc801861b051e748",
+                "price_kind": "cash",
+                "currency": "CNY",
+                "price_per_night": 1016.5,
+                "total_price": 2033,
+                "price_per_room_per_night": 1016.5,
+                "price_all_rooms_per_night": 1016.5,
+                "tax_included": null,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "hotel_name": "The St. Regis Guangzhou",
+                "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+                "is_customer_price": true
+              }
+            ]
+          },
+          {
+            "row_id": "row_0d6c3860551659bc",
+            "channel_label": "海外公开价",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-01T00:00:00.900Z",
+            "offers": [
+              {
+                "offer_id": "offer_0782bf08ac01984e",
+                "price_kind": "cash",
+                "currency": "CNY",
+                "price_per_night": 940,
+                "total_price": 1880,
+                "price_per_room_per_night": 940,
+                "price_all_rooms_per_night": 940,
+                "tax_included": false,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "hotel_name": "The St. Regis Guangzhou",
+                "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+                "is_customer_price": true
+              }
+            ]
+          },
+          {
+            "row_id": "row_02fb5f236d382b7c",
+            "channel_label": "公开住宿价渠道二",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-01T00:00:01.100Z",
+            "offers": [
+              {
+                "offer_id": "offer_df158a99dcf91a46",
+                "price_kind": "cash",
+                "currency": "CNY",
+                "price_per_night": 935,
+                "total_price": 1870,
+                "price_per_room_per_night": 935,
+                "price_all_rooms_per_night": 935,
+                "tax_included": null,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "hotel_name": "The St. Regis Guangzhou",
+                "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+                "is_customer_price": true
+              }
+            ]
+          },
+          {
+            "row_id": "row_3d11da872121c0eb",
+            "channel_label": "高端权益价",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-01T00:00:02.200Z",
+            "offers": [
+              {
+                "offer_id": "offer_b4c455855f2199d1",
+                "price_kind": "perks",
+                "currency": "CNY",
+                "price_per_night": 975,
+                "total_price": 1950,
+                "price_per_room_per_night": 975,
+                "price_all_rooms_per_night": 975,
+                "tax_included": null,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation before 2027-03-14 18:00",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "perks": [
+                  "每日双早",
+                  "延迟退房至 14:00（视房态）"
+                ],
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "hotel_name": "The St. Regis Guangzhou",
+                "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+                "is_customer_price": true
+              }
+            ]
+          }
+        ],
+        "comparable_groups": [],
+        "reference_groups": [
+          {
+            "is_reference": true,
+            "not_strict_lowest": true,
+            "basis": "同酒店、同日期与入住条件；房型/床型可对应、早餐份数相同、取消大类一致、同币种、同一价格口径。仅作参考比较，不是严格最低价。",
+            "currency": "CNY",
+            "lowest_price_per_night": 935,
+            "lowest_total_price": 1870,
+            "offers": [
+              {
+                "offer_id": "offer_df158a99dcf91a46",
+                "channel_label": "公开住宿价渠道二",
+                "price_per_night": 935,
+                "total_price": 1870,
+                "price_per_room_per_night": 935,
+                "price_all_rooms_per_night": 935,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "meal_plan": "Breakfast for 2",
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+                "tax_included": null,
+                "inventory_status": "unknown",
+                "flags": [
+                  "tax_included_unknown",
+                  "inventory_unknown",
+                  "on_request_unknown"
+                ]
+              },
+              {
+                "offer_id": "offer_0782bf08ac01984e",
+                "channel_label": "海外公开价",
+                "price_per_night": 940,
+                "total_price": 1880,
+                "price_per_room_per_night": 940,
+                "price_all_rooms_per_night": 940,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "meal_plan": "Breakfast for 2",
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+                "tax_included": false,
+                "inventory_status": "unknown",
+                "flags": [
+                  "inventory_unknown",
+                  "on_request_unknown"
+                ]
+              },
+              {
+                "offer_id": "offer_b4c455855f2199d1",
+                "channel_label": "高端权益价",
+                "price_per_night": 975,
+                "total_price": 1950,
+                "price_per_room_per_night": 975,
+                "price_all_rooms_per_night": 975,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "meal_plan": "Breakfast for 2",
+                "cancel_policy": "Free cancellation before 2027-03-14 18:00",
+                "tax_included": null,
+                "inventory_status": "unknown",
+                "flags": [
+                  "tax_included_unknown",
+                  "inventory_unknown",
+                  "on_request_unknown"
+                ]
+              },
+              {
+                "offer_id": "offer_cc801861b051e748",
+                "channel_label": "奢隐",
+                "price_per_night": 1016.5,
+                "total_price": 2033,
+                "price_per_room_per_night": 1016.5,
+                "price_all_rooms_per_night": 1016.5,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "meal_plan": "Breakfast for 2",
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+                "tax_included": null,
+                "inventory_status": "unknown",
+                "flags": [
+                  "tax_included_unknown",
+                  "inventory_unknown",
+                  "on_request_unknown"
+                ]
+              }
+            ]
+          }
+        ],
+        "customer_pricing": true,
+        "customer_sanitized": true,
+        "read_only": true,
+        "notes": [
+          "只读参考价：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。",
+          "不同渠道的房型、早餐份数、税费、权益和取消条件可能不同；只有同一条件组内的报价才可直接比较，其余不得宣称最低。",
+          "对客报价最终以奢隐确认为准；库存未确认或需人工确认时会明确提示。"
+        ]
+      }
+    }
+  ]
+}
