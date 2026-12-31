@@ -763,17 +763,24 @@
     const countText = filtered
       ? `筛选结果：${filteredOffers} 个方案 · ${filteredChannels} 家渠道${groups.length ? ` · ${groups.length} 种房型` : ''}`
       : `共 ${activeChannelCount} 家渠道 · ${activeGroupCount} 种房型 · ${totalOffers} 个方案`;
-    const truncated = result.truncated === true || result.is_truncated === true || result.result_truncated === true;
+    const rowSummaries = (Array.isArray(result.rows) ? result.rows : [])
+      .map(row => row?.match_summary)
+      .filter(summary => summary && typeof summary === 'object');
+    const upstreamTruncated = rowSummaries.some(summary => summary.upstream_truncated === true);
+    const localTruncated = rowSummaries.some(summary => summary.truncated === true);
+    const truncated = result.truncated === true || result.is_truncated === true
+      || result.result_truncated === true || localTruncated || upstreamTruncated;
+    const summaryKeywordMiss = rowSummaries.some(summary => summary.fallback_used === true || summary.keyword_matched === false);
     const failures = renderFailures(result, { internal, scope });
     let html = '';
     if (hasOffers) {
       html += renderControls(result, query, scope, viewState, {});
-      html += `<div class="r8-result-meta"><div class="r8-result-count" role="status">${esc(countText)}</div>${truncated ? `<div class="r8-truncated-note">返回结果可能已截断，当前展示为接口返回的部分方案。</div>` : ''}</div>`;
+      html += `<div class="r8-result-meta"><div class="r8-result-count" role="status">${esc(countText)}</div>${truncated ? `<div class="r8-truncated-note">${upstreamTruncated ? '供应商提示其返回方案已截断，以下不是该渠道的全部方案。' : '返回结果可能已截断，当前展示为接口返回的部分方案。'}</div>` : ''}</div>`;
       if (selectedHidden) html += `<div class="r8-selection-hidden">${icon('info', 'r8-icon r8-inline-icon')}<span>已选方案被当前筛选隐藏，选择仍然保留。</span><button type="button" class="r8-text-button" data-r8-clear-filters data-r8-focus="clear-hidden:${esc(scope)}">清空条件</button></div>`;
       if (query.room_keyword && allOffers.length) {
         const keyword = query.room_keyword.toLowerCase();
         const matched = allOffers.some(item => [item.view.roomName, item.view.bedType, item.view.bedLabel, item.view.bedClass].join(' ').toLowerCase().includes(keyword));
-        if (!matched) html += `<div class="r8-keyword-miss" role="status">${icon('info', 'r8-icon r8-inline-icon')}<span>未找到与“${esc(query.room_keyword)}”匹配的房型，以下是其他房型，不能视为指定房型报价。</span></div>`;
+        if (!matched || summaryKeywordMiss) html += `<div class="r8-keyword-miss" role="status">${icon('info', 'r8-icon r8-inline-icon')}<span>未找到与“${esc(query.room_keyword)}”匹配的房型，以下是其他房型，不能视为指定房型报价。</span></div>`;
       }
       if (groups.length) {
         const [first, ...others] = groups;

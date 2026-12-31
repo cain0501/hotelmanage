@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-31T15:47:44.057Z",
-  "branch": "round8-ui",
+  "generatedAt": "2026-12-31T15:50:48.320Z",
+  "branch": "round8-integration",
   "fixtures": {
     "directory": "tests/fixtures/round8",
     "files": 8,
@@ -20,14 +20,14 @@
   "clock": "2026-12-31T15:20:00.000Z",
   "timing": {
     "firstRow": {
-      "simulatedFetchToFirstResultMs": 442.6,
-      "firstResultArrivalToSelectableMs": 19.3
+      "simulatedFetchToFirstResultMs": 433.3,
+      "firstResultArrivalToSelectableMs": 19.5
     },
     "finalResult": {
-      "finalResultArrivalToSavedCardMs": 21.3
+      "finalResultArrivalToSavedCardMs": 19.8
     },
     "timeout": {
-      "abortedAfterMs": 899.7
+      "abortedAfterMs": 907.1
     }
   },
   "screenshots": [

@@ -118,6 +118,24 @@ for (const forbidden of ['channel_id', 'commission_', 'price_basis', 'points_', 
 assert.equal(safeCustomer.customer_pricing, true);
 assert.equal(safeCustomer.rows.every(row => !('channel_id' in row) && !('latency_ms' in row)), true);
 assert.equal(safeCustomer.reference_groups.every(group => group.offers.every(offer => !('channel_id' in offer) && !('price_basis' in offer))), true);
+assert.ok(safeCustomer.rows[0].match_summary, 'customer rows keep the safe match summary fields');
+assert.equal(typeof safeCustomer.rows[0].match_summary.truncated, 'boolean');
+const summaryLeak = M.sanitizeResultForAudience({
+  ...customer.result,
+  rows: [{
+    ...customer.result.rows[0],
+    match_summary: {
+      ...customer.result.rows[0].match_summary,
+      truncated: true, upstream_truncated: true, keyword: '双卧', keyword_matched: false, fallback_used: true,
+      channel_id: 'secret-channel', planning: { internal: true }, token: 'secret-token',
+    },
+  }],
+});
+assert.equal(summaryLeak.rows[0].match_summary.channel_id, undefined);
+assert.equal(summaryLeak.rows[0].match_summary.planning, undefined);
+assert.equal(summaryLeak.rows[0].match_summary.token, undefined);
+assert.equal(summaryLeak.rows[0].match_summary.upstream_truncated, true);
+assert.equal(summaryLeak.rows[0].match_summary.truncated, true);
 const customerOfferSanitized = M.sanitizeResultForAudience({ ...customer.result, rows: [{ ...customer.result.rows[0], offers: [{ ...customer.result.rows[0].offers[0], commission_estimate: 99, channel_id: 'directrate', is_sandbox: true }] }] });
 const flatCustomerOffer = customerOfferSanitized.rows[0].offers[0];
 assert.equal(flatCustomerOffer.commission_estimate, undefined);
@@ -151,6 +169,11 @@ assert.match(M.referenceSummary(internal.result), /同条件参考比较/);
 assert.match(M.referenceSummary(internal.result), /不是严格最低价/);
 assert.doesNotMatch(M.referenceSummary(internal.result), /最便宜|全网最低/);
 assert.equal(M.referenceSummary({ ...internal.result, reference_groups: [] }), '');
+const onRequestGroup = JSON.parse(JSON.stringify(customer.result.reference_groups[0]));
+onRequestGroup.offers[0].flags = [...(onRequestGroup.offers[0].flags || []), 'on_request'];
+const onRequestResult = M.sanitizeResultForAudience({ ...customer.result, reference_groups: [onRequestGroup] });
+assert.equal(onRequestResult.reference_groups[0].offers[0].flags.includes('on_request'), true, 'known on-request reference flag stays visible to a customer');
+assert.match(M.referenceSummary(onRequestResult), /需人工确认/);
 const hints = M.parseQuoteHints('帮我查广州瑰丽酒店，2027年3月15日到3月17日，2间，每间2成人，1位儿童 8岁，双卧');
 assert.equal(hints.check_in, '2027-03-15');
 assert.equal(hints.check_out, '2027-03-17');

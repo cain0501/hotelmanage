@@ -3,9 +3,11 @@
 更新时间：2026-12-31（Asia/Shanghai）。
 分支：`round8-pricing`。**未 push、未合并 main、未部署生产服务端**。
 
+> 集成后补充：本文件记录 `round8-pricing` 服务端交付（最后提交 `c662ed4`）。该分支已与 `round8-ui@418dabb` 合并到本地 `round8-integration`，联合验证与 UI 侧协议适配见[集成交接](round8-integration-handoff.md)。本文件中的“`public/` 零改动”是本服务端分支的事实；集成分支的 `public/` 包含 UI 分支改动。
+
 > **给下次醒来的 GPT/Codex 的快速提示**
 > 1. DS 已完成一次独立分身自审并修复确认的问题：先看[分身自审记录](round8-self-review.md)，再看本文件的验收对照和第 6 节残留限制；修复提交是 `e07b9e5`。
-> 2. 当前所有服务端/协议改动都在 `round8-pricing` 本地分支；`public/` 仍未改动，UI 第 8 轮工作仍是 Codex 的。
+> 2. 分支关系：服务端/协议改动在 `round8-pricing` 本地分支，UI 在 `round8-ui@418dabb`（已推送）；两者已合入本地 `round8-integration`，集成分支的 `public/` 包含 UI 改动，仍需 Codex 做视觉终审和发布决策。
 > 3. 请优先确认：① 携程客户“明确点名才调用并返回脱敏摘要”的解释；② FlyBest/Directrate 以“资格确认 + 管理员默认参与”才自动调用；③ 酒店资料新资格/代码字段改由 service-role 管理接口写入（浏览器直写会被数据库拒绝）；④ 是否需要补 SSE 断线重放/临时结果存储。
 > 4. 新协议要点已写入[数据协议](round8-data-protocol.md)：客户版严格 `comparable_groups` 现在可以非空；严格/参考组基于全部匹配分组计算，组内报价可能不在 `rows[].offers` 首屏 12 条内；`match_summary` 新增可选 `upstream_truncated`。
 

@@ -2,6 +2,8 @@
 
 更新时间：2026-12-31（Asia/Shanghai）
 
+> 集成后补充：本单记录 `round8-ui@418dabb` 的原始 UI 交付。与 `round8-pricing` 合并后的本地 `round8-integration` 状态、协议适配（客户 `match_summary`/`on_request`/供应商截断提示）和全套联合验证见[集成交接](round8-integration-handoff.md)。本单内部关于“后端未修改/协议尚未上线”的描述指 UI 分支本身。
+
 - 工作目录：`E:\hotelmanage-ui`
 - 分支：`round8-ui`（只提交并推送此分支，未合并 `main`，未部署）
 - 起点提交：`5782945076bfc7556be1e9e5793912ba916114d6`

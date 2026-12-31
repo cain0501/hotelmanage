@@ -1,0 +1,112 @@
+# 第八轮服务端 + UI 本地集成交接
+
+更新时间：2026-12-31（Asia/Shanghai）。
+
+> **给 GPT/Codex 的提示**
+> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的本地验证分支状态。它没有合并 `main`，没有部署，也没有修改生产数据。
+> 分支为 `round8-integration`（本地），工作目录同样是 `E:\hotelmanage-ui`。原 `round8-ui` 与 `round8-pricing` 分支保留不动。
+
+## 1. 集成分支与提交
+
+- 起点：`round8-ui@418dabb`（UI 交接文档提交；其父提交 `de174c7` 为第八轮界面实现）。
+- 合入：`round8-pricing@c662ed4`（含后端实现、分身自审修复 `e07b9e5` 和服务端交接文档）。
+- 合并提交：`6c9123f` `merge: combine round8 backend and UI for integration`（无冲突）。
+- 本集成交接文档与后续协议适配的提交：`fix: integrate round8 UI with updated backend contract`（在 `round8-integration` 上）。
+- **未 push、未合并 main、未部署**。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 与 `round8-integration` 为本地分支。
+- `round8-integration` 基于 `round8-ui`，因此包含完整 UI 改动与所有服务端改动；两个原分支没有删除或改写。
+
+## 2. 合并后补充的后端契约适配
+
+UI 分支基于较早的 `d462201` 协议开发；合入后端自审修复后，服务端新增了几项安全字段与比较组语义。UI 主体已能处理参考组/严格组和 `offer_id`，我补了以下小范围适配，均只改前端/前端测试：
+
+| 文件 | 补充 |
+|---|---|
+| `public/round8-quote-model.js` | 客户版每行保留白名单内的 `match_summary`（数量、关键词命中/回退、本地截断、`upstream_truncated`），并补 `on_request` 标记和组内 `row_id` 白名单；参考摘要将 `on_request` 显示为“需人工确认”。 |
+| `public/round8-quote-ui.js` | 读取每行 `match_summary`：供应商声明截断时显示“供应商提示其返回方案已截断”；渠道关键词回退以服务端 `keyword_matched=false/fallback_used=true` 为准，同时保留原有房型文字兜底判断。 |
+| `scripts/check-round8-browser.mjs` | 增加 `match_summary` 关键词回退与供应商截断的真实浏览器断言；结果 JSON 的 `branch` 改为可读取 `ROUND8_BRANCH` 环境变量，默认仍为 `round8-ui`。 |
+| `tests/round8-quote-modules.test.mjs` | 增加客户版 `match_summary` 白名单（不泄漏 `channel_id`/`planning`/`token`）、`on_request` 参考标记保留与参考摘要断言。 |
+| `output/round8-ui/round8-browser-results.json` | 记录本次集成分支重跑的结果；分支字段标明 `round8-integration`。20 张截图沿用 UI 最终版（重跑未产生二进制差异）。 |
+
+服务端新协议与 UI 的兼容行为：
+
+- 客户版 `comparable_groups` 现在可以非空；UI 的严格组区域本来就从 `comparable_groups` 独立渲染，不依赖该组 offer 是否出现在首屏 `rows[].offers` 中，因此能展示完整比较组。
+- 严格/参考组基于全部匹配分组计算，组内 offer 可能不在首屏 12 条；UI 的 `renderStrictGroups` / `renderReference` 直接渲染组内对象，组内报价带 `offer_id`/`row_id`，可继续定位。
+- 客户版 `match_summary` 属于协议安全白名单，现在经过客户裁剪后仍保留在 UI 模型中；`channel_id`、`planning` 等内部字段仍被移除。
+- 参考组新增 `on_request` 标记现在在客户版筛选白名单中保留并显示为“需人工确认”；沙盒仍不从客户版透出。
+- `upstream_truncated` 与本地 `truncated` 是两种不同提示：前者是供应商声明自己截断，后者是本地展示截断。
+
+## 3. 集成分支验证结果
+
+环境：Windows、Node `v24.22.3`、Microsoft Edge、`playwright-core 1.66.1`、`@electric-sql/pglite 0.6.4`、`typescript 5.9.3`。未提交 `node_modules`。
+
+日志目录：`E:\hotelmanage-round7-evidence\round8\`。
+
+| 检查 | 结果 | 日志/证据 |
+|---|---|---|
+| 合并后完整 Node 测试（含 UI 模块测试与 5 组后端新增回归） | **70 / 70 通过** | `round8-integration-unit-2.log` |
+| 集合适配后单测（UI module test） | 1 / 1 通过 | 同上/终端 |
+| `tsc -p tsconfig.round7.json` | exit 0 | `round8-integration-typecheck-round7.log` |
+| `tsc -p tsconfig.round6.json` | exit 0 | `round8-integration-typecheck-round6.log` |
+| Edge shim typecheck | exit 0 | `round8-integration-typecheck-edge.log` |
+| `check-reconcile-sql`、`check-round2-sql`、`check-round3-audit-sql`、`check-round7-channel-sql` | 全部 exit 0 | `round8-integration-check-*.log` |
+| 第八轮浏览器回归（合入最新后端样例 + 本次契约适配） | **通过，9 组场景** | `round8-integration-browser-round8-2.log` |
+| 第七轮浏览器回归 | 通过 | `round8-integration-browser-round7-2.log` |
+| 既有全量浏览器 E2E | 通过 | `round8-integration-browser-existing-2.log` |
+| 前端脚本语法检查（`round8-quote-model.js`、`round8-quote-ui.js`、`round8-quote-stream.js`、`check-round8-browser.mjs`、`app.js`） | exit 0 | 终端输出 |
+| 结果 JSON 与截图 | 20 张截图 + 最新结果 JSON | `E:\hotelmanage-ui\output\round8-ui\` |
+
+浏览器回归仍是**真实前端 + 本地确定性测试桩**（Supabase、`ai-accounting` fetch 流、时钟），不是真实供应商、真实 JWT/CORS/SSE 或生产数据库验证。最新结果 JSON 约为：首条到达→可选择 19.5 ms、最终事件到达→最终卡可见 19.8 ms、模拟超时中止约 907 ms；这些是本地合成网络的上界样本，不代表真实供应商时延。
+
+## 4. 复现命令
+
+```powershell
+$node = 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'
+Set-Location E:\hotelmanage-ui
+
+& $node --experimental-strip-types --test 'tests/*.mjs'
+& $node node_modules/typescript/bin/tsc -p tsconfig.round7.json
+& $node node_modules/typescript/bin/tsc -p tsconfig.round6.json
+& $node scripts/check-reconcile-sql.mjs
+& $node scripts/check-round2-sql.mjs
+& $node scripts/check-round3-audit-sql.mjs
+& $node scripts/check-round7-channel-sql.mjs
+$env:ROUND7_EVIDENCE_DIR = 'E:\hotelmanage-round7-evidence\round8'
+& $node scripts/check-round7-browser.mjs
+& $node scripts/check-round2-browser.mjs
+$env:ROUND8_BRANCH = 'round8-integration'
+& $node scripts/check-round8-browser.mjs
+```
+
+## 5. 现在的状态与仍需做的事
+
+已完成、可交给 GPT/Codex 复审的部分：
+
+1. 后端第八轮实现与分身自审修复（`round8-pricing` 的两个提交）。
+2. UI 第八轮实现、20 张截图、UI 交接单（`round8-ui@418dabb`）。
+3. 两端已在本地 `round8-integration` 合并，70/70 单测、三套 typecheck、四组 SQL、三套浏览器回归全部通过。
+4. 新协议的客户 `match_summary`、`on_request` 参考标记、供应商截断提示已在 UI 侧适配并有测试。
+
+上线前仍需完成/确认：
+
+1. **合并与发布**：`round8-integration` 目前只在本地；是否合并到 `main`、是否 push、是否部署生产，需要负责人/Codex 决定并执行。本轮没有做任何这些动作。`round8-ui` 已在 origin；`round8-pricing` 仍仅本地。
+2. **真实后端联调**：真实 JWT/CORS、`travel_quote` SSE 在 Edge/Cloudflare 下的缓冲与断开、真实渠道调用次数、真实 OAuth/API Key、真实模型与历史消息隔离。UI 在接口 404/405 或不支持 mode 时会回退旧对话路径，但真实后端必须部署并保持字段约定。
+3. **生产迁移**：`20261231120000_round8_hotel_intelligence.sql` 尚未应用；生产 `hotel_profiles` 的 RLS/角色权限、触发器行为需核实。新资格/代码字段只能由 service-role 管理接口写入，不能由浏览器直写。
+4. **真实素材**：真实字体、真实酒店/房型图片及其 CSP/授权链接、真实 CDN 失败回退未验证。
+5. **UI 专项缺口**（仍见 UI 交接单）：A03 MASON PATTAYA 干扰样例、A04 4 份早餐/床型专用 fixture 未由 UI 现场验证；复制/导出按钮未做剪贴板端到端断言；既有 AI 录单/附件/草稿确认/机票/活动只由既有测试覆盖，新增脚本未逐项重测。
+6. **后端残留**：SSE 断线重放/临时结果存储未实现（UI 会标记不完整并保留已返回行，不自动重试）；没有“继续查看”分页接口；LiteAPI 50+ 酒店可能被供应商强制降档；Directrate 实际扣点/剩余额度与到店费未完整遥测；旧单渠道工具只做了默认参与门控。
+7. **视觉复审**：最终视觉与移动端精修仍由 Codex/负责人按真实字体、图片和真实数据复核；本次集成分支只做了协议适配与回归，不代表设计终审。
+
+## 6. 回退
+
+- 回退整个集成分支：不要使用 `round8-integration` 合并到 main；`round8-ui@418dabb` 与 `round8-pricing@c662ed4` 原分支仍可独立使用。
+- 只回退本次协议适配提交：`git revert <集成适配提交>`；UI 主体与后端实现保留。
+- 只回退 UI 实现：在 `round8-ui` 上回退 `de174c7`（随后回退文档提交），或由集成负责人在合并提交上反向回退；不要只删新 JS/CSS 而保留 `index.html` 引用。
+- 后端回退参考 `round8-review-handoff.md` 与 `round8-self-review.md`；迁移是纯增量，但含 CHECK/触发器，回滚时按交接文档处理。
+
+## 7. 相关文档
+
+- [服务端复审交接](round8-review-handoff.md)
+- [服务端分身自审记录](round8-self-review.md)
+- [第八轮数据协议](round8-data-protocol.md)
+- [UI 交接单](round8-ui-handoff.md)
+- [UI 执行单](round8-ui-execution.md)

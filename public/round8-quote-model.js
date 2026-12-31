@@ -24,7 +24,7 @@
   const ROLE_LABELS = { cash: '现金', benefits: '权益', points: '积分', helper: '辅助核实' };
   const FLAG_LABELS = {
     tax_included_unknown: '税费未标明', inventory_unknown: '库存未确认',
-    on_request_unknown: '确认状态未知', is_sandbox: '沙盒价格',
+    on_request_unknown: '确认状态未知', on_request: '需人工确认', is_sandbox: '沙盒价格',
   };
   const numberFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
   const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -237,13 +237,25 @@
     if (safe.price_kind === 'points') return null;
     return safe;
   }
+  function sanitizeCustomerMatchSummary(summary) {
+    if (!summary || typeof summary !== 'object') return undefined;
+    const safe = {};
+    for (const field of [
+      'total_offers', 'matched_offers', 'returned_offers', 'room_type_count',
+      'matched_room_type_count', 'returned_room_count', 'truncated', 'keyword',
+      'keyword_matched', 'fallback_used', 'upstream_truncated',
+    ]) {
+      if (summary[field] !== undefined) safe[field] = summary[field];
+    }
+    return Object.keys(safe).length ? safe : undefined;
+  }
   function sanitizeCustomerGroup(group) {
     if (!group || typeof group !== 'object') return null;
-    const publicFlags = new Set(['tax_included_unknown', 'inventory_unknown', 'on_request_unknown']);
+    const publicFlags = new Set(['tax_included_unknown', 'inventory_unknown', 'on_request_unknown', 'on_request']);
     const offers = (Array.isArray(group.offers) ? group.offers : []).map(offer => {
       if (!offer || typeof offer !== 'object') return null;
       const safe = {
-        offer_id: offer.offer_id, channel_label: offer.channel_label,
+        offer_id: offer.offer_id, row_id: offer.row_id, channel_label: offer.channel_label,
         price_per_night: offer.price_per_night, total_price: offer.total_price,
         price_per_room_per_night: offer.price_per_room_per_night,
         price_all_rooms_per_night: offer.price_all_rooms_per_night,
@@ -280,6 +292,7 @@
         row_id: row?.row_id, channel_label: text(row?.channel_label),
         status: row?.status || 'ok', message: text(row?.message), retrieved_at: row?.retrieved_at,
         offers: (Array.isArray(row?.offers) ? row.offers : []).map(sanitizeCustomerOffer).filter(Boolean),
+        ...(sanitizeCustomerMatchSummary(row?.match_summary) ? { match_summary: sanitizeCustomerMatchSummary(row?.match_summary) } : {}),
       })),
       comparable_groups: (Array.isArray(result.comparable_groups) ? result.comparable_groups : []).map(sanitizeCustomerGroup).filter(Boolean),
       reference_groups: (Array.isArray(result.reference_groups) ? result.reference_groups : []).map(sanitizeCustomerGroup).filter(Boolean),
@@ -533,6 +546,7 @@
         if (flag === 'tax_included_unknown') extras.push('税费未标明');
         else if (flag === 'inventory_unknown') extras.push('库存未确认');
         else if (flag === 'on_request_unknown') extras.push('确认状态未知');
+        else if (flag === 'on_request') extras.push('需人工确认');
       }
     }
     return `同条件参考比较：${label || '该渠道'} 全程 ${formatMoney(lowestPrice, group.currency || lowest?.currency)}${extras.length ? `（${extras.join('、')}）` : ''}；仅作参考，不是严格最低价。`;

@@ -1290,6 +1290,22 @@ async function scenarioSyntheticEdges() {
     const keywordHitInfo = await inspect(keywordHit, 'keyword-hit-host');
     assert.equal(keywordHitInfo.text.includes('以下是其他房型'), false, 'a matched bed keyword does not raise the fallback notice');
     assert.match(keywordHitInfo.text, /房型关键词：大床/);
+    const summaryKeywordMiss = JSON.parse(JSON.stringify(base));
+    summaryKeywordMiss.query.room_keyword = 'King';
+    summaryKeywordMiss.rows[0].match_summary = {
+      ...(summaryKeywordMiss.rows[0].match_summary || {}),
+      keyword_matched: false, fallback_used: true,
+    };
+    const summaryKeywordInfo = await inspect(summaryKeywordMiss, 'summary-keyword-miss-host');
+    assert.match(summaryKeywordInfo.text, /未找到与“King”匹配的房型/, 'backend match_summary fallback is authoritative even when a room name happens to contain the text');
+    const upstreamTruncated = JSON.parse(JSON.stringify(base));
+    upstreamTruncated.rows[0].match_summary = {
+      ...(upstreamTruncated.rows[0].match_summary || {}),
+      upstream_truncated: true,
+    };
+    const upstreamTruncatedInfo = await inspect(upstreamTruncated, 'upstream-truncated-host');
+    assert.match(upstreamTruncatedInfo.text, /供应商提示其返回方案已截断/);
+    assert.equal(upstreamTruncatedInfo.moreButtons, baseInfo.moreButtons, 'a truncation notice must not add fake expand buttons');
 
     const sandboxInfo = await page.evaluate(result => {
       const host = document.createElement('div');
@@ -1519,7 +1535,7 @@ try {
   await runRound8BrowserSuite();
   await writeFile(resolve(outputDir, 'round8-browser-results.json'), JSON.stringify({
     generatedAt: new Date().toISOString(),
-    branch: 'round8-ui',
+    branch: process.env.ROUND8_BRANCH || 'round8-ui',
     fixtures: {
       directory: 'tests/fixtures/round8',
       files: Object.keys(fixtures).length,
