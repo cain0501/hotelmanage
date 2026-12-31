@@ -180,6 +180,11 @@ const context = {
   rows: explicitRows,
   flybestToken: { accessToken: 'fly_test_token', expiresAt: '2099-01-01T00:00:00.000Z' },
   fetchImpl: countedFetch,
+  confirmedHotelProfiles: [{
+    hotelName: 'Rosewood Guangzhou', city: 'Guangzhou',
+    pointsEligibility: 'confirmed', perksEligibility: 'confirmed',
+    loyaltyProgram: 'marriott', directrateHotelCode: 'GZ001',
+  }],
 };
 const byLabel = rows => new Map(rows.map(row => [row.channel_label, row]));
 const PUBLIC_LABELS = ['奢隐', '海外公开价', '海外优惠价', '高端权益价'];

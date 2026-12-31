@@ -147,6 +147,16 @@ export function travelChannelCustomerEligible(channelId: string, kind: TravelCha
   return Boolean(rule && rule.customerMode !== 'excluded');
 }
 
+/**
+ * Customer surface eligibility for a natural-language reference. Ctrip Wendao
+ * may be requested explicitly by a customer, but it is never converted into a
+ * structured price or customer quote. Directrate and helper channels remain
+ * excluded from the customer surface entirely.
+ */
+export function travelChannelCustomerReferenceEligible(channelId: string, kind: TravelChannelKind): boolean {
+  return travelChannelCustomerEligible(channelId, kind) || (channelId === 'ctrip' && kind === 'hotel');
+}
+
 export function travelChannelInternalBasis(channelId: string, kind: TravelChannelKind): TravelOfferPriceBasis {
   return travelPricingRule(channelId, kind)?.internalBasis || 'unknown';
 }

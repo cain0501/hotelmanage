@@ -15,6 +15,7 @@
   "mode": "travel_quote",
   "request_id": "客户端可选，建议 UUID；未提供则服务端生成",
   "conversation_id": "当前会话 ID，可省略或为 null",
+  "refresh_channels": ["trivago"],
   "query": {
     "hotel_name": "Rosewood Guangzhou",
     "city": "Guangzhou",
@@ -35,9 +36,19 @@
 ```
 
 - `query` 的字段与 `compare_travel_hotels` 工具参数同名；`channels` 仅用于用户明确点名，普通默认查询不要传。
+- `refresh_channels` 可选，仅内部字段，用于“刷新该渠道”场景：值为内部 `channel_id` 数组，命中的渠道跳过本次短缓存并重新取价，不影响其它渠道；客户视图可传但客户渠道无法借此访问未授权的内部渠道。
 - 响应为 `text/event-stream`，每个事件一行 `data: <JSON>\n\n`，不使用命名 `event:` 字段，事件类型在 JSON 的 `type`。心跳使用 SSE 注释 `: keepalive\n\n`。
 - 需要有效登录、已审核账号和 AI 使用权限。普通用户（没有 `travel.raw_price`）得到客户裁剪结果；有权限的管理员/员工得到内部结果。权限读取失败、无可用对客渠道或参数无效时，在开始流之前返回普通 JSON 错误（HTTP 400/401/403/503）。
 - 直接询价不经过模型，不产生 AI 回复文本。Codex 可在对话中直接调用该 mode 展示真实分批进度，再把完成结果作为该条消息的旅行卡片；模型聊天路径仍返回相同最终 `hotel_channel_comparison` 结构（见 1.2）。
+
+### 1.3 短缓存与并发合并
+
+- 直接 `travel_quote` 入口对成功、非沙盒的渠道取价结果做**实例内**短缓存，默认 TTL 10 分钟、上限 500 条；缓存仅存在于当前 Edge worker 内存，实例重启或换实例后不保留，跨实例不共享，也不持久化。
+- 缓存 key 包含调用者账号与内部/客户视图（`scopeId`）、渠道及配置状态、酒店/日期/入住人数/间数/儿童/币种/筛选/渠道点名与酒店资料资格字段。不同账号、内部与客户视图、不同查询条件互不共享。
+- 同一 key 的并发请求会合并为一次供应商调用，后到者复用同一 Promise；失败的调用和沙盒结果不缓存。
+- 模型工具路径不做跨请求短缓存（`ttlMs: 0`），只保留并发合并，避免聊天上下文中的旧价被长时间复用。
+- 缓存命中时仍返回完整 `row`，内部行 `cache_hit: true`、`planning.cache.hits` 记录渠道 id，`retrieved_at` 为实际取价时间，不是本次点击时间；`planning.cache.misses` 记录本次实际发起的渠道。客户版不下发 `cache_hit` 或 `planning`。
+- `refresh_channels` 只删除并刷新指定内部渠道，其它渠道仍可复用缓存；缓存只是成本优化，不是价格库存保证，下单前仍须重新确认。
 
 ### 1.2 模型工具路径
 
@@ -120,7 +131,7 @@
 - `plan` 仅内部版完整返回。客户版 `plan` 只有 `mode` 和 `selected: [{ channel_label, role }]`，不含 `channel_id`、`skipped`、`helpers`、资格或任何不可见渠道数量。
 - `role`：`cash` 现金、`benefits` 权益、`points` 积分、`helper` 辅助。
 - `selection`（内部）：`default_cash`、`eligible_benefits`、`eligible_points`、`explicit_request`、`all_eligible`。
-- `reason_code`（内部）：`not_requested`、`disabled`、`missing_authorization`、`missing_credentials`、`config_unavailable`、`eligibility_unknown`、`eligibility_not_applicable`、`unsupported_conditions`、`helper_not_needed`、`budget_not_available`。
+- `reason_code`（内部）：`not_requested`、`not_default`、`disabled`、`missing_authorization`、`missing_credentials`、`unavailable`、`not_implemented`、`config_unavailable`、`eligibility_unknown`、`eligibility_not_applicable`、`missing_points_chain`、`missing_points_code`、`unsupported_conditions`、`helper_not_needed`、`customer_hidden`、`budget_not_available`。
 - `helpers` 仅列出确需执行的辅助（当前只有 MyTour 身份解析）；已验证 Sabre 编码时为空。MyTour 不产生价格行。
 
 ### 2.2 `channel_started`
@@ -202,6 +213,8 @@
 | 字段 | 范围 | 含义 |
 |---|---|---|
 | `rows[].row_id` | 两者 | 本次结果内稳定的行标识；客户版是不透明哈希，不解析、不跨请求拼接内部渠道 |
+| `rows[].match_summary` | 两者 | 该渠道本次返回的匹配统计：`total_offers`、`matched_offers`、`returned_offers`、`room_type_count`、`matched_room_type_count`、`returned_room_count`、`truncated`、`keyword`、`keyword_matched`、`fallback_used`；关键词未命中时 `keyword_matched=false` 且 `fallback_used=true`，保留全部方案 |
+| `rows[].cache_hit` | 仅内部 | 本次行是否复用短缓存或合并了同一并发请求；客户版不下发该内部计数 |
 | `offers[].offer_id` | 两者 | 本次结果内稳定的方案标识；同一来源的 `customer_quotes[].offer_id` 可对应 |
 | `offers[].bed_class` | 两者安全值 | `two_bedroom`、`king`、`twin`、`double`、`single`、`unknown`；由房型/床型文字保守判断 |
 | `offers[].breakfast_count` | 两者安全值 | `0`、`1`、`2`、`4`、`null`；未知绝不填 0 |
@@ -237,6 +250,7 @@
 - `tax_included: null` 表示供应商没有给出可核实的税费口径；`inventory_status: "unknown"` 表示库存未确认，不等于无房。
 - `breakfast_count: null` 表示餐食份数未知，不参与“无早/双早”同条件分组。
 - `cancellation_class: "unknown"` 不参与取消大类相同的参考比较。
+- `match_summary` 的计数来自供应商本次返回；`total_offers` 不是酒店真实总房型数，`truncated:false` 也不能推断“酒店没有更多方案”。
 - 缺少现金对照、全程积分或补款/额外费用时，不计算积分每万分价值，不用 0 代替。
 - FlyBest 只有含税总价时，`commission_estimate_percent` 仍可为 8，但不能出现 `commission_estimate`；不得用含税总价 × 8%。
 - 状态行无结果时 `offers: []`；`not_found` 不等于售罄或无房。
@@ -328,6 +342,11 @@
 - `compare_travel_hotels` 返回的最终对象新增上述字段，但保留 `kind`、`rows`、`comparable_groups`、`customer_quotes`。客户版仍只含安全字段；`travelToolResultForModel` 继续移除预订 URL、图片等，并保持内部/客户隔离。
 - 旧单渠道 `get_travel_hotel_rates` 的 `rates[]` 继续保留原字段和 60 条摘要上限；新增匹配/分组使用同一套房型/床型/早餐/取消判定，并增加 `keyword_matched`、`fallback_used`、匹配/原始计数等说明。旧页面不需要解析新卡片字段。
 - 机票、活动工具不读取酒店计划；酒店工具不调用 Kiwi、Viator、携程问道（除非明确点名并经允许）。`Directrate` 永远不为普通用户调用/显示。
+- 携程问道（内部 `ctrip`、`独立授权渠道一`）是自然语言参考，不是结构化报价：
+  - 默认查询内部不自动补查携程；仅在管理员已设为默认/启用或内部明确点名时按既有规则调用，`plan.skipped` 给出 `not_requested`。
+  - 客户版默认和 `all` 都不自动调用携程（即使管理员把它设为默认）。只有客户**明确点名**携程/问道（`channels` 含 `ctrip` 或对应中文渠道名）且渠道可用时才调用并返回该行。
+  - 客户行只保留脱敏后的 `reference_text` 摘要、`price_kind: "reference_text"`、渠道安全名与“非结构化可订报价”的 `price_note`；其它供应商品牌、佣金/净价/成本/利润用词会被移除或替换。该行没有 `total_price`、`price_per_night`，不进入 `comparable_groups`、`reference_groups` 或 `customer_quotes`，不能被当作结构化报价生成客户报价。
+  - 内部行保留中性化后的来源摘要（原始供应品牌按其它渠道内部标签替换）以及内部渠道标识；佣金/成本口径仍只在内部字段中出现。
 - `public/` 不在此协议修改范围；Codex 消费本协议并负责 UI。
 
 ## 7. 第一批对齐后的待确认项

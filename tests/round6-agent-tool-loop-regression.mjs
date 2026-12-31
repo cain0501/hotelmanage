@@ -1070,6 +1070,11 @@ const dbFlyBestToken = {
   channel_id: 'flybest', access_token: 'db-flybest-token', refresh_token: 'db-flybest-refresh',
   token_type: 'Bearer', expires_at: '2099-01-01T00:00:00.000Z', client_id: 'client-db', auth_version: 1,
 };
+const flyBestEligibleProfile = {
+  user_id: 'user-a', match_key: 'rosewood-guangzhou', city: 'Guangzhou',
+  hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', provider_id: '', aliases: [],
+  points_eligibility: 'not_applicable', perks_eligibility: 'confirmed',
+};
 const compareArgs = (extra = {}) => ({
   hotel_name: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
   check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1, currency: 'CNY', ...extra,
@@ -1082,6 +1087,7 @@ const CUSTOMER_FORBIDDEN_TEXT = ['commission_amount', 'commission_rate', 'commis
     deniedFeatures: ['travel.raw_price'],
     travelChannelSettings: channelPreferenceRows(['flybest', 'mytour'], ['flybest']),
     oauthTokens: [dbFlyBestToken],
+    hotelProfiles: [flyBestEligibleProfile],
   });
   const result = await runScenario({
     state,

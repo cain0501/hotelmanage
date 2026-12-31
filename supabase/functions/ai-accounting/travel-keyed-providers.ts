@@ -85,6 +85,10 @@ export type FlyBestHotelInput = {
   checkOut: string;
   adults: number;
   currency?: string;
+  /** Verified Sabre codes from the hotel profile; when present MyTour is not called again. */
+  chainCode?: string;
+  hotelCode?: string;
+  sabreCode?: string;
 };
 
 const nightsFrom = (checkIn: string, checkOut: string): number | null => {
@@ -738,10 +742,12 @@ export async function queryDirectRateAward(
         pointsPerNight,
         pointsTotal: asNumber(rate.points_total) ?? pointsPerNight * nights * rooms,
         cashCopay: asNumber(rate.cash_copay),
+        cashFees: asNumber(rate.taxes_fees),
         awardType: asString(rate.award_type),
         centsPerPoint: cpp,
         lowestCash,
         lowestCashCurrency: cashCurrency,
+        awardProgram: chain,
         roomName: asString(rate.room_name) || '积分房（房型未返回）',
         cancellationPolicy: undefined,
         refundable: null,
@@ -770,10 +776,12 @@ export async function queryDirectRateAward(
           pointsPerNight: lowestPoints,
           pointsTotal: asNumber(payload.lowest_points_total) ?? lowestPoints * nights * rooms,
           cashCopay: asNumber(payload.cash_copay),
+          cashFees: asNumber(payload.taxes_fees),
           awardType: 'lowest_points',
           centsPerPoint: cpp,
           lowestCash,
           lowestCashCurrency: cashCurrency,
+          awardProgram: chain,
           roomName: '最低积分房（房型未返回）',
           refundable: null,
           inventoryStatus: 'unknown',
@@ -1159,16 +1167,36 @@ export async function queryFlyBestHotel(
   if (!nights) return needsInputResult('flybest', startedAt, 'FlyBest 查询需要有效的入住和退房日期');
   if ((Number(input.adults) || 2) > 8) return needsInputResult('flybest', startedAt, 'FlyBest 权益房查询仅支持合理成人人数（1-8）');
   try {
-    const identity = await findMyTourHotel({ hotelName: input.hotelName, city: input.city, limit: 5 }, { fetchImpl: options.fetchImpl, timeoutMs: 20000 });
-    if (identity.status === 'error') {
-      return failureResult('flybest', startedAt, '通过酒店身份辅助渠道解析代码失败，请稍后再试。');
-    }
-    const match = identity.offers.find(item => Boolean(item.chainCode && item.hotelCode));
-    if (!match || !match.chainCode || !match.hotelCode) {
-      return notFoundResult('flybest', startedAt, '未通过 MyTour 解析到目标酒店的 Sabre 连锁/酒店代码，无法查询 FlyBest 权益价', {
-        identity_status: identity.status,
-        candidates: identity.offers.map(item => ({ name: item.name, city: item.city, sabre: item.sabreCode })),
-      });
+    let match: { name: string; chainCode: string; hotelCode: string; sabreCode?: string; city?: string } | undefined;
+    const verifiedChainCode = asString(input.chainCode);
+    const verifiedHotelCode = asString(input.hotelCode);
+    if (verifiedChainCode && verifiedHotelCode) {
+      match = {
+        name: input.hotelName,
+        chainCode: verifiedChainCode,
+        hotelCode: verifiedHotelCode,
+        ...(input.sabreCode ? { sabreCode: input.sabreCode } : {}),
+        ...(input.city ? { city: input.city } : {}),
+      };
+    } else {
+      const identity = await findMyTourHotel({ hotelName: input.hotelName, city: input.city, limit: 5 }, { fetchImpl: options.fetchImpl, timeoutMs: 20000 });
+      if (identity.status === 'error') {
+        return failureResult('flybest', startedAt, '通过酒店身份辅助渠道解析代码失败，请稍后再试。');
+      }
+      const found = identity.offers.find(item => Boolean(item.chainCode && item.hotelCode));
+      if (!found || !found.chainCode || !found.hotelCode) {
+        return notFoundResult('flybest', startedAt, '未通过 MyTour 解析到目标酒店的 Sabre 连锁/酒店代码，无法查询 FlyBest 权益价', {
+          identity_status: identity.status,
+          candidates: identity.offers.map(item => ({ name: item.name, city: item.city, sabre: item.sabreCode })),
+        });
+      }
+      match = {
+        name: found.name,
+        chainCode: found.chainCode,
+        hotelCode: found.hotelCode,
+        ...(found.sabreCode ? { sabreCode: found.sabreCode } : {}),
+        ...(found.city ? { city: found.city } : {}),
+      };
     }
     const client = compactMcp(FLYBEST_URL, { Authorization: `Bearer ${options.accessToken}` }, options.fetchImpl, options.timeoutMs ?? 40000);
     const toolResult = await client.callTool('sabre_hotel_rates_coded', {

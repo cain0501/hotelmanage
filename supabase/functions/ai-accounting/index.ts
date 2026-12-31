@@ -16,14 +16,16 @@ import {
   runTravelActivityComparison,
   runTravelFlightComparison,
   runTravelHotelComparison,
+  validateHotelComparisonRequest,
 } from './travel-comparison.ts';
+import { createTravelQuoteStream } from './travel-quote-stream.ts';
 import type {
   ActivityComparisonRequest,
   FlightComparisonRequest,
   HotelComparisonRequest,
 } from './travel-comparison.ts';
 import type { TravelComparisonContext } from './travel-comparison.ts';
-import { customerHotelTotal, customerTravelChannelLabel, estimateFlyBestDraft, roundTravelMoney, travelChannelCustomerEligible } from './travel-pricing.ts';
+import { customerHotelTotal, customerTravelChannelLabel, estimateFlyBestDraft, roundTravelMoney, travelChannelCustomerEligible, travelChannelCustomerReferenceEligible } from './travel-pricing.ts';
 import { verifyBusinessContext } from './business-context.ts';
 import { rejectedBusinessContextBlocksToolCall } from './business-context-guard.ts';
 import { summarizeTravelRates } from './travel-rate-summary.ts';
@@ -1464,6 +1466,14 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
       fetchImpl: fetch,
       oauthClient: executionContext.adminClient,
       settingsReady: runtime.settingsReady,
+      ...(executionContext.userId ? {
+        cache: {
+          scopeId: `user:${executionContext.userId}:${customerTravelView ? 'customer' : 'internal'}`,
+          // The model tool path keeps in-flight coalescing; durable short
+          // caching is enabled on the direct quote endpoint used by the UI.
+          ttlMs: 0,
+        },
+      } : {}),
       observe: async (observations: Parameters<typeof recordTravelChannelObservations>[1]) => {
         if (executionContext.adminClient) {
           await recordTravelChannelObservations(executionContext.adminClient, observations);
@@ -1685,9 +1695,13 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
         room_keyword_filter: String(args.room_keyword || '').trim() || null,
         rates: shapedRates,
         total_rate_plans: summary.total_rate_plans,
+        matched_rate_plans: summary.matched_rate_plans,
         room_type_count: summary.room_type_count,
+        matched_room_type_count: summary.matched_room_type_count,
         returned_room_count: summary.returned_room_count,
         truncated: summary.truncated,
+        fallback_used: summary.fallback_used,
+        ...(summary.room_keyword ? { room_keyword: summary.room_keyword } : {}),
         ...(summary.keyword_matched === undefined ? {} : { keyword_matched: summary.keyword_matched }),
         customer_pricing: customerTravelView,
         booking_disabled: customerTravelView,
@@ -2061,7 +2075,7 @@ async function resolveTravelAvailability(
     const legacyAvailable = travelSearchEnabled && views.some(view => view.id === 'rollinggo' && callable(view));
     const hotelComparisonAvailable = travelChannelQueryEnabled && views.some(view =>
       callable(view) && !view.isHelper && channelHasPriceCapability(view, 'hotel')
-      && (!customerTravelView || travelChannelCustomerEligible(view.id, 'hotel')));
+      && (!customerTravelView || travelChannelCustomerReferenceEligible(view.id, 'hotel')));
     const flightComparisonAvailable = travelChannelQueryEnabled && views.some(view =>
       callable(view) && !view.isHelper && channelHasPriceCapability(view, 'flight')
       && (!customerTravelView || travelChannelCustomerEligible(view.id, 'flight')));
@@ -2233,6 +2247,60 @@ Deno.serve(async (request) => {
     const { data: canViewRawTravelPrice, error: travelPricePermissionError } = await userClient.rpc('has_feature', { required_feature: TRAVEL_RAW_PRICE_FEATURE });
     if (travelPricePermissionError) return json({ error: '旅行报价权限数据暂不可用' }, 503);
     const customerTravelView = canViewRawTravelPrice !== true;
+    if (mode === 'travel_quote') {
+      const availability = await resolveTravelAvailability(adminClient, user.id, customerTravelView);
+      const runtime = availability.runtime;
+      if (!availability.hotelComparisonAvailable || !runtime || runtime.settingsReady !== true) {
+        return json({ error: '当前没有可用的酒店报价渠道，未发送查询。' }, 503);
+      }
+      let hotelRequest: HotelComparisonRequest;
+      try {
+        const query = body?.query && typeof body.query === 'object' && !Array.isArray(body.query)
+          ? body.query as Record<string, unknown>
+          : {};
+        hotelRequest = buildHotelComparisonRequest(query);
+        validateHotelComparisonRequest(hotelRequest);
+      } catch (error) {
+        return json({ error: error instanceof Error ? error.message : '查询条件无效' }, 400);
+      }
+      const requestId = typeof body?.request_id === 'string' && /^[A-Za-z0-9._:-]{1,80}$/.test(body.request_id)
+        ? body.request_id
+        : crypto.randomUUID();
+      const conversationId = typeof body?.conversation_id === 'string' ? body.conversation_id.slice(0, 120) : null;
+      const comparisonContext: TravelComparisonContext = {
+        ...runtime,
+        customerTravelView,
+        fetchImpl: fetch,
+        oauthClient: adminClient,
+            settingsReady: runtime.settingsReady,
+            requestId,
+            conversationId,
+            cache: {
+              scopeId: `user:${user.id}:${customerTravelView ? 'customer' : 'internal'}`,
+              refreshChannels: Array.isArray(body?.refresh_channels)
+                ? body.refresh_channels.map((item: unknown) => String(item || '').trim()).filter(Boolean)
+                : [],
+            },
+            observe: async (observations: Parameters<typeof recordTravelChannelObservations>[1]) => {
+          if (adminClient) await recordTravelChannelObservations(adminClient, observations);
+        },
+      };
+      const stream = createTravelQuoteStream(hotelRequest, comparisonContext, {
+        requestId,
+        conversationId,
+        customerPricing: customerTravelView,
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'Connection': 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        },
+      });
+    }
     const text = String(body?.text || '').trim();
     const materials = materialContext(body as Record<string, unknown>);
     const materialAction = String(body?.material_action || '').trim();

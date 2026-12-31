@@ -48,9 +48,9 @@ const cashOffer = (overrides = {}) => ({
 
 function assertCustomerWhitelist(offer) {
   const allowed = new Set([
-    'price_kind', 'currency', 'price_per_night', 'total_price', 'price_per_room_per_night',
-    'price_all_rooms_per_night', 'tax_included', 'room_name', 'bed_type', 'meal_plan',
-    'cancel_policy', 'cancel_deadline', 'refundable', 'perks', 'inventory_status',
+    'offer_id', 'price_kind', 'currency', 'price_per_night', 'total_price', 'price_per_room_per_night',
+    'price_all_rooms_per_night', 'tax_included', 'room_name', 'bed_type', 'bed_class', 'meal_plan',
+    'breakfast_count', 'cancel_policy', 'cancel_deadline', 'refundable', 'cancellation_class', 'perks', 'inventory_status',
     'inventory_remaining', 'is_on_request', 'hotel_name', 'price_note', 'is_customer_price',
   ]);
   for (const key of Object.keys(offer)) {
@@ -159,7 +159,17 @@ function assertCustomerWhitelist(offer) {
 
   // Extra customer shape checks for reference/points/perks.
   assert.equal(buildCustomerHotelOffer({ ...cashOffer(), priceKind: 'points' }, 'directrate', NIGHTS, ROOMS), null);
-  assert.equal(buildCustomerHotelOffer({ ...cashOffer(), priceKind: 'reference_text' }, 'ctrip', NIGHTS, ROOMS), null);
+  const ctripReference = buildCustomerHotelOffer({
+    ...cashOffer(),
+    priceKind: 'reference_text',
+    referenceText: '携程问道摘要：参考价 CNY 3,000；FlyBest 佣金 300；RollingGo 更低。',
+  }, 'ctrip', NIGHTS, ROOMS);
+  assert.ok(ctripReference, 'an explicitly requested Ctrip reference may be shown as a sanitized summary');
+  assert.equal(ctripReference.price_kind, 'reference_text');
+  assert.equal('total_price' in ctripReference, false, 'a natural-language reference must not become a structured customer price');
+  assert.equal(ctripReference.reference_text.includes('FlyBest'), false, 'other supplier brands must be removed from a customer summary');
+  assert.equal(ctripReference.reference_text.includes('300'), false, 'commission-like internal amounts must not leak in the customer summary');
+  assert.equal(ctripReference.reference_text.includes('携程'), true, 'the customer-facing Ctrip reference keeps its public name');
   assert.equal(buildCustomerHotelOffer({ ...cashOffer(), isSandbox: true }, 'liteapi', NIGHTS, ROOMS), null);
   assert.deepEqual(buildCustomerHotelOffer({ ...cashOffer(), payment: 'private note' }, 'trivago', NIGHTS, ROOMS), trivagoCustomer, 'extra non-whitelisted supplier fields are dropped');
 }

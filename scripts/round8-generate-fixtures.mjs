@@ -824,6 +824,38 @@ for (const scenario of [rosewood, points, multi, timeout]) {
 
 const fixtureScenarios = [rosewood, points, multi, timeout];
 
+// Add the row-level match metadata used by the real service. The samples are
+// already matched/filtered, so their totals are the synthetic returned set.
+for (const scenario of fixtureScenarios) {
+  for (const [fixture, internal] of [[scenario.internalFixture, true], [scenario.customerFixture, false]]) {
+    const completed = fixture.events.find(event => event.type === 'query_completed');
+    const rows = completed.result.rows.map((row) => {
+      const offers = Array.isArray(row.offers) ? row.offers : [];
+      const rooms = new Set(offers.map(offer => offer.room_name || '未知房型'));
+      return {
+        ...row,
+        ...(internal ? { cache_hit: false } : {}),
+        match_summary: {
+          total_offers: offers.length,
+          matched_offers: offers.length,
+          returned_offers: offers.length,
+          room_type_count: rooms.size,
+          matched_room_type_count: rooms.size,
+          returned_room_count: rooms.size,
+          truncated: false,
+          keyword: null,
+          keyword_matched: null,
+          fallback_used: false,
+        },
+      };
+    });
+    completed.result.rows = rows;
+    fixture.events = fixture.events.map(event => event.type === 'channel_result'
+      ? { ...event, row: rows.find(row => row.row_id === event.row_id) }
+      : event);
+  }
+}
+
 // Stable, opaque sample identifiers. They intentionally do not expose the
 // internal channel id in customer-visible strings; the UI must treat them as
 // opaque in any case.

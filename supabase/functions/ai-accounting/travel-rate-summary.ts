@@ -1,84 +1,70 @@
 import type { TravelRate } from './travel-provider.ts';
+import {
+  travelRateBedClass,
+  travelRateBreakfastCount,
+  travelRateCancellationClass,
+  travelRateGroupKey,
+  travelRateMatchesKeyword,
+  travelRoomKeywordTerms as sharedTravelRoomKeywordTerms,
+  normalizeTravelRoomText,
+  type TravelBedClass,
+  type TravelCancellationClass,
+} from './travel-room-match.ts';
 
 /**
  * Room-rate summaries are intentionally local to the Edge Function.
  * Supplier room-rate responses can contain hundreds of duplicate rate plans
- * for the same room, meal and cancellation policy. The model only needs the
- * lowest reference price per room type, meal amount and cancellation class.
+ * for the same room, bed type, meal and cancellation policy. Matching happens
+ * before grouping; grouping keeps the lowest plan in each condition class;
+ * only a bounded display list is returned, together with raw/matched counts.
  */
-
-const ROOM_KEYWORD_SYNONYMS: string[][] = [
-  ['双卧', '两卧', '双卧室', '2间卧室', '2 间卧室', '2 bedroom', '2 bedrooms', 'two bedroom', 'two bedrooms'],
-  ['套房', 'suite', 'suites'],
-  ['海景', 'sea view', 'seaview'],
-  ['大床', 'king'],
-  ['双床', 'twin', 'twins'],
-];
 
 const MAX_TRAVEL_RATE_SUMMARY_ITEMS = 60;
 
-const normalizeKeyword = (value: unknown): string =>
-  String(value ?? '').trim().toLowerCase().replace(/[-_/]+/g, ' ').replace(/\s+/g, ' ');
+export type SummarizedTravelRate = TravelRate & {
+  bedClass: TravelBedClass;
+  breakfastCount: number | null;
+  cancellationClass: TravelCancellationClass;
+};
 
-export function travelRoomKeywordTerms(keyword: string): string[] {
-  const normalized = normalizeKeyword(keyword);
-  if (!normalized) return [];
-  const matchedGroup = ROOM_KEYWORD_SYNONYMS.find((group) =>
-    group.some((alias) => normalized.includes(normalizeKeyword(alias)))
-  );
-  return matchedGroup ? matchedGroup.map(normalizeKeyword) : [normalized];
-}
+export const travelRoomKeywordTerms = sharedTravelRoomKeywordTerms;
 
-function travelRateText(rate: TravelRate): string[] {
-  return [rate.roomName, rate.roomNameCn, rate.ratePlanName]
-    .map(normalizeKeyword)
-    .filter(Boolean);
-}
+const travelRateMealAmount = (rate: TravelRate): number | null =>
+  travelRateBreakfastCount(rate);
 
-function travelRateMatchesKeyword(rate: TravelRate, terms: string[]): boolean {
-  if (!terms.length) return true;
-  const text = travelRateText(rate);
-  return terms.some((term) => text.some((value) => travelValueMatchesTerm(value, term)));
-}
+const cancellationSort = (value: TravelCancellationClass): number => {
+  if (value === 'non_refundable') return 0;
+  if (value === 'free_cancel') return 1;
+  if (value === 'conditional') return 2;
+  return 3;
+};
 
-const ASCII_TERM = /^[a-z0-9 ]+$/;
+const decorateRate = (rate: TravelRate): SummarizedTravelRate => ({
+  ...rate,
+  bedClass: travelRateBedClass(rate),
+  breakfastCount: travelRateMealAmount(rate),
+  cancellationClass: travelRateCancellationClass(rate),
+});
 
-function travelValueMatchesTerm(value: string, term: string): boolean {
-  if (!ASCII_TERM.test(term)) return value.includes(term);
-  const pattern = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?:^|[^a-z0-9])${pattern}(?=$|[^a-z0-9])`).test(value);
-}
-
-function travelRateMealAmount(rate: TravelRate): number | null {
-  return typeof rate.mealAmount === 'number' && Number.isFinite(rate.mealAmount)
-    ? rate.mealAmount
-    : null;
-}
-
-function travelRateIsNonRefundable(rate: TravelRate): boolean {
-  return String(rate.cancellationPolicy ?? '').includes('不可');
-}
-
-function summarizeRoomRates(rates: TravelRate[]): TravelRate[] {
-  const rooms = new Map<string, { roomName: string; minPrice: number; variants: Map<string, TravelRate> }>();
+const summarizeRoomRates = (rates: TravelRate[]): SummarizedTravelRate[] => {
+  const rooms = new Map<string, { roomName: string; minPrice: number; variants: Map<string, SummarizedTravelRate> }>();
 
   for (const rate of rates) {
     const roomName = String(rate.roomName ?? '').trim() || '未知房型';
-    const mealAmount = travelRateMealAmount(rate);
-    const mealTier = mealAmount === null ? 'unknown' : String(mealAmount);
-    const cancellationTier = travelRateIsNonRefundable(rate) ? 'non_refundable' : 'refundable';
-    const variantKey = `${mealTier}|${cancellationTier}`;
-    let room = rooms.get(roomName);
+    const roomKey = normalizeTravelRoomText(roomName) || '未知房型';
+    const decorated = decorateRate(rate);
+    const variantKey = travelRateGroupKey(rate);
+    let room = rooms.get(roomKey);
     if (!room) {
       room = { roomName, minPrice: Number.MAX_SAFE_INTEGER, variants: new Map() };
-      rooms.set(roomName, room);
+      rooms.set(roomKey, room);
     }
     const price = Number(rate.amount);
     if (Number.isFinite(price)) room.minPrice = Math.min(room.minPrice, price);
     const current = room.variants.get(variantKey);
     const currentPrice = current ? Number(current.amount) : Number.MAX_SAFE_INTEGER;
     if (!current || (Number.isFinite(price) && price < currentPrice)) {
-      room.variants.set(variantKey, rate);
+      room.variants.set(variantKey, decorated);
     }
   }
 
@@ -92,21 +78,28 @@ function summarizeRoomRates(rates: TravelRate[]): TravelRate[] {
         const rightMeal = travelRateMealAmount(right);
         const mealDelta = (leftMeal ?? Number.MAX_SAFE_INTEGER) - (rightMeal ?? Number.MAX_SAFE_INTEGER);
         if (mealDelta) return mealDelta;
+        const cancellationDelta = cancellationSort(left.cancellationClass) - cancellationSort(right.cancellationClass);
+        if (cancellationDelta) return cancellationDelta;
         return Number(left.amount) - Number(right.amount);
       })
     );
-}
+};
 
 export function summarizeTravelRates(rates: TravelRate[], keyword = '') {
   const rawRates = Array.isArray(rates) ? rates : [];
-  const terms = travelRoomKeywordTerms(keyword);
-  const matchingRates = terms.length ? rawRates.filter((rate) => travelRateMatchesKeyword(rate, terms)) : rawRates;
-  const keywordMatched = terms.length ? matchingRates.length > 0 : undefined;
-  const selectedRates = keywordMatched === false ? rawRates : matchingRates;
+  const rawKeyword = String(keyword || '').trim();
+  const terms = travelRoomKeywordTerms(rawKeyword);
+  const matchedRates = terms.length ? rawRates.filter((rate) => travelRateMatchesKeyword(rate, rawKeyword)) : rawRates;
+  const keywordMatched = terms.length ? matchedRates.length > 0 : undefined;
+  const fallbackUsed = Boolean(terms.length && keywordMatched === false);
+  const selectedRates = keywordMatched === false ? rawRates : matchedRates;
   const groupedRates = summarizeRoomRates(selectedRates);
   const shownRates = groupedRates.slice(0, MAX_TRAVEL_RATE_SUMMARY_ITEMS);
   const roomNames = new Set(
     rawRates.map((rate) => String(rate.roomName ?? '').trim() || '未知房型')
+  );
+  const matchedRoomNames = new Set(
+    selectedRates.map((rate) => String(rate.roomName ?? '').trim() || '未知房型')
   );
   const returnedRoomNames = new Set(
     shownRates.map((rate) => String(rate.roomName ?? '').trim() || '未知房型')
@@ -115,9 +108,13 @@ export function summarizeTravelRates(rates: TravelRate[], keyword = '') {
   return {
     rates: shownRates,
     total_rate_plans: rawRates.length,
+    matched_rate_plans: terms.length ? (keywordMatched ? matchedRates.length : 0) : rawRates.length,
     room_type_count: roomNames.size,
+    matched_room_type_count: terms.length ? (keywordMatched ? matchedRoomNames.size : 0) : roomNames.size,
     returned_room_count: returnedRoomNames.size,
     truncated: groupedRates.length > shownRates.length,
     ...(keywordMatched === undefined ? {} : { keyword_matched: keywordMatched }),
+    fallback_used: fallbackUsed,
+    ...(rawKeyword ? { room_keyword: rawKeyword } : {}),
   };
 }
