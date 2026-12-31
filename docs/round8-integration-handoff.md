@@ -3,7 +3,7 @@
 更新时间：2027-01-01（Asia/Shanghai）。
 
 > **给 GPT/Codex 的提示**
-> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的状态。经负责人授权，本分支已推送并合入 `main`，用于更新 GitHub Pages 前端网站；2027-01-01 已部署线上 `ai-accounting` **v71** 与 `admin-travel-channels` **v10**、应用增量迁移。负责人随后明确“付费和额度不是阻塞项，实现目标优先”，因此内部查询不再要求预存酒店资料/资格/积分代码：FlyBest、LiteAPI、Directrate 已启用并设为默认参与，Directrate 自动解析酒店代码。FlyBest 查价现在按负责人提供的 MUSE 流程实现：SVAMI/MyTour `find_hotel` 查 Sabre 代码（重试、中英文/加城市名变体）→ FlyBest 直达 `sabre_hotel_rates_coded` → 逐条解析权益价/公开价、餐食、取消、税费、佣金；不再使用城市搜索 `sabre_hotel_search`（详见第 10.4 节）。客户视图仍保留 FlyBest 权益资格确认与 Directrate 完全隐藏。**根本的“模型多轮直接调度各渠道 MCP”仍未实现，见第 10.2 节末段。**
+> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的状态。经负责人授权，本分支已推送并合入 `main`，用于更新 GitHub Pages 前端网站；2027-01-01 已部署线上 `ai-accounting` **v73** 与 `admin-travel-channels` **v12**、应用增量迁移。负责人随后明确“付费和额度不是阻塞项，实现目标优先”，因此内部查询不再要求预存酒店资料/资格/积分代码：FlyBest、Directrate 已启用并设为默认参与，Directrate 自动解析酒店代码。FlyBest 查价现在按负责人提供的 MUSE 流程实现：SVAMI/MyTour `find_hotel` 查 Sabre 代码（重试、中英文/加城市名变体）→ FlyBest 直达 `sabre_hotel_rates_coded` → 逐条解析权益价/公开价、餐食、取消、税费、佣金；不再使用城市搜索 `sabre_hotel_search`（详见第 10.4 节）。**LiteAPI / Nuitée 与 Skiplagged 已按负责人要求整体移除**（详见第 10.5 节）。客户视图仍保留 FlyBest 权益资格确认与 Directrate 完全隐藏。**根本的“模型多轮直接调度各渠道 MCP”仍未实现，见第 10.2 节末段。**
 > 工作目录为 `E:\hotelmanage-ui`；`round8-integration` 已合入 `main`，原 `round8-ui` 与 `round8-pricing` 分支保留不动。
 
 ## 1. 集成分支与提交
@@ -12,7 +12,7 @@
 - 合入：`round8-pricing@c662ed4`（含后端实现、分身自审修复 `e07b9e5` 和服务端交接文档）。
 - 合并提交：`6c9123f` `merge: combine round8 backend and UI for integration`（无冲突）。
 - 本集成交接文档与后续协议适配的提交：`fix: integrate round8 UI with updated backend contract`（在 `round8-integration` 上）。
-- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**2027-01-01 已部署线上 `ai-accounting` v71、`admin-travel-channels` v10 并应用增量迁移；11 条既有酒店资料保留，除广州瑰丽权益资格改为 `confirmed` 外其余资格仍为 `unknown`；FlyBest/LiteAPI/Directrate 已启用并设为默认参与，其余渠道行和授权未批量改动。内部查询的资格/代码/资料门槛已按负责人要求移除（详见第 10 节）。当前 `main` 最新代码提交为 `82f232d`（其后仅有本轮文档提交），Pages 已发布最新前端（站点 `app.js` 的 `Last-Modified` 为 2026-12-31 17:58:09 UTC，包含方案名显示和 SVAMI/MyTour 渠道名映射）。**
+- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**2027-01-01 已部署线上 `ai-accounting` v73、`admin-travel-channels` v12 并应用增量迁移；11 条既有酒店资料保留，除广州瑰丽权益资格改为 `confirmed` 外其余资格仍为 `unknown`；当前仅保留 8 个渠道：道旅 RollingGo、Trivago、SVAMI/MyTour、FlyBest、Directrate、携程问道、Kiwi、Viator；LiteAPI / Nuitée 与 Skiplagged 已从渠道目录、适配器、调度、模型工具、管理端和前端移除，生产渠道设置行已删除且 `LITEAPI_API_KEY` secret 已 unset（详见第 10.5 节）。内部查询的资格/代码/资料门槛已按负责人要求移除（详见第 10 节）。当前 `main` 最新代码提交为 `9799d41`（其后仅有本轮文档提交），Pages 已发布最新前端（`round8-quote-model.js` 的 `Last-Modified` 为 2026-12-31 18:10:14 UTC，已移除两个渠道的展示映射）。**
 - `round8-integration` 基于 `round8-ui`，因此包含完整 UI 改动与所有服务端改动；两个原分支没有删除或改写。
 
 ## 2. 合并后补充的后端契约适配
@@ -90,7 +90,7 @@ $env:ROUND8_BRANCH = 'round8-integration'
 
 上线前仍需完成/确认：
 
-1. **渠道配置与真实联调**：生产 `travel_channel_settings` 中 `flybest`、`liteapi`、`directrate` 为 `preference_configured=true, enabled=true, is_default=true`；`rollinggo/trivago/skiplagged/mytour` 未保存偏好、按服务端默认启用/参与；`ctrip` 未启用。广州瑰丽两条重复资料的 `perks_eligibility` 已设为 `confirmed`（依据其 FlyBest 单次试查成功，`eligibility_verified_at=2026-12-31 15:20:27 UTC`），`points_eligibility` 仍为 `unknown`；其余酒店资料资格均为 `unknown`、代码为空。内部查询已不再以这些资格/代码为前置（Directrate 自动解析代码，FlyBest 回退到自身搜索）；客户视图仍保留 FlyBest confirmed 门槛与 Directrate 隐藏。2027-01-01 已用真实浏览器完成广州粤海喜来登与广州瑰丽两条线上实测（详见第 10.3 节）。
+1. **渠道配置与真实联调**：生产 `travel_channel_settings` 中 `flybest`、`directrate` 为 `preference_configured=true, enabled=true, is_default=true`；`rollinggo/trivago/mytour` 未保存偏好、按服务端默认启用/参与；`ctrip` 未启用；`liteapi` 与 `skiplagged` 的渠道设置行已删除。广州瑰丽两条重复资料的 `perks_eligibility` 已设为 `confirmed`（依据其 FlyBest 单次试查成功，`eligibility_verified_at=2026-12-31 15:20:27 UTC`），`points_eligibility` 仍为 `unknown`；其余酒店资料资格均为 `unknown`、代码为空。内部查询已不再以这些资格/代码为前置（Directrate 自动解析代码，FlyBest 走上行 SVAMI 查号）；客户视图仍保留 FlyBest confirmed 门槛与 Directrate 隐藏。2027-01-01 已用真实浏览器完成广州粤海喜来登与广州瑰丽两条线上实测（详见第 10.3 节）。
 2. **真实后端端到端联调**：`ai-accounting` v65 已部署，已用真实账号、真实模型、真实渠道完成上述两条 AI 对话查价实测；`travel_quote` 直连 SSE 在 Edge/Cloudflare 下的缓冲与断开、真实渠道调用次数与费用、真实 OAuth/API Key 的完整验证仍待持续观察。
 3. **生产迁移状态**：`20261231120000_round8_hotel_intelligence.sql` 已于 2027-01-01 应用，生产 `hotel_profiles` 从 12 列增至 21 列，11 条既有资料保留，两个 CHECK 与 `round8_hotel_profile_verification_guard` 触发器存在，迁移历史版本记为 `20261231120000`。新资格/代码字段仍只能由 service-role 管理接口写入，不能由浏览器直写；实际 RLS/角色权限需要在真实账号写入测试中继续观察。
 4. **真实素材**：真实字体、真实酒店/房型图片及其 CSP/授权链接、真实 CDN 失败回退未验证。
@@ -192,11 +192,11 @@ $env:ROUND8_BRANCH = 'round8-integration'
 
 ### 10.2 现在的规则
 
-- **AI 工具**：`compare_travel_hotels` 支持 `hotel_name_en`；内部提示要求能量集团时传 `directrate_chain`，即使使用者没有单独说“积分”；内部回答使用真实渠道名：道旅 RollingGo、Trivago、Skiplagged、LiteAPI / Nuitée、FlyBest、Directrate、携程问道；普通用户仍使用 MD 规定的对客名称。
+- **AI 工具**：`compare_travel_hotels` 支持 `hotel_name_en`；内部提示要求能量集团时传 `directrate_chain`，即使使用者没有单独说“积分”；内部回答使用真实渠道名：道旅 RollingGo、Trivago、FlyBest、Directrate、携程问道；普通用户仍使用 MD 规定的对客名称。
 - **内部渠道门槛**：内部（管理员/有 `travel.raw_price` 的员工）默认查询不再要求 FlyBest 权益资格或 Directrate 积分资格已 pre-confirmed，也不再要求预存 Directrate 酒店代码；只要渠道已启用/可用且管理员设为默认参与，就可调用。`not_applicable` 仍跳过；FlyBest 的儿童/多间房不支持条件仍直接返回缺输入，不减少人数/间数。客户视图仍要求 FlyBest confirmed 且永不调用 Directrate。
 - **Directrate 自动代码解析**：当内部查询选中 Directrate 且模型传了集团（如 `marriott`），适配器先调用 Directrate 的 `hotels` 工具（按酒店英文名/城市），按名称相似度匹配候选的 `hotel_code`，再调用 `award`；无合适候选/多个相近候选时明确返回缺输入，不猜代码。该操作会消耗 Directrate credits（负责人已明确接受）。
 - **FlyBest 身份解析（MUSE 流程）**：先调 SVAMI/MyTour 的 `find_hotel`，`q` 填酒店名（英文名优先，如 “Park Hyatt Kyoto”），从 `gds.sabre`（如 `RW 324222`）拆 `chain_code`/`hotel_code`；断连或空结果重试，并依次尝试英文名、资料别名、中文原名和“名称, 城市”形式，整体最多约 30 秒。**不再调用 FlyBest 城市搜索 `sabre_hotel_search`**（它只返回城市前 40 家，指定酒店常被截断）。实测 SVAMI 对“广州粤海喜来登酒店”的中英文名称/加城市变体都查不到代码，因此按 MUSE 的兜底如实返回“未解析到代码/无法确认 FlyBest 权益价”，不猜代码。
-- **语言与身份**：模型提供 `hotel_name_en` 作为英文/国际名；后端合并资料别名与该名称；资料查询中文城市对英文城市/英文名用已验证名称做兼容；LiteAPI 未给国家时按产品默认市场 CN 传入 `countryCode`。
+- **语言与身份**：模型提供 `hotel_name_en` 作为英文/国际名；后端合并资料别名与该名称；资料查询中文城市对英文城市/英文名用已验证名称做兼容。
 - **早餐/筛选**：FlyBest 文字摘要中的“含双早/含双人早餐”及英文 “breakfast for up to two” 会解析为结构化早餐数 2，参与“双早”筛选；未返回早餐/床型的渠道在对应筛选条件下不展示，并显示筛选说明；页头在筛选时显示“筛选前”，并把有积分的渠道数与现金渠道数分开显示（如“4 家渠道有报价（含积分）”“共 3 家现金渠道 · 5 种房型 · 14 个方案”）。
 - **模型上下文隔离**：`travelToolResultForModel` 除供应商安全字段外还删除 `customer_quotes`；内部 AI 摘要只用内部 rows，避免再次出现“看板显示道旅 RollingGo ¥2,615 券前价、摘要却引用 +7% 对客价 ¥2,798.05”的混用。对外（普通用户/客户视图）仍只拿到对客脱敏数据，不受影响。
 - **展示**：Round 8 看板、失败行、跳过说明和 AI 摘要中的内部渠道名映射为真实品牌；图片/客户安全字段和客户版本的对客名称映射不变。红色脱敏历史显示“历史报价已隐藏”提示，不再画成“当前没有可用且已启用的默认渠道”的空看板。
@@ -204,9 +204,9 @@ $env:ROUND8_BRANCH = 'round8-integration'
 
 ### 10.3 验证与生产状态
 
-- Node 全套：**72/72 通过**（最终日志 `muse-unit-final-6.log`；中途一次并发运行出现过与本次改动无关的 LiteAPI 混合币种断言瞬时失败，单独复跑及最终全量均通过）；`tsconfig.round7.json`、`tsconfig.round6.json` 两套 typecheck 均 exit 0；Round 8 浏览器回归通过（`muse-browser-round8-final.log`）；Round 7 浏览器回归通过（`muse-browser-round7-final.log`）。新增 `tests/round9-flybest-muse-regression.mjs`：MUSE 查号重试/变体、拒绝四季误配、权益价/公开价分类、双早/取消/床型、日本 ÷1.265、8%/9% 佣金、隐藏会员不可订行、客户视图不包装公开价、结构化返回的顾问佣金也被忽略。
-- 生产函数：`ai-accounting` **v71**（2026-12-31 18:00:45 UTC），`admin-travel-channels` **v10**（2026-12-31 17:50:32 UTC）；当前 main 最新代码提交为 `82f232d`（其后仅有本轮文档提交），Pages 已发布最新前端（`app.js` 的 `Last-Modified` 2026-12-31 17:58:09 UTC，`round8-quote-ui.js` 含 `ratePlanName` 显示，`app.js` 含 `SVAMI/MyTour` 映射）。
-- 渠道开关（`travel_channel_settings`）：`flybest`、`liteapi`、`directrate` 为 `preference_configured=true, enabled=true, is_default=true`；`rollinggo/trivago/skiplagged/mytour` 仍未保存偏好，按服务端默认启用/参与；`ctrip` 未启用。
+- Node 全套：**69/69 通过**（渠道清理后最终日志 `remove-channels-unit-final.log`；移除前为 72/72）；`tsconfig.round7.json`、`tsconfig.round6.json` 两套 typecheck 均 exit 0；Round 8 浏览器回归通过（`remove-channels-browser-round8-2.log`）；Round 7 浏览器回归通过（`remove-channels-browser-round7-2.log`）。`tests/round9-flybest-muse-regression.mjs` 已并入全量测试；LiteAPI 的三个专用回归文件随渠道一起删除。
+- 生产函数：`ai-accounting` **v73**（2026-12-31 18:09:45 UTC），`admin-travel-channels` **v12**（2026-12-31 18:09:52 UTC）；当前 main 最新代码提交为 `9799d41`（其后仅有本轮文档提交），Pages 已发布最新前端（`round8-quote-model.js` 的 `Last-Modified` 2026-12-31 18:10:14 UTC，两个渠道的展示映射已移除；`app.js` 仍保留 `SVAMI/MyTour` 映射）。
+- 渠道开关（`travel_channel_settings`）：`flybest`、`directrate` 为 `preference_configured=true, enabled=true, is_default=true`；`rollinggo/trivago/mytour` 仍未保存偏好，按服务端默认启用/参与；`ctrip` 未启用；`liteapi`、`skiplagged` 行已删除，`LITEAPI_API_KEY` 已从生产 secrets unset。
 - 酒店资料：广州瑰丽两条重复资料 `perks_eligibility=confirmed`、`eligibility_verified_at=2026-12-31 15:20:27.393931 UTC`，`points_eligibility=unknown`；其他酒店资格仍为 `unknown`，未批量修改。
 - **真实浏览器实测（Edge，负责人真实账号，北京时间 2027-01-01）**：
   - **01:24（v62 时期，旧前端）广州粤海喜来登**、2027-01-10 至 2027-01-11、1 间 2 成人、未额外提“积分”：模型自动传出 `hotel_name_en="Sheraton Guangzhou Hotel"`、`city="Guangzhou"`、`country="CN"`、`directrate_chain="marriott"`，Directrate 返回 **47,000 分/晚**；当时 FlyBest 仍因 MyTour 无覆盖而失败、Skiplagged 误匹配“中国大酒店”（AI 已识别排除）。
@@ -234,6 +234,20 @@ $env:ROUND8_BRANCH = 'round8-integration'
    - 餐食：从 `meal Breakfast` 与权益原文识别早餐人数；`INCLUDES BREAKFAST FOR UP TO TWO REGISTERED GUESTS`、`DAILY FULL ENGLISH BREAKFAST FOR TWO` 等解析为双早，`meal Breakfast` 但没有人数时只写“含早餐”，不硬算双早。
    - 佣金：**不引用 FlyBest 返回的供应商佣金字段（文本和结构化 JSON 都忽略）**。游虾预计佣金由服务端按税前基础房费重算：担保/未全款默认 8%；供应商原文 `charge_at_booking` 金额等于含税总价（预订时付清全款）时 9%。税前基数：日本按含税总价 ÷ 1.265；其他地区优先用 `tax breakdown` 的税费与 `(already in the total … fees)` 的服务费从总价中拆出；缺税费构成时不出金额，只显示“按税前房费 × 8%/9% 预估，待核税前房费”，不用含税总价直接乘。订单草稿/文字摘要路径同步支持“全款 9%”。
 4. **兜底**：SVAMI 查不到代码时返回 `not_found` 并说明已重试、已尝试中英文/加城市名，**不调用城市搜索、不猜代码、不拿别的酒店代替**；FlyBest 返回 0 条、只有会员专属行或全部不可订时如实说明。没有 `[N] 计划名` 块的纯文字返回仍保留 `reference_text` 兜底，不硬猜结构化价格。只有公开价时内部仍展示为公开价，模型被明确要求写“无权益价/仅公开价”；客户视图的 FlyBest 只允许 `price_kind=perks` 的权益价进入，公开价不会被包装成“高端权益价”。
+
+### 10.5 渠道清理：移除 LiteAPI / Nuitée 与 Skiplagged（2027-01-01，第四轮）
+
+负责人明确这两个接口“没什么意义”：查不到最便宜的价格，又经常受沙盒环境限制，要求全部清理掉。本轮执行了完整的渠道移除，而不是只关开关或隐藏按钮：
+
+- 渠道目录：从 `travel-channels.ts` 删除 `liteapi`、`skiplagged` 两个定义，并删除 LiteAPI 沙盒状态判断；生产 `/admin-travel-channels` 列表现在返回 **8 个渠道**（道旅 RollingGo、Trivago、SVAMI/MyTour、FlyBest、Directrate、携程问道、Kiwi、Viator）。
+- 服务端适配器：删除 `queryLiteApiHotel` 及全部 LiteAPI 金额/净价/多房/取消阶梯解析；删除 `querySkiplaggedHotel`、`querySkiplaggedFlights` 及 Skiplagged 机票/酒店解析。`travel-keyed-providers.ts`、`travel-keyless-providers.ts` 共减少约 800 行。
+- 调度与定价：从 `travel-pricing.ts` 删除 LiteAPI 净价加价规则、Skiplagged 酒店/机票零加价规则及对客名称；从 `travel-comparison.ts` 删除渠道别名、酒店/机票适配分支；未知/已移除渠道现在按未知渠道拒绝，不再被选中或回退到其他供应商。
+- 模型工具：`compare_travel_hotels` 与 `search_travel_flights` 的 enum、提示词、内部真实渠道名列表全部移除这两个渠道；页面提示不再显示它们。
+- 管理端与前端：管理员试查样例、渠道连接测试映射、`round8-quote-model.js` / `app.js` / `travel-channels.js` 中的展示和名称映射已删除；客户品牌黑名单仍保留旧名称，仅用于清洗历史文本和防止模型幻觉回显，不构成可调用渠道。
+- 生产数据：删除 `travel_channel_settings` 中的 `liteapi`、`skiplagged` 两行（脚本 `E:\hotelmanage-round7-evidence\round8\remove-channels-settings.sql`，日志 `remove-channels-settings.log`）；从 Supabase production secrets 移除未再使用的 `LITEAPI_API_KEY`（日志 `remove-channels-secret.log`）。
+- 测试与文档：删除三个 LiteAPI 专用回归文件；其余回归中移除 LiteAPI/Skiplagged 用例，缓存/流式用例改用保留的 Trivago/FlyBest，频道选择断言改为只包含保留渠道；README 与相关交接单更新。旧 Round6/7/8 静态夹具和历史文档仍保留这两个名称的历史样例，用于历史脱敏回归和审计，不参与线上查询，也不会出现在渠道目录、模型工具枚举或新渠道管理中。
+- 提交：`9799d41` `refactor: remove LiteAPI/Nuitée and Skiplagged channels`（31 个文件，删除约 2,865 行）。
+- 验证：Node 全套 **69/69 通过**（`remove-channels-unit-final.log`），两套 typecheck exit 0；Round 8 浏览器回归通过（`remove-channels-browser-round8-2.log`）；Round 7 浏览器回归通过（`remove-channels-browser-round7-2.log`）。生产 `ai-accounting` v73、`admin-travel-channels` v12；Pages 已发布无这两个渠道的前端。
 
 ## 11. 相关文档
 
