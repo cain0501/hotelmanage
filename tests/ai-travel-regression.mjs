@@ -31,8 +31,8 @@ assert.match(source, /const travelResults: Record<string, unknown>\[\] = \[\]/, 
 assert.match(source, /if \(toolResult\.travel_reference\) travelResults\.push/, 'travel tool results must be exposed to the client');
 assert.match(source, /travel_results: travelResults/, 'the final chat payload must include structured travel cards');
 assert.match(source, /if \(!result\.ok\) throw new Error/, 'failed supplier queries must not be passed off as real results');
-assert.match(source, /price_note: '以上为当前账号可见的奢隐实时搜索参考价/, 'search results must carry a reference-price disclaimer');
-assert.match(source, /price_note: 'average_price 是当前账号可见的每间夜含税参考均价参考值/, 'room-rate results must carry a reference-price disclaimer');
+assert.match(source, /'以上为当前账号可见的奢隐实时搜索参考价/, 'search results must carry a reference-price disclaimer');
+assert.match(source, /'average_price 是当前账号可见的每间夜含税参考均价参考值/, 'room-rate results must carry a reference-price disclaimer');
 assert.match(source, /来源为奢隐、查询时间、价格为参考价/, 'assistant prompt must require source, time and reference-price disclosure');
 assert.doesNotMatch(source, /道旅|RollingGo/, 'AI prompts and tool results must not expose the upstream brand');
 assert.doesNotMatch(source, /provider: result\.provider/, 'supplier provider identifiers must not be exposed to the model');
@@ -57,11 +57,13 @@ assert.match(source, /room_keyword_filter: String\(args\.room_keyword \|\| ''\)\
 assert.match(source, /不要因为某房型不在结果中就断言酒店没有该房型/, 'the tool contract must prevent false absence claims');
 assert.match(source, /同时比较无早与含早时不要传 meal_type/, 'the travel prompt must explain multi-meal comparison');
 assert.match(source, /required_feature: TRAVEL_RAW_PRICE_FEATURE/, 'travel pricing must check the per-account raw-price permission');
-assert.match(source, /const customerTravelView = !canViewRawTravelPrice;/, 'missing raw-price permission must select the customer view');
+assert.match(source, /const customerTravelView = canViewRawTravelPrice !== true;/, 'only an explicit true raw-price permission may select the internal view');
 assert.match(source, /chatPrompt\(today, route, customerTravelView\)/, 'the prompt must know whether the request uses the customer view');
-assert.match(source, /\{ conversationId, userId: user\.id, customerTravelView, writeBlocked: route\.writeBlocked, adminClient \}/, 'travel tool execution must receive the customer-view flag, read-only decision and service-role channel context');
+assert.match(source, /travelRuntime: travelAvailability\.runtime/, 'travel tool execution must receive the per-request channel runtime');
+assert.match(source, /travelAccess: travelAvailability/, 'travel tool execution must receive the dynamic channel gate');
 assert.match(source, /\?\s*\(result\.data \|\| \[\]\)\.map\(applyCustomerTravelHotel\)/, 'customer hotel search results must be repriced before leaving the server');
-assert.match(source, /const rates = customerTravelView \? rawRates\.map\(applyCustomerTravelRate\) : rawRates;/, 'customer room rates must be repriced before grouping and model exposure');
+assert.match(source, /const customerTotalByRate = new Map<object, number>\(\)/, 'room-rate totals must be repriced once at the server boundary');
+assert.match(source, /customer_total_price: customerTotal/, 'room-rate results must expose the server-derived customer total');
 assert.match(source, /customer_pricing: customerTravelView/, 'travel results must record the pricing view for permission-aware history');
 assert.match(source, /booking_disabled: customerTravelView/, 'travel results must tell the card UI when booking is disabled');
 assert.match(source, /联系奢隐专员预定/, 'customer cards and prompts must use the contact label instead of a booking link');
@@ -71,7 +73,8 @@ assert.match(source, /name: 'compare_travel_hotels'/, 'multi-source hotel compar
 assert.match(source, /name: 'search_travel_flights'/, 'read-only flight search tool must be present');
 assert.match(source, /name: 'search_travel_activities'/, 'read-only activity search tool must be present');
 assert.match(source, /runTravelHotelComparison\(buildHotelComparisonRequest\(args\)/, 'the AI handler must call the unified hotel comparison service');
-assert.match(source, /loadTravelComparisonRuntime\(executionContext\.adminClient\)/, 'runtime channel preferences must be loaded through the service-role client');
+assert.match(source, /loadTravelComparisonRuntime\(adminClient, undefined, \{ userId \}\)/, 'runtime channel preferences must be loaded through the service-role client');
 assert.match(source, /recordTravelChannelObservations\(executionContext\.adminClient, observations\)/, 'actual query telemetry must be written by the server');
+assert.match(source, /customerTravelView \? travelComparisonCustomerBaseRules : travelComparisonBaseRules/, 'customer prompts must not receive internal price-basis, commission or points-valuation rules');
 
 console.log('AI travel contract tests passed');

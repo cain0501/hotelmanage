@@ -342,7 +342,8 @@ function makeFakeFetch({ mode = 'json', failInitialAuth = false, expireFirstSess
   });
   const result = await provider.searchHotels({ destination: '杭州', checkIn: '2027-01-10', checkOut: '2027-01-12' });
   assert.equal(result.ok, false);
-  assert.match(result.warning || '', /HTTP 401/);
+  assert.match(result.warning || '', /查询未能完成|授权暂不可用/, 'provider failures must be a safe hint, not the supplier HTTP body');
+  assert.doesNotMatch(result.warning || '', /unauthorized|HTTP 401|invalid/i, 'supplier error text and status details must not be echoed');
   assert.doesNotMatch(result.warning || '', /test-secret-key/);
 }
 

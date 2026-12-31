@@ -23,7 +23,9 @@ registerHooks({
 const env = {
   SUPABASE_URL: 'http://supabase.round6.test',
   SUPABASE_ANON_KEY: 'test-anon-key',
-  SUPABASE_SERVICE_ROLE_KEY: '',
+  // The real handler now reads admin travel-channel preferences with the
+  // service-role client. The stub client serves the same in-memory tables.
+  SUPABASE_SERVICE_ROLE_KEY: 'test-service-role-key',
   AI_API_KEY: 'test-model-key',
   AI_MODEL: 'controlled-model',
   AI_ALLOWED_HOSTS: 'api.openai.com',
@@ -207,6 +209,9 @@ globalThis.fetch = async (input, options = {}) => {
     if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 });
     if (payload.method === 'tools/call') {
       assert.equal(payload.params?.name, 'getHotelDetail', 'the rate lookup must use the real getHotelDetail MCP tool');
+      if (currentRun.mcpError) {
+        return jsonResponse({ jsonrpc: '2.0', id: payload.id, result: { isError: true, content: [{ type: 'text', text: currentRun.mcpError }] } });
+      }
       return jsonResponse({ jsonrpc: '2.0', id: payload.id, result: { structuredContent: mcpFixture } });
     }
     throw new Error(`Unexpected MCP method: ${payload.method}`);
@@ -214,10 +219,10 @@ globalThis.fetch = async (input, options = {}) => {
   throw new Error(`Unexpected network call in round-6 handler regression: ${url}`);
 };
 
-async function runScenario({ state, body, toolCalls = [], finalFromTools, finalAnswer, materialFallbackDraft = null }) {
+async function runScenario({ state, body, toolCalls = [], finalFromTools, finalAnswer, materialFallbackDraft = null, mcpError = null }) {
   state.modelRequests = []; state.mcpCalls = [];
   globalThis.__round6CreateSupabaseClient = () => makeClient(state);
-  currentRun = { state, toolCalls, finalFromTools, finalAnswer, materialFallbackDraft };
+  currentRun = { state, toolCalls, finalFromTools, finalAnswer, materialFallbackDraft, mcpError };
   const response = await handler(new Request('http://localhost/functions/v1/ai-accounting', {
     method: 'POST', headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }));
@@ -824,6 +829,47 @@ for (const prefix of ['新增前先查重，不要录入', '这单录过吗']) {
   }
   assert.deepEqual(failures, [], failures.join('\n'));
   console.log('Recheck-5: empty field lines no longer consume the next instruction; 27 phrasings with LF/CRLF, Chinese/ASCII colons, other empty fields, both model behaviours, field-value control, allowed new-order controls and active-draft supplement all pass');
+}
+
+// P0 rework: a supplier that echoes synthetic credentials in an MCP error
+// must not leak them to the browser, the model, or persisted tool records.
+{
+  const syntheticSecrets = [
+    'Bearer sand_shadow_api_key_1234567890',
+    'refresh_secret_abcdefghijklmnopqrstuvwxyz',
+    'code_secret_ABCDEF123456',
+    'verifier_secret_0987654321ABCDEF',
+  ];
+  const state = baseState();
+  const result = await runScenario({
+    state,
+    body: baseBody('查一下示例酒店 2027-03-11 的房型价格，1 间，2 位成人', null),
+    toolCalls: [{
+      name: 'get_travel_hotel_rates',
+      arguments: { hotel_id: '900001', check_in: '2027-03-11', check_out: '2027-03-12', rooms: 1, guests: 2 },
+    }],
+    mcpError: `supplier echo: ${syntheticSecrets.join(' ; ')} ; nested {"error":{"description":"${syntheticSecrets[0]}"}}`,
+    finalAnswer: '查询未完成，请稍后再试。',
+  });
+  const browserPayload = JSON.stringify(result.body);
+  const modelInput = JSON.stringify(state.modelRequests);
+  const persistedWrites = JSON.stringify(state.writes);
+  for (const secret of syntheticSecrets) {
+    assert.equal(browserPayload.includes(secret), false, `browser response leaked synthetic credential: ${secret}`);
+    assert.equal(modelInput.includes(secret), false, `model input leaked synthetic credential: ${secret}`);
+    assert.equal(persistedWrites.includes(secret), false, `tool/run record leaked synthetic credential: ${secret}`);
+  }
+  assert.equal(browserPayload.includes('sand_shadow_api_key'), false);
+  assert.equal(modelInput.includes('sand_shadow_api_key'), false);
+  assert.equal(persistedWrites.includes('sand_shadow_api_key'), false);
+  const toolRecord = state.writes.find(write => write.table === 'assistant_tool_calls' && write.operation === 'insert');
+  assert.ok(toolRecord, 'the travel tool call must still be recorded as a redacted summary');
+  assert.equal(toolRecord.payload.result.travel_reference.redacted, true);
+  assert.match(toolRecord.payload.error_message, /请按当前权限重新查询/);
+  assert.equal(toolRecord.payload.result.travel_reference.note.includes('请按当前权限重新查询'), true);
+  assert.ok(result.body.tool_calls.some(call => call.name === 'get_travel_hotel_rates' && call.status === 'failed'));
+  const modelToolMessage = state.modelRequests.at(-1).messages.find(message => message.role === 'tool');
+  assert.ok(modelToolMessage && JSON.parse(modelToolMessage.content).error, 'the model must receive only a safe error hint');
 }
 
 assert.equal(cases.length, 6);

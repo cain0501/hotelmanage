@@ -4,15 +4,43 @@
  * never follows instructions embedded in tool results.
  */
 import type { McpToolCallResult } from './mcp-http-client.ts';
+import { TravelProviderError } from './travel-errors.ts';
 
 export type AdapterStatus = 'ok' | 'not_found' | 'needs_input' | 'error';
 export type TravelOfferPriceKind = 'cash' | 'points' | 'perks' | 'reference_text';
+export type TravelOfferPriceBasis =
+  | 'channel_reference'
+  | 'public_price'
+  | 'net_estimate'
+  | 'perks_rate'
+  | 'points_award'
+  | 'natural_language_reference'
+  | 'identity_only'
+  | 'unavailable'
+  | 'unknown';
 
 export type TravelOffer = {
   priceKind: TravelOfferPriceKind;
   currency?: string;
   pricePerNight?: number;
   totalPrice?: number;
+  /** The supplier total is derived (nightly × nights), not a supplier-stated consecutive total. */
+  totalIsEstimate?: boolean;
+  priceBasis?: TravelOfferPriceBasis;
+  /** Explicit internal commission information. Unknown must never become zero. */
+  commissionKnown?: boolean;
+  commissionAmount?: number;
+  commissionCurrency?: string;
+  commissionRatePercent?: number;
+  commissionBasis?: string;
+  /** LiteAPI-style gross/commission/net breakdown. */
+  grossTotalPrice?: number;
+  netTotalPrice?: number;
+  netKnown?: boolean;
+  /** Safe structured perks only (never commission or cancellation text). */
+  perks?: string[];
+  cancelDeadline?: string;
+  cancelPenalty?: string;
   /** null explicitly means the source did not state the tax basis. */
   taxIncluded?: boolean | null;
   roomName?: string;
@@ -47,6 +75,8 @@ export type AdapterResult<T = TravelOffer> = {
   status: AdapterStatus;
   offers: T[];
   message?: string;
+  /** Safe diagnostic code only; never supplier message text. */
+  errorCode?: string;
   retrievedAt: string;
   latencyMs: number;
   metadata?: Record<string, unknown>;
@@ -234,42 +264,55 @@ export function extractMcpJson(result: McpToolCallResult, label = '奢隐查询'
     .map(item => String(item.text))
     .filter(Boolean);
   if (result.isError) {
-    throw new Error(`${label}工具返回错误：${cleanSupplierText(textContent.join(' '), 300) || '供应商未提供原因'}`);
+    throw new TravelProviderError('TOOL_ERROR', `${label}工具返回错误`);
   }
   if (result.structuredContent !== undefined && result.structuredContent !== null) return result.structuredContent;
   for (const item of textContent) {
     const parsed = parseJsonText(item);
     if (parsed !== undefined) return parsed;
   }
-  throw new Error(`${label}没有返回结构化结果`);
+  throw new TravelProviderError('INVALID_RESPONSE', `${label}没有返回结构化结果`);
 }
 
 export function assertBusinessSuccess(payload: unknown, label = '奢隐查询'): unknown {
   if (isRecord(payload)) {
-    if (payload.success === false) throw new Error(asString(payload.message) || `${label}返回业务失败`);
-    if (typeof payload.error === 'string' && payload.error.trim()) throw new Error(`${label}返回错误：${payload.error.trim().slice(0, 200)}`);
-    if (isRecord(payload.error)) {
-      const message = asString(payload.error.message) || asString(payload.error.description);
-      if (message) throw new Error(`${label}返回错误：${message.slice(0, 200)}`);
-    }
+    if (payload.success === false) throw new TravelProviderError('BUSINESS_ERROR', `${label}返回业务失败`);
+    if (typeof payload.error === 'string' && payload.error.trim()) throw new TravelProviderError('BUSINESS_ERROR', `${label}返回错误`);
+    if (isRecord(payload.error)) throw new TravelProviderError('BUSINESS_ERROR', `${label}返回错误`);
   }
   return payload;
 }
 
 function normalizeHotelName(value: string): string {
   return value.normalize('NFKC').toLowerCase()
-    .replace(/[\s\-_·•.,，。()（）[\]【】'"/\\]/g, '')
-    .replace(/(the|hotel|resort|by|and|與|与|酒店|大酒店|宾馆|饭店|度假村)/g, '');
+    .replace(/[\s\-_·•.,，。()（）[\]【】'"/\\]/g, '');
 }
 
-/** Conservative name matching: exact normalized match, containment, or token overlap. */
+export function hotelPropertyTypes(value: string): Set<string> {
+  const text = value.normalize('NFKC').toLowerCase();
+  const types = new Set<string>();
+  if (/酒店|饭店|宾馆|旅馆|\bhotel\b|\binn\b|\bhostel\b/.test(text)) types.add('hotel');
+  if (/府邸|公寓|公馆|\bresidence\b|\bresidences\b|\bapartment\b|\bapartments\b|\bmansion\b/.test(text)) types.add('residence');
+  if (/度假村|\bresort\b/.test(text)) types.add('resort');
+  if (/别墅|\bvilla\b/.test(text)) types.add('villa');
+  return types;
+}
+
+/**
+ * Conservative hotel-name matching. Unlike the previous implementation this
+ * keeps semantic property-type words (hotel / residence / resort / villa).
+ * "广州瑰丽府邸" and "广州瑰丽酒店" therefore never match.
+ */
 export function hotelNameMatchScore(query: string, candidate: string): number {
   const q = normalizeHotelName(query);
   const c = normalizeHotelName(candidate);
   if (!q || !c) return 0;
+  const qTypes = hotelPropertyTypes(query);
+  const cTypes = hotelPropertyTypes(candidate);
+  if (qTypes.size && cTypes.size && !Array.from(qTypes).some(type => cTypes.has(type))) return 0;
   if (q === c) return 1;
   if (q.length >= 4 && (c.includes(q) || q.includes(c))) return 0.92;
-  const qTokens = query.normalize('NFKC').toLowerCase().split(/[\s\-_/·,，、]+/).filter(token => token.length >= 2);
+  const qTokens = query.normalize('NFKC').toLowerCase().split(/[\s\-_/·,，、()（）]+/).filter(token => token.length >= 2);
   const cText = candidate.normalize('NFKC').toLowerCase();
   if (qTokens.length >= 2) {
     const hit = qTokens.filter(token => cText.includes(token)).length;
@@ -277,6 +320,69 @@ export function hotelNameMatchScore(query: string, candidate: string): number {
     if (score >= 0.6) return 0.75 + Math.min(0.15, score * 0.15);
   }
   return 0;
+}
+
+export function cityNamesCompatible(queryCity: string | undefined, candidateCity: string | undefined): boolean {
+  const q = asString(queryCity)?.normalize('NFKC').toLowerCase().replace(/[\s,，]+/g, '') || '';
+  const c = asString(candidateCity)?.normalize('NFKC').toLowerCase().replace(/[\s,，]+/g, '') || '';
+  if (!q || !c) return true;
+  return q === c || q.includes(c) || c.includes(q);
+}
+
+export type HotelMatchDecision<T> =
+  | { status: 'matched'; item: T; score: number; cityVerified: boolean }
+  | { status: 'ambiguous'; candidates: T[]; score: number }
+  | { status: 'none' };
+
+/**
+ * Pick a single hotel identity or refuse. A single returned result is not
+ * trusted without a verified name (and city when both sides provide it).
+ * Multiple equally good candidates require manual confirmation.
+ */
+export function decideHotelMatch<T>(
+  items: T[],
+  query: string,
+  options: {
+    city?: string;
+    nameOf: (item: T) => string | undefined;
+    cityOf?: (item: T) => string | undefined;
+    idOf?: (item: T) => string | undefined;
+    confirmedProviderId?: string;
+    minimumScore?: number;
+  },
+): HotelMatchDecision<T> {
+  if (!Array.isArray(items) || !items.length) return { status: 'none' };
+  const minimum = options.minimumScore ?? 0.9;
+  const confirmedId = asString(options.confirmedProviderId);
+  if (confirmedId && options.idOf) {
+    const confirmed = items.filter(item => asString(options.idOf!(item)) === confirmedId);
+    if (confirmed.length === 1) {
+      const candidateCity = options.cityOf ? options.cityOf(confirmed[0]) : undefined;
+      if (cityNamesCompatible(options.city, candidateCity)) {
+        return { status: 'matched', item: confirmed[0], score: 1, cityVerified: Boolean(asString(candidateCity)) };
+      }
+    }
+  }
+  const scored: Array<{ item: T; score: number; cityVerified: boolean }> = [];
+  for (const item of items) {
+    const name = options.nameOf(item) || '';
+    const score = hotelNameMatchScore(query, name);
+    if (score < minimum) continue;
+    const candidateCity = options.cityOf ? options.cityOf(item) : undefined;
+    if (asString(options.city) && asString(candidateCity) && !cityNamesCompatible(options.city, candidateCity)) continue;
+    // City absent from a supplier result is not proof of a match. Accept that
+    // only when the complete normalized name is identical.
+    if (asString(options.city) && !asString(candidateCity) && score < 0.99) continue;
+    scored.push({ item, score, cityVerified: Boolean(asString(options.city) && asString(candidateCity)) });
+  }
+  if (!scored.length) return { status: 'none' };
+  scored.sort((a, b) => b.score - a.score);
+  const best = scored[0];
+  const second = scored[1];
+  if (second && Math.abs(best.score - second.score) < 0.05) {
+    return { status: 'ambiguous', candidates: scored.map(entry => entry.item), score: best.score };
+  }
+  return { status: 'matched', item: best.item, score: best.score, cityVerified: best.cityVerified };
 }
 
 export function pickBestHotelMatch<T>(items: T[], query: string, nameOf: (item: T) => string | undefined): { item: T; score: number } | null {
@@ -305,12 +411,13 @@ export function normalizeBedLabel(value: unknown): string | undefined {
   return cleanSupplierText(value, 100);
 }
 
-export function failureResult<T>(channelId: string, startedAt: number, message: string, metadata?: Record<string, unknown>): AdapterResult<T> {
+export function failureResult<T>(channelId: string, startedAt: number, message: string, metadata?: Record<string, unknown>, errorCode?: string): AdapterResult<T> {
   return {
     channelId,
     status: 'error',
     offers: [],
     message: message.slice(0, 400),
+    ...(errorCode ? { errorCode: String(errorCode).slice(0, 40) } : {}),
     retrievedAt: new Date().toISOString(),
     latencyMs: elapsed(startedAt),
     ...(metadata ? { metadata } : {}),

@@ -108,7 +108,7 @@ assert.match(appSource, /plan\.price_nature!=='channel_cost_reference'\|\|plan\.
 assert.match(appSource, /plan\.inventory_status==='known'&&Number\.isInteger\(plan\.inventory_remaining\)/, 'inventory must require an explicit known count');
 assert.match(appSource, /item\?\.customer_pricing!==true/, 'legacy messages without the customer-pricing marker must be treated as raw history');
 assert.match(appSource, /assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\);/, 'hidden travel history must not render, while loaded older messages remain reviewable');
-assert.match(appSource, /visibleHistory=assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\)/, 'hidden travel history must not be sent back to the model');
+assert.match(appSource, /visibleHistory=assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)&&!assistantMessageMetadata\(message\)\.travel_results\)/, 'all travel-price history must be excluded from model input and rolling summaries');
 assert.match(appSource, /if\(previousFeatures!==\[\.\.\.currentFeatures\]\.sort\(\)\.join\('\|'\)\|\|quoteChanged\)renderAssistantConversation\(\)/, 'a permission change must re-render history visibility and quote permissions');
 assert.match(appSource, /function reconcileTravelQuotePermissions\(\)/, 'permission changes must reconcile selected travel plans');
 assert.match(appSource, /travelPlanRequiresRawPermission\(plan\)&&!canFeature\('travel\.raw_price'\)/, 'draft creation must re-check current raw-price permission');
@@ -137,7 +137,7 @@ assert.equal(rawHidden(legacyRawMessage), false, 'accounts with raw-price permis
 assert.equal(rawHidden(rawPricedMessage), false, 'accounts with raw-price permission keep raw travel messages');
 
 const indexHtml = await readFile(resolve(root, 'public/index.html'), 'utf8');
-assert.match(indexHtml, /app\.js\?v=20261231-136/, 'the new customer UI must load a fresh client bundle');
+assert.match(indexHtml, /app\.js\?v=20261231-138/, 'the new customer UI must load a fresh client bundle');
 const duskCss = await readFile(resolve(root, 'public/dusk.css'), 'utf8');
 assert.match(duskCss, /\.travel-book-btn\.is-disabled/, 'the disabled customer control needs a non-clickable visual state');
 

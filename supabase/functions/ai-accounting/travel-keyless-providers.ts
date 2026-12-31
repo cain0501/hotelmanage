@@ -33,6 +33,7 @@ import type {
   HotelIdentityMatch,
   TravelOffer,
 } from './travel-adapter-common.ts';
+import { safeTravelDiagnostic, safeTravelHint, TravelProviderError } from './travel-errors.ts';
 
 const TRIVAGO_URL = 'https://mcp.trivago.com/mcp';
 const SKIPLAGGED_URL = 'https://mcp.skiplagged.com/mcp';
@@ -114,6 +115,8 @@ function offerFromTrivagoDeal(deal: Record<string, unknown>, accommodation: Reco
     currency,
     pricePerNight,
     totalPrice: stay.amount ?? Math.round(pricePerNight * nights * 100) / 100,
+    totalIsEstimate: stay.amount === undefined,
+    priceBasis: 'public_price',
     taxIncluded: null,
     roomName: undefined,
     mealPlan,
@@ -145,8 +148,12 @@ export async function queryTrivagoHotel(
   const nights = nightsBetween(input.checkIn, input.checkOut)!;
   try {
     const client = clientFor(TRIVAGO_URL, options.fetchImpl, options.timeoutMs ?? 25000);
-    const rooms = clampInt(input.rooms, 1, 1, 6);
-    const totalAdults = Math.min(16, Math.max(1, clampInt(input.adults, 2, 1, 16) * rooms));
+    const rooms = Math.trunc(Number(input.rooms) || 1);
+    const adultsPerRoom = Math.trunc(Number(input.adults) || 2);
+    if (rooms < 1 || rooms > 6) return needsInputResult('trivago', startedAt, 'Trivago 仅支持 1-6 间房，请调整间数后重试。');
+    if (adultsPerRoom < 1 || adultsPerRoom > 16) return needsInputResult('trivago', startedAt, 'Trivago 每间房仅支持 1-16 位成人，请调整人数后重试。');
+    const totalAdults = adultsPerRoom * rooms;
+    if (totalAdults > 16) return needsInputResult('trivago', startedAt, 'Trivago 一次查询最多支持 16 位成人（间数 × 每间成人），未减少人数或继续查询。');
     const args: Record<string, unknown> = {
       query: input.city && !input.hotelName.toLowerCase().includes(input.city.toLowerCase())
         ? `${input.hotelName}, ${input.city}`
@@ -159,12 +166,14 @@ export async function queryTrivagoHotel(
       currency: String(input.currency || 'CNY').toUpperCase(),
       language: 'ZH_HANS_CN',
     };
-    const childCount = clampInt(input.children, 0, 0, 8);
+    const childCount = Math.trunc(Number(input.children) || 0);
+    if (childCount < 0 || childCount > 8) return needsInputResult('trivago', startedAt, 'Trivago 仅支持 0-8 位儿童，请调整人数后重试。');
     if (childCount > 0) {
-      args.children = childCount;
-      if (Array.isArray(input.childAges) && input.childAges.length === childCount) {
-        args.children_ages = input.childAges.map(age => clampInt(age, 0, 0, 17)).join('-');
+      if (!Array.isArray(input.childAges) || input.childAges.length !== childCount) {
+        return needsInputResult('trivago', startedAt, '携带儿童时必须提供与儿童人数一致的年龄列表。');
       }
+      args.children = childCount;
+      args.children_ages = input.childAges.map(age => Math.trunc(Number(age))).join('-');
     }
     const payload = assertBusinessSuccess(extractMcpJson(
       await client.callTool('trivago-accommodation-search', args),
@@ -198,8 +207,7 @@ export async function queryTrivagoHotel(
     const offers = deals
       .map(deal => offerFromTrivagoDeal(deal, selected!.item, nights, args.currency as string))
       .filter((offer): offer is TravelOffer => offer !== null)
-      .sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity))
-      .slice(0, 5);
+      .sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity));
     return okResult('trivago', startedAt, offers, {
       query: args.query,
       selected_hotel_name: asString(selected.item.accommodation_name),
@@ -209,7 +217,7 @@ export async function queryTrivagoHotel(
       note: 'Trivago 返回广告商展示价；房型、税费与取消条款可能不完整。',
     });
   } catch (error) {
-    return failureResult('trivago', startedAt, `Trivago 查询失败：${cleanSupplierText(error instanceof Error ? error.message : error, 300)}`);
+    return failureResult('trivago', startedAt, safeTravelHint('Trivago', error), undefined, safeTravelDiagnostic(error));
   }
 }
 
@@ -245,10 +253,17 @@ export async function querySkiplaggedHotel(
   try {
     const client = clientFor(SKIPLAGGED_URL, options.fetchImpl, options.timeoutMs ?? 45000);
     const currency = String(input.currency || 'CNY').toUpperCase();
-    const rooms = clampInt(input.rooms, 1, 1, 9);
-    const adultsPerRoom = clampInt(input.adults, 2, 1, 10);
-    const totalAdults = Math.min(10, Math.max(1, adultsPerRoom * rooms));
-    const totalChildren = Math.min(10, clampInt(input.children, 0, 0, 10));
+    const rooms = Math.trunc(Number(input.rooms) || 1);
+    const adultsPerRoom = Math.trunc(Number(input.adults) || 2);
+    if (rooms < 1 || rooms > 9) return needsInputResult('skiplagged', startedAt, 'Skiplagged 仅支持 1-9 间房，请调整间数后重试。');
+    if (adultsPerRoom < 1 || adultsPerRoom > 10) return needsInputResult('skiplagged', startedAt, 'Skiplagged 每间房仅支持 1-10 位成人，请调整人数后重试。');
+    const totalAdults = adultsPerRoom * rooms;
+    if (totalAdults > 10) return needsInputResult('skiplagged', startedAt, 'Skiplagged 一次查询最多支持 10 位成人（间数 × 每间成人），未减少人数或继续查询。');
+    const totalChildren = Math.trunc(Number(input.children) || 0);
+    if (totalChildren < 0 || totalChildren > 10) return needsInputResult('skiplagged', startedAt, 'Skiplagged 仅支持 0-10 位儿童，请调整人数后重试。');
+    if (totalChildren > 0 && (!Array.isArray(input.childAges) || input.childAges.length !== totalChildren)) {
+      return needsInputResult('skiplagged', startedAt, '携带儿童时必须提供与儿童人数一致的年龄列表。');
+    }
     const searchPayload = assertBusinessSuccess(extractMcpJson(await client.callTool('sk_hotels_search', {
       city: input.city,
       checkin: input.checkIn,
@@ -297,7 +312,7 @@ export async function querySkiplaggedHotel(
         }), 'Skiplagged'), 'Skiplagged');
         if (isRecord(detailPayload)) details = detailPayload;
       } catch (error) {
-        detailsSkippedReason = `详情查询失败，退回搜索页起价：${cleanSupplierText(error instanceof Error ? error.message : error, 160)}`;
+        detailsSkippedReason = '详情查询失败，退回搜索页起价';
       }
     } else {
       detailsSkippedReason = '搜索结果 ID 无法安全转换为详情接口要求格式，退回搜索页起价';
@@ -316,6 +331,8 @@ export async function querySkiplaggedHotel(
           currency: currencyCode,
           pricePerNight,
           totalPrice: asNumber(room.totalPriceInDollars) ?? Math.round(pricePerNight * nights * 100) / 100,
+          totalIsEstimate: asNumber(room.totalPriceInDollars) === undefined,
+          priceBasis: 'public_price',
           taxIncluded: null,
           roomName: asString(room.title) || '房型名称未返回',
           bedType: bedTypeFromSkip(room.bedTypes),
@@ -333,8 +350,7 @@ export async function querySkiplaggedHotel(
           rawDetails: { occupancyLimit: asNumber(room.occupancyLimit), taxesAndFees: asNumber(room.taxesAndFeesInDollars) },
         } satisfies TravelOffer;
       }).filter((offer): offer is TravelOffer => offer !== null)
-        .sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity))
-        .slice(0, 8);
+        .sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity));
       if (offers.length) {
         return okResult('skiplagged', startedAt, offers, {
           selected_hotel_name: hotelName,
@@ -360,6 +376,7 @@ export async function querySkiplaggedHotel(
       currency: currencyCode,
       pricePerNight,
       totalPrice: undefined,
+      priceBasis: 'public_price',
       taxIncluded: null,
       roomName: '城市搜索最低价（房型未返回）',
       refundable: null,
@@ -380,7 +397,7 @@ export async function querySkiplaggedHotel(
       note: 'Skiplagged 价格来自近似换算，且本次仅有搜索页起价。',
     });
   } catch (error) {
-    return failureResult('skiplagged', startedAt, `Skiplagged 酒店查询失败：${cleanSupplierText(error instanceof Error ? error.message : error, 300)}`);
+    return failureResult('skiplagged', startedAt, safeTravelHint('Skiplagged', error), undefined, safeTravelDiagnostic(error));
   }
 }
 
@@ -391,6 +408,15 @@ export async function querySkiplaggedFlights(
   const startedAt = nowMs();
   if (!asString(input.origin) || !asString(input.destination) || !asString(input.departureDate)) {
     return needsInputResult('skiplagged', startedAt, '机票查询需要出发地、目的地和出发日期');
+  }
+  if (!Number.isInteger(input.adults) || input.adults < 1 || input.adults > 9) {
+    return needsInputResult('skiplagged', startedAt, 'Skiplagged 机票仅支持 1-9 位成人，请调整人数后重试。');
+  }
+  if ((input.children || 0) < 0 || (input.children || 0) > 8) {
+    return needsInputResult('skiplagged', startedAt, 'Skiplagged 机票仅支持 0-8 位儿童，请调整人数后重试。');
+  }
+  if ((input.infants || 0) < 0 || (input.infants || 0) > 4) {
+    return needsInputResult('skiplagged', startedAt, 'Skiplagged 机票仅支持 0-4 位婴儿，请调整人数后重试。');
   }
   try {
     const client = clientFor(SKIPLAGGED_URL, options.fetchImpl, options.timeoutMs ?? 45000);
@@ -404,9 +430,9 @@ export async function querySkiplaggedFlights(
       limit: clampInt(input.limit, 10, 1, 20),
       sort: 'price',
       currency: String(input.currency || 'CNY').toUpperCase(),
-      adults: clampInt(input.adults, 1, 1, 9),
-      children: clampInt(input.children, 0, 0, 8),
-      infantsLap: clampInt(input.infants, 0, 0, 4),
+      adults: input.adults,
+      children: input.children || 0,
+      infantsLap: input.infants || 0,
       fareClass: cabin,
       includeHiddenCity: false,
       includeVirtualInterlining: false,
@@ -455,7 +481,7 @@ export async function querySkiplaggedFlights(
       note: 'Skiplagged 现金机票；未包含隐藏城市票/虚拟联程，避免航司条款风险。',
     });
   } catch (error) {
-    return failureResult('skiplagged', startedAt, `Skiplagged 机票查询失败：${cleanSupplierText(error instanceof Error ? error.message : error, 300)}`);
+    return failureResult('skiplagged', startedAt, safeTravelHint('Skiplagged', error), undefined, safeTravelDiagnostic(error));
   }
 }
 
@@ -467,6 +493,15 @@ export async function queryKiwiFlights(
   if (!asString(input.origin) || !asString(input.destination) || !/^\d{4}-\d{2}-\d{2}$/.test(String(input.departureDate || ''))) {
     return needsInputResult('kiwi', startedAt, 'Kiwi 机票查询需要出发地、目的地和 YYYY-MM-DD 出发日期');
   }
+  if (!Number.isInteger(input.adults) || input.adults < 1 || input.adults > 9) {
+    return needsInputResult('kiwi', startedAt, 'Kiwi 机票仅支持 1-9 位成人，请调整人数后重试。');
+  }
+  if ((input.children || 0) < 0 || (input.children || 0) > 8) {
+    return needsInputResult('kiwi', startedAt, 'Kiwi 机票仅支持 0-8 位儿童，请调整人数后重试。');
+  }
+  if ((input.infants || 0) < 0 || (input.infants || 0) > 4) {
+    return needsInputResult('kiwi', startedAt, 'Kiwi 机票仅支持 0-4 位婴儿，请调整人数后重试。');
+  }
   const cabinMap: Record<string, string> = { economy: 'M', premium: 'W', premium_economy: 'W', business: 'C', first: 'F' };
   const requestedCabin = String(input.cabinClass || 'economy').toLowerCase();
   try {
@@ -475,9 +510,9 @@ export async function queryKiwiFlights(
       flyFrom: input.origin,
       flyTo: input.destination,
       departureDate: toDdMmYyyy(input.departureDate),
-      adults: clampInt(input.adults, 1, 1, 9),
-      children: clampInt(input.children, 0, 0, 8),
-      infants: clampInt(input.infants, 0, 0, 4),
+      adults: input.adults,
+      children: input.children || 0,
+      infants: input.infants || 0,
       cabinClass: cabinMap[requestedCabin] || 'M',
       currency: String(input.currency || 'CNY').toUpperCase(),
       locale: 'en',
@@ -487,7 +522,7 @@ export async function queryKiwiFlights(
     const raw = assertBusinessSuccess(extractMcpJson(await client.callTool('search-flight', args), 'Kiwi'), 'Kiwi');
     if (!isRecord(raw)) throw new Error('Kiwi 返回格式无法识别');
     const providerError = asString(raw.error);
-    if (providerError) throw new Error(providerError);
+    if (providerError) throw new TravelProviderError('BUSINESS_ERROR', 'Kiwi 返回业务错误');
     const itineraries = Array.isArray(raw.itineraries) ? raw.itineraries.filter(isRecord) : [];
     if (!itineraries.length) return notFoundResult('kiwi', startedAt, 'Kiwi 未返回符合条件的经济舱机票');
     const responseCurrency = asString(raw.currency) || String(args.currency);
@@ -537,7 +572,7 @@ export async function queryKiwiFlights(
       note: 'Kiwi 现金机票；仅使用 search-flight 只读工具，feedback-to-devs 未列入白名单。',
     });
   } catch (error) {
-    return failureResult('kiwi', startedAt, `Kiwi 机票查询失败：${cleanSupplierText(error instanceof Error ? error.message : error, 300)}`);
+    return failureResult('kiwi', startedAt, safeTravelHint('Kiwi', error), undefined, safeTravelDiagnostic(error));
   }
 }
 
@@ -592,7 +627,7 @@ export async function queryViatorActivities(
       note: 'Viator 只返回搜索起价，未调用任何预订/占位工具。',
     });
   } catch (error) {
-    return failureResult('viator', startedAt, `Viator 活动查询失败：${cleanSupplierText(error instanceof Error ? error.message : error, 300)}`);
+    return failureResult('viator', startedAt, safeTravelHint('Viator', error), undefined, safeTravelDiagnostic(error));
   }
 }
 
@@ -640,6 +675,6 @@ export async function findMyTourHotel(
       note: 'SVAMI/MyTour 只做酒店身份和 GDS 代码解析，不返回价格。',
     });
   } catch (error) {
-    return failureResult('mytour', startedAt, `MyTour 酒店身份查询失败：${cleanSupplierText(error instanceof Error ? error.message : error, 300)}`);
+    return failureResult('mytour', startedAt, safeTravelHint('MyTour', error), undefined, safeTravelDiagnostic(error));
   }
 }

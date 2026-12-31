@@ -15,12 +15,12 @@ import type { TravelChannelAdminView, TravelChannelSettingRow } from './travel-c
 import { mergeTravelChannelSettings } from './travel-channel-settings.ts';
 import { loadTravelChannelSettings } from './travel-channel-settings.ts';
 import type { TravelChannelObservation } from './travel-channel-settings.ts';
-import { resolveActiveOAuthToken } from './travel-channel-token-store.ts';
+import { loadStoredOAuthToken, resolveActiveOAuthToken } from './travel-channel-token-store.ts';
 import type { StoredOAuthToken } from './travel-channel-token-store.ts';
-import { customerTravelAmount } from './travel-customer-pricing.ts';
 import {
-  clampInt,
   elapsed,
+  decideHotelMatch,
+  cityNamesCompatible,
   failureResult,
   hotelNameMatchScore,
   isRecord,
@@ -29,7 +29,6 @@ import {
   notFoundResult,
   nowMs,
   okResult,
-  pickBestHotelMatch,
 } from './travel-adapter-common.ts';
 import type {
   ActivityOffer,
@@ -37,6 +36,16 @@ import type {
   FlightItinerary,
   TravelOffer,
 } from './travel-adapter-common.ts';
+import {
+  customerActivityPrice,
+  customerFlightPrice,
+  customerHotelTotal,
+  roundTravelMoney,
+  stayMoneyViews,
+  travelChannelCustomerEligible,
+  travelChannelInternalBasis,
+} from './travel-pricing.ts';
+import { safeTravelDiagnostic, safeTravelHint, TravelProviderError } from './travel-errors.ts';
 import {
   queryKiwiFlights,
   querySkiplaggedFlights,
@@ -66,8 +75,27 @@ export type TravelComparisonContext = {
   fetchImpl?: typeof fetch;
   now?: () => Date;
   customerTravelView?: boolean;
+  /** False when the admin preference table could not be read. Fail closed. */
+  settingsReady?: boolean;
+  settingsError?: string;
+  /** Service-role client used only to refresh an OAuth token when FlyBest is actually selected. */
+  oauthClient?: any;
+  /** Admin diagnostic only: allow sandbox offers to be displayed with an explicit marker. */
+  allowSandboxTest?: boolean;
+  /** Confirmed local hotel profiles (optionally loaded by the caller). */
+  confirmedHotelProfiles?: ConfirmedHotelProfile[];
+  /** MyTour helper is callable only when its own channel preference is enabled. */
+  mytourHelperAvailable?: boolean;
   /** Optional service-role telemetry sink. Failures never affect query results. */
   observe?: (observations: TravelChannelObservation[]) => Promise<void> | void;
+};
+
+export type ConfirmedHotelProfile = {
+  city?: string;
+  hotelName: string;
+  hotelNameEn?: string;
+  providerId?: string;
+  aliases?: string[];
 };
 
 export type HotelComparisonRequest = {
@@ -118,12 +146,19 @@ export type ComparisonOffer = {
   currency?: string;
   price_per_night?: number;
   total_price?: number;
+  price_per_room_per_night?: number;
+  price_all_rooms_per_night?: number;
+  price_basis?: string;
+  total_is_estimate?: boolean;
   tax_included?: boolean | null;
   room_name?: string;
   bed_type?: string;
   meal_plan?: string;
   cancel_policy?: string;
   refundable?: boolean | null;
+  cancel_deadline?: string;
+  cancel_penalty?: string;
+  perks?: string[];
   points_per_night?: number;
   points_total?: number;
   cash_copay?: number;
@@ -137,17 +172,51 @@ export type ComparisonOffer = {
   is_sandbox?: boolean;
   price_note?: string;
   reference_text?: string;
+  commission_known?: boolean;
+  commission_amount?: number;
+  commission_currency?: string;
+  commission_rate_percent?: number;
+  commission_basis?: string;
+  gross_total?: number;
+  net_total?: number;
+  net_known?: boolean;
+  hotel_name?: string;
   is_customer_price?: boolean;
 };
 
 export type HotelComparisonRow = {
-  channel_id: string;
+  /** Internal-only; omitted from customer results. */
+  channel_id?: string;
   channel_label: string;
   status: ComparisonRowStatus;
   message: string;
   retrieved_at: string;
-  latency_ms: number;
+  latency_ms?: number;
+  error_code?: string;
   offers: ComparisonOffer[];
+};
+
+export type CustomerQuotePlan = {
+  hotel_name: string;
+  room_name: string;
+  check_in: string;
+  check_out: string;
+  nights: number;
+  rooms: number;
+  currency: string;
+  average_price: number;
+  customer_total_price: number;
+  customer_average_price: number;
+  meal_plan: string;
+  cancel_policy: string;
+  retrieved_at: string;
+  inventory_status: 'known' | 'unknown';
+  inventory_remaining: number | null;
+  is_on_request: boolean | null;
+  price_nature: 'customer_reference';
+  cost_basis_available: false;
+  price_locked: true;
+  channel_label: string;
 };
 
 export type HotelComparisonResult = {
@@ -164,8 +233,8 @@ export type HotelComparisonResult = {
     children: number;
     child_ages: number[];
     currency: string;
-    channels_mode: 'default' | 'requested' | 'all';
-    requested_channels: string[];
+    channels_mode?: 'default' | 'requested' | 'all';
+    requested_channels?: string[];
     room_keyword: string | null;
   };
   retrieved_at: string;
@@ -174,11 +243,14 @@ export type HotelComparisonResult = {
     basis: string;
     currency: string;
     lowest_price_per_night: number;
+    lowest_total_price?: number;
     offers: Array<{
-      channel_id: string;
+      channel_id?: string;
       channel_label: string;
       price_per_night: number;
       total_price?: number;
+      price_per_room_per_night?: number;
+      price_all_rooms_per_night?: number;
       room_name?: string;
       bed_type?: string;
       meal_plan?: string;
@@ -186,17 +258,20 @@ export type HotelComparisonResult = {
     }>;
   }>;
   customer_pricing: boolean;
+  customer_sanitized?: boolean;
+  customer_quotes?: CustomerQuotePlan[];
   read_only: true;
   notes: string[];
 };
 
 export type FlightComparisonRow = {
-  channel_id: string;
+  channel_id?: string;
   channel_label: string;
   status: ComparisonRowStatus;
   message: string;
   retrieved_at: string;
-  latency_ms: number;
+  latency_ms?: number;
+  error_code?: string;
   itineraries: Array<{
     title?: string;
     airline?: string;
@@ -233,23 +308,25 @@ export type FlightComparisonResult = {
     infants: number;
     cabin_class: string | null;
     currency: string;
-    channels_mode: 'default' | 'requested' | 'all';
-    requested_channels: string[];
+    channels_mode?: 'default' | 'requested' | 'all';
+    requested_channels?: string[];
   };
   retrieved_at: string;
   rows: FlightComparisonRow[];
   customer_pricing: boolean;
+  customer_sanitized?: boolean;
   read_only: true;
   notes: string[];
 };
 
 export type ActivityComparisonRow = {
-  channel_id: string;
+  channel_id?: string;
   channel_label: string;
   status: ComparisonRowStatus;
   message: string;
   retrieved_at: string;
-  latency_ms: number;
+  latency_ms?: number;
+  error_code?: string;
   experiences: Array<{
     title: string;
     code?: string;
@@ -273,12 +350,13 @@ export type ActivityComparisonResult = {
     end_date: string;
     currency: string;
     locale: string;
-    channels_mode: 'default' | 'requested' | 'all';
-    requested_channels: string[];
+    channels_mode?: 'default' | 'requested' | 'all';
+    requested_channels?: string[];
   };
   retrieved_at: string;
   rows: ActivityComparisonRow[];
   customer_pricing: boolean;
+  customer_sanitized?: boolean;
   read_only: true;
   notes: string[];
 };
@@ -439,6 +517,15 @@ function refundableFromText(value: string | undefined): boolean | null {
   return null;
 }
 
+function extractCancelDeadline(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const iso = value.match(/\b(20\d{2}-\d{2}-\d{2})(?:[T\s](\d{2}:\d{2}))?/);
+  if (iso) return `${iso[1]}${iso[2] ? `T${iso[2]}` : ''}`;
+  const md = value.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](20\d{2}))?\b/);
+  if (md) return md[3] ? `${md[3]}-${md[1].padStart(2, '0')}-${md[2].padStart(2, '0')}` : `${md[1].padStart(2, '0')}-${md[2].padStart(2, '0')}`;
+  return undefined;
+}
+
 function numberOrUndefined(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
@@ -449,11 +536,14 @@ function mapRollingGoRate(rate: TravelRate, hotel: TravelHotel, nights: number, 
     currency: rate.currency,
     pricePerNight: rate.amount,
     totalPrice: Math.round(rate.amount * nights * rooms * 100) / 100,
+    totalIsEstimate: true,
+    priceBasis: 'channel_reference',
     taxIncluded: true,
     roomName: rate.roomName,
     bedType: rate.bedTypeDescription,
     mealPlan: rate.mealPlan,
     cancellationPolicy: rate.cancellationPolicy,
+    cancelDeadline: extractCancelDeadline(rate.cancellationPolicy),
     refundable: refundableFromText(rate.cancellationPolicy),
     inventoryStatus: rate.inventoryStatus === 'known' && typeof rate.inventoryRemaining === 'number' && Number.isInteger(rate.inventoryRemaining) && rate.inventoryRemaining >= 0 ? 'known' : 'unknown',
     inventoryRemaining: rate.inventoryStatus === 'known' && typeof rate.inventoryRemaining === 'number' && Number.isInteger(rate.inventoryRemaining) && rate.inventoryRemaining >= 0 ? rate.inventoryRemaining : null,
@@ -503,14 +593,19 @@ async function queryRollingGoHotel(
     const search = await provider.searchHotels(searchRequest);
     if (!search.ok) return failureResult('rollinggo', startedAt, search.warning || '主渠道酒店搜索失败');
     const hotels = search.data || [];
-    let match = pickBestHotelMatch(hotels, input.hotelName, item => item.name);
-    if (!match && hotels.length === 1) match = { item: hotels[0], score: 0.6 };
-    if (!match) {
+    const identity = decideHotelMatch(hotels, input.hotelName, {
+      nameOf: item => item.name,
+      minimumScore: 0.9,
+    });
+    if (identity.status === 'ambiguous') {
+      return needsInputResult('rollinggo', startedAt, '主渠道返回多家相近酒店，需人工确认具体酒店后再查询。');
+    }
+    if (identity.status !== 'matched') {
       return notFoundResult('rollinggo', startedAt, hotels.length
         ? `主渠道返回 ${hotels.length} 家候选酒店，但未匹配到目标酒店`
         : '主渠道未返回目标酒店', { candidates: hotels.slice(0, 5).map(item => item.name) });
     }
-    const hotel = match.item;
+    const hotel = identity.item;
     const rates = await provider.checkAvailability(hotel.providerHotelId, searchRequest);
     if (!rates.ok) return failureResult('rollinggo', startedAt, rates.warning || '主渠道房型查询失败');
     const offers = (rates.data || [])
@@ -521,20 +616,37 @@ async function queryRollingGoHotel(
     return okResult('rollinggo', startedAt, offers, {
       selected_hotel_name: hotel.name,
       provider_hotel_id: hotel.providerHotelId,
-      match_score: match.score,
+      match_score: identity.score,
     });
   } catch (error) {
-    return failureResult('rollinggo', startedAt, `主渠道查询失败：${error instanceof Error ? error.message.slice(0, 300) : '未知错误'}`);
+    return failureResult('rollinggo', startedAt, safeTravelHint('主渠道', error), undefined, safeTravelDiagnostic(error));
   }
 }
 
-function mealBucket(value: string | undefined): string | null {
+function mealComparableKey(value: string | undefined): string | null {
   if (!value) return null;
-  if (/(无早|room\s*only|no\s*meal)/i.test(value)) return 'room_only';
+  if (/(无早|不含早|room\s*only|no\s*meal|breakfast\s*not\s*included)/i.test(value)) return 'room_only';
   if (/(全包|all\s*inclusive)/i.test(value)) return 'all_inclusive';
   if (/(半食|half\s*board)/i.test(value)) return 'half_board';
   if (/(全食|full\s*board)/i.test(value)) return 'full_board';
-  if (/(早餐|breakfast|含早|双早|单早)/i.test(value)) return 'breakfast';
+  if (/(早餐|breakfast|含早|双早|单早)/i.test(value)) {
+    const count = breakfastCount(value);
+    return count === null ? null : `breakfast_${count}`;
+  }
+  return null;
+}
+
+/**
+ * Breakfast count is part of the comparability contract. A generic "含早餐"
+ * without a count is not enough to form a lowest-price group.
+ */
+export function breakfastCount(value: string | undefined): number | null {
+  if (!value) return null;
+  const text = value.normalize('NFKC').toLowerCase();
+  const explicit = text.match(/(?:单早|早餐\s*[x×*]?\s*1|1\s*(?:份|位)?\s*早餐|single\s*breakfast|breakfast\s*for\s*1|one\s*breakfast)/);
+  if (explicit) return 1;
+  const double = text.match(/(?:双早|两份早餐|2\s*(?:份|位)?\s*早餐|double\s*breakfast|breakfast\s*for\s*2|two\s*breakfast)/);
+  if (double) return 2;
   return null;
 }
 
@@ -548,79 +660,170 @@ function neutralizeOfferNote(offer: TravelOffer, label: string): string | undefi
   return neutralized(offer.priceNote, label);
 }
 
-function shapeOfferForClient(offer: TravelOffer, label: string, customerView: boolean): ComparisonOffer | null {
-  if (customerView) {
-    if (offer.priceKind === 'points' || offer.priceKind === 'reference_text') return null;
-    if (!(offer.pricePerNight && offer.pricePerNight > 0)) return null;
+function safePerksForCustomer(perks: string[] | undefined): string[] | undefined {
+  if (!Array.isArray(perks) || !perks.length) return undefined;
+  const safe = perks
+    .map(item => String(item || '').trim().slice(0, 120))
+    .filter(Boolean)
+    .filter(item => !/commission|佣金|返佣|返利|抽成|净价|成本|profit|margin|cost/i.test(item));
+  return safe.length ? Array.from(new Set(safe)).slice(0, 12) : undefined;
+}
+
+function safeCustomerText(value: string | undefined): string | undefined {
+  const text = String(value || '').trim();
+  if (!text) return undefined;
+  if (/commission|佣金|返佣|返利|抽成|净价|成本|profit|margin/i.test(text)) return undefined;
+  return text.slice(0, 240);
+}
+
+/**
+ * Build the internal Offer row from the adapter's typed offer. This is the
+ * only place internal price bases, commission, points and supplier reference
+ * text enter the comparison payload.
+ */
+export function buildInternalHotelOffer(
+  offer: TravelOffer,
+  channelId: string,
+  nights: number,
+  rooms: number,
+  label: string,
+): ComparisonOffer | null {
+  const basis = travelChannelInternalBasis(channelId, 'hotel');
+  if (offer.priceKind === 'points') {
     return {
-      price_kind: offer.priceKind,
+      price_kind: 'points',
       currency: offer.currency,
-      price_per_night: customerTravelAmount(offer.pricePerNight),
-      total_price: offer.totalPrice === undefined ? undefined : customerTravelAmount(offer.totalPrice),
-      tax_included: offer.taxIncluded ?? null,
+      price_basis: basis,
       room_name: offer.roomName,
-      bed_type: offer.bedType,
-      meal_plan: offer.mealPlan,
       cancel_policy: offer.cancellationPolicy,
       refundable: offer.refundable ?? null,
+      points_per_night: offer.pointsPerNight,
+      points_total: offer.pointsTotal,
+      cash_copay: offer.cashCopay,
+      award_type: offer.awardType,
+      cents_per_point: offer.centsPerPoint,
+      lowest_cash: offer.lowestCash,
+      lowest_cash_currency: offer.lowestCashCurrency,
       inventory_status: offer.inventoryStatus || 'unknown',
       inventory_remaining: offer.inventoryRemaining ?? null,
       is_on_request: offer.isOnRequest ?? null,
-      price_note: '对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。',
-      is_customer_price: true,
+      price_note: neutralizeOfferNote(offer, label),
+      hotel_name: offer.hotelName,
     };
   }
+  if (offer.priceKind === 'reference_text') {
+    return {
+      price_kind: 'reference_text',
+      currency: offer.currency,
+      price_basis: basis,
+      room_name: offer.roomName,
+      refundable: offer.refundable ?? null,
+      inventory_status: 'unknown',
+      is_on_request: offer.isOnRequest ?? null,
+      price_note: neutralizeOfferNote(offer, label),
+      reference_text: offer.referenceText ? neutralized(offer.referenceText, label) : undefined,
+      hotel_name: offer.hotelName,
+    };
+  }
+  let internalTotal: number | undefined;
+  if (channelId === 'liteapi') {
+    internalTotal = offer.netKnown === true ? offer.netTotalPrice : undefined;
+  } else {
+    internalTotal = offer.totalPrice;
+  }
+  const views = internalTotal !== undefined && Number.isFinite(internalTotal) && internalTotal > 0
+    ? stayMoneyViews(internalTotal, nights, rooms)
+    : null;
   return {
     price_kind: offer.priceKind,
     currency: offer.currency,
-    price_per_night: offer.pricePerNight,
-    total_price: offer.totalPrice,
+    price_basis: basis,
+    price_per_night: views?.roomNightPrice ?? offer.pricePerNight,
+    total_price: views?.totalPrice,
+    price_per_room_per_night: views?.roomNightPrice,
+    price_all_rooms_per_night: views?.allRoomsNightPrice,
+    total_is_estimate: offer.totalIsEstimate === true,
     tax_included: offer.taxIncluded ?? null,
     room_name: offer.roomName,
     bed_type: offer.bedType,
     meal_plan: offer.mealPlan,
     cancel_policy: offer.cancellationPolicy,
+    cancel_deadline: offer.cancelDeadline,
+    cancel_penalty: offer.cancelPenalty,
     refundable: offer.refundable ?? null,
-    points_per_night: offer.pointsPerNight,
-    points_total: offer.pointsTotal,
-    cash_copay: offer.cashCopay,
-    award_type: offer.awardType,
-    cents_per_point: offer.centsPerPoint,
-    lowest_cash: offer.lowestCash,
-    lowest_cash_currency: offer.lowestCashCurrency,
+    perks: offer.perks,
     inventory_status: offer.inventoryStatus || 'unknown',
     inventory_remaining: offer.inventoryRemaining ?? null,
     is_on_request: offer.isOnRequest ?? null,
     is_sandbox: offer.isSandbox === true,
     price_note: neutralizeOfferNote(offer, label),
-    reference_text: offer.referenceText ? neutralized(offer.referenceText, label) : undefined,
+    ...(offer.grossTotalPrice !== undefined ? { gross_total: offer.grossTotalPrice } : {}),
+    ...(offer.netTotalPrice !== undefined ? { net_total: offer.netTotalPrice } : {}),
+    ...(offer.netKnown !== undefined ? { net_known: offer.netKnown } : {}),
+    ...(offer.commissionKnown !== undefined ? { commission_known: offer.commissionKnown } : {}),
+    ...(offer.commissionAmount !== undefined ? { commission_amount: offer.commissionAmount } : {}),
+    ...(offer.commissionCurrency !== undefined ? { commission_currency: offer.commissionCurrency } : {}),
+    ...(offer.commissionRatePercent !== undefined ? { commission_rate_percent: offer.commissionRatePercent } : {}),
+    ...(offer.commissionBasis !== undefined ? { commission_basis: offer.commissionBasis } : {}),
+    hotel_name: offer.hotelName,
   };
 }
 
-function shapeRowForClient(
-  view: TravelChannelAdminView | null,
-  result: AdapterResult<TravelOffer>,
-  label: string,
-  customerView: boolean,
-): HotelComparisonRow {
-  const offers = result.offers
-    .map(offer => shapeOfferForClient(offer, label, customerView))
-    .filter((offer): offer is ComparisonOffer => offer !== null);
-  let status: ComparisonRowStatus = result.status === 'ok' ? 'ok' : result.status;
-  let message = result.message || '';
-  if (customerView && result.offers.length && !offers.length) {
-    status = 'unavailable';
-    message = '当前对客视图不展示该渠道的原始价格或自然语言摘要。';
-  }
+/**
+ * Rebuild the customer-visible offer from an explicit allow-list. Nested
+ * supplier text, internal ids, commission, cost, points valuations, sandbox
+ * states and booking links cannot pass through because they are never copied.
+ */
+export function buildCustomerHotelOffer(
+  offer: TravelOffer,
+  channelId: string,
+  nights: number,
+  rooms: number,
+): ComparisonOffer | null {
+  if (!travelChannelCustomerEligible(channelId, 'hotel')) return null;
+  if (offer.priceKind !== 'cash' && offer.priceKind !== 'perks') return null;
+  if (offer.isSandbox === true) return null;
+  if (!offer.currency) return null;
+  const total = customerHotelTotal(channelId, {
+    totalPrice: offer.totalPrice,
+    netTotalPrice: offer.netTotalPrice,
+    netKnown: offer.netKnown,
+    currency: offer.currency,
+  });
+  if (total === null) return null;
+  const views = stayMoneyViews(total, nights, rooms);
   return {
-    channel_id: result.channelId,
-    channel_label: label,
-    status,
-    message: neutralized(message, label) || '',
-    retrieved_at: result.retrievedAt,
-    latency_ms: result.latencyMs,
-    offers,
+    price_kind: offer.priceKind,
+    currency: offer.currency,
+    price_per_night: views.roomNightPrice,
+    total_price: views.totalPrice,
+    price_per_room_per_night: views.roomNightPrice,
+    price_all_rooms_per_night: views.allRoomsNightPrice,
+    tax_included: offer.taxIncluded ?? null,
+    room_name: offer.roomName,
+    bed_type: offer.bedType,
+    meal_plan: offer.mealPlan,
+    cancel_policy: safeCustomerText(offer.cancellationPolicy),
+    cancel_deadline: offer.cancelDeadline,
+    refundable: offer.refundable ?? null,
+    perks: safePerksForCustomer(offer.perks),
+    inventory_status: offer.inventoryStatus === 'known' ? 'known' : 'unknown',
+    inventory_remaining: offer.inventoryStatus === 'known' && Number.isInteger(offer.inventoryRemaining)
+      ? offer.inventoryRemaining
+      : null,
+    is_on_request: offer.isOnRequest ?? null,
+    hotel_name: offer.hotelName,
+    price_note: '对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。',
+    is_customer_price: true,
   };
+}
+
+export function customerRowMessage(status: ComparisonRowStatus, hadOffers = false): string {
+  if (status === 'not_found') return '该渠道未返回符合条件的报价。';
+  if (status === 'needs_input') return '该渠道需要补充查询条件，当前未返回对客报价。';
+  if (status === 'ok') return '';
+  if (hadOffers) return '该渠道当前报价待核价，暂不提供对客价格。';
+  return '该渠道当前不可用或未返回对客报价。';
 }
 
 function selectedViewResultMessage(view: TravelChannelAdminView, kind: 'hotel' | 'flight' | 'activity'): string {
@@ -669,8 +872,8 @@ async function runHotelAdapter(
 ): Promise<AdapterResult<TravelOffer>> {
   const fetchImpl = context.fetchImpl;
   const now = context.now;
-  const rooms = Math.max(1, Math.min(10, Math.trunc(input.rooms || 1)));
-  const adults = Math.max(1, Math.min(16, Math.trunc(input.adults || 2)));
+  const rooms = Math.trunc(input.rooms || 1);
+  const adults = Math.trunc(input.adults || 2);
   switch (view.id) {
     case 'rollinggo':
       return queryRollingGoHotel(input, {
@@ -708,6 +911,13 @@ async function runHotelAdapter(
         currency: input.currency,
       }, { fetchImpl });
     case 'liteapi':
+      {
+        const confirmed = (context.confirmedHotelProfiles || []).find((profile) => {
+          if (!profile.providerId) return false;
+          const names = [profile.hotelName, profile.hotelNameEn, ...(profile.aliases || [])].filter(Boolean) as string[];
+          const nameMatched = names.some(name => hotelNameMatchScore(input.hotelName, name) >= 0.9);
+          return nameMatched && cityNamesCompatible(input.city, profile.city);
+        });
       return queryLiteApiHotel({
         hotelName: input.hotelName,
         city: input.city,
@@ -719,10 +929,12 @@ async function runHotelAdapter(
         children: input.children,
         childAges: input.childAges,
         currency: input.currency,
+        ...(confirmed?.providerId ? { providerHotelId: confirmed.providerId } : {}),
       } satisfies LiteApiHotelInput, {
         apiKey: String(env('LITEAPI_API_KEY') || '').trim(),
         fetchImpl,
       });
+      }
     case 'directrate':
       return queryDirectRateAward({
         hotelName: input.hotelName,
@@ -760,7 +972,24 @@ async function runHotelAdapter(
         const startedAt = nowMs();
         return needsInputResult('flybest', startedAt, 'FlyBest 权益房接口当前只按单间入住人数查询，不能确认多间房总价；请改为 1 间房或单独核对。');
       }
-      const token = context.flybestToken?.accessToken || String(env('FLYBEST_ACCESS_TOKEN') || '').trim();
+      if (context.mytourHelperAvailable === false) {
+        return needsInputResult('flybest', nowMs(), '酒店身份辅助渠道当前已停用，未查询 FlyBest 权益价。');
+      }
+      let token = '';
+      if (context.oauthClient?.from) {
+        // Refresh only after FlyBest has actually been selected and passed the
+        // enabled/availability preflight for this query.
+        const resolved = await resolveActiveOAuthToken(context.oauthClient, 'flybest', {
+          fetchImpl,
+          now,
+        });
+        if (!resolved.token) {
+          return needsInputResult('flybest', nowMs(), 'FlyBest 授权已过期或暂不可用，请管理员在渠道管理中重新授权或测试连接。');
+        }
+        token = resolved.token.accessToken;
+      } else {
+        token = context.flybestToken?.accessToken || String(env('FLYBEST_ACCESS_TOKEN') || '').trim();
+      }
       return queryFlyBestHotel({
         hotelName: input.hotelName,
         city: input.city,
@@ -788,62 +1017,168 @@ export async function runTravelHotelComparison(
   const customerView = context.customerTravelView === true;
   const nights = nightsBetween(input.checkIn, input.checkOut);
   if (!nights) throw new Error('入住或退房日期无效，必须使用 YYYY-MM-DD 且退房晚于入住');
-  const rooms = clampInt(input.rooms, 1, 1, 10);
-  const adults = clampInt(input.adults, 2, 1, 16);
+  if (nights > 30) throw new Error('单次酒店比价最多查询 30 晚，请拆分日期后重试');
+  const rooms = Math.trunc(Number(input.rooms));
+  const adults = Math.trunc(Number(input.adults));
+  const children = Math.trunc(Number(input.children || 0));
+  const childAges = Array.isArray(input.childAges) ? input.childAges.map(age => Number(age)) : [];
+  if (!Number.isInteger(rooms) || rooms < 1 || rooms > 10) throw new Error('间数需为 1-10 的整数，系统不会静默减少间数');
+  if (!Number.isInteger(adults) || adults < 1 || adults > 16) throw new Error('每间成人数需为 1-16 的整数，系统不会静默减少人数');
+  if (!Number.isInteger(children) || children < 0 || children > 8) throw new Error('儿童人数需为 0-8 的整数，请补充准确人数');
+  if (childAges.length !== children) throw new Error('儿童人数必须与儿童年龄数量一致，请补充每位儿童的年龄');
+  if (childAges.some(age => !Number.isInteger(age) || age < 0 || age > 17)) throw new Error('儿童年龄需为 0-17 岁的整数');
   const currency = String(input.currency || 'CNY').toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('币种需为三位 ISO 代码');
   const statuses = travelChannelStatuses(env, { authorized: context.flybestToken ? { flybest: true } : undefined });
-  const views = mergeTravelChannelSettings(
+  const mergedViews = mergeTravelChannelSettings(
     statuses,
     context.rows || [],
     now(),
     context.flybestToken?.expiresAt ? { flybest: context.flybestToken.expiresAt } : {},
   );
+  const settingsReady = context.settingsReady !== false;
+  // A failed preference read must never silently restore a disabled channel or
+  // auto-spend on a paid one. Fail closed for every channel in this request.
+  const views = settingsReady
+    ? mergedViews
+    : mergedViews.map(view => ({
+        ...view,
+        enabled: false,
+        isDefault: false,
+        state: 'disabled' as const,
+        reason: '渠道配置读取失败，本次查询已暂停，请管理员检查配置后重试。',
+      }));
   const selection = selectChannelsForKind(views, 'hotel', input.channels);
   if (selection.unknown.length) throw new Error(`未知渠道：${selection.unknown.join('、')}`);
-  // Directrate cannot price a property without chain/code context. Only include
-  // it in default comparison when the caller supplied that context; otherwise
-  // keep it out of normal result clutter. An explicit request still keeps a
-  // needs-input row.
-  let selectedViews = selection.selected;
-  if (selection.mode === 'default') {
-    selectedViews = selectedViews.filter(view => view.id !== 'directrate' || Boolean(input.directrateChain || input.directrateHotelCode));
-  }
+  // Customer results are never allowed to call points / natural-language
+  // sources. They are removed before any adapter task is created.
+  const selectedViews = selection.selected.filter(view => !customerView || travelChannelCustomerEligible(view.id, 'hotel'));
   const rows: HotelComparisonRow[] = [];
+  const customerQuotes: CustomerQuotePlan[] = [];
   const observations: TravelChannelObservation[] = [];
   const tasks: Array<Promise<void>> = [];
   const viewById = new Map(views.map(view => [view.id, view]));
+  const helperContext: TravelComparisonContext = {
+    ...context,
+    mytourHelperAvailable: (() => {
+      const helper = viewById.get('mytour');
+      return Boolean(helper && helper.enabled && helper.state === 'available');
+    })(),
+  };
   for (const view of selectedViews) {
     const label = view.label;
     const preflight = selectedViewResultMessage(view, 'hotel');
     if (preflight) {
+      const preflightStatus = activePriceCapability(view, 'hotel') ? rowStatusForView(view) : 'not_applicable';
       rows.push({
-        channel_id: view.id,
+        ...(customerView ? {} : { channel_id: view.id }),
         channel_label: label,
-        status: activePriceCapability(view, 'hotel') ? rowStatusForView(view) : 'not_applicable',
-        message: preflight,
+        status: preflightStatus,
+        message: customerView ? customerRowMessage(preflightStatus) : preflight,
         retrieved_at: now().toISOString(),
-        latency_ms: 0,
+        ...(customerView ? {} : { latency_ms: 0 }),
         offers: [],
       });
       continue;
     }
     tasks.push((async () => {
-      const result = filterPassByRoomKeyword(await runHotelAdapter(view, input, context, env, nights), input.roomKeyword);
-      if (result.latencyMs > 0) {
-        observations.push({
+      const rawResult = filterPassByRoomKeyword(await runHotelAdapter(view, input, helperContext, env, nights), input.roomKeyword);
+      // Keyword filtering must precede the per-row truncation.
+      const result: AdapterResult<TravelOffer> = { ...rawResult, offers: rawResult.offers.slice(0, 8) };
+      observations.push({
           channelId: view.id,
           status: result.status === 'error' ? 'failed' : 'success',
           latencyMs: result.latencyMs,
           checkedAt: result.retrievedAt,
-          message: result.status === 'error' ? neutralized(result.message || '', label) || '' : '',
+          message: result.status === 'error' ? (result.errorCode || 'QUERY_FAILED') : '',
+      });
+      const sandboxHit = result.metadata?.sandbox === true || result.offers.some(offer => offer.isSandbox === true);
+      const allowSandboxTest = context.allowSandboxTest === true && !customerView;
+      if (sandboxHit && !allowSandboxTest) {
+        rows.push({
+          ...(customerView ? {} : { channel_id: view.id }),
+          channel_label: label,
+          status: 'unavailable',
+          message: customerView
+            ? '该渠道当前无可用的真实报价。'
+            : '该渠道当前使用沙盒或测试凭据，日常查询和客户报价不返回测试价格；仅管理员测试可查看并标记。',
+          retrieved_at: result.retrievedAt,
+          ...(customerView ? {} : { latency_ms: result.latencyMs, error_code: 'SANDBOX_BLOCKED' }),
+          offers: [],
         });
+        return;
       }
-      rows.push(shapeRowForClient(view, result, label, customerView));
+      const internalOffers = result.offers
+        .map(offer => buildInternalHotelOffer(offer, view.id, nights, rooms, label))
+        .filter((offer): offer is ComparisonOffer => offer !== null);
+      const customerOffers = sandboxHit && allowSandboxTest
+        ? []
+        : result.offers
+            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms))
+            .filter((offer): offer is ComparisonOffer => offer !== null);
+      if (customerView) {
+        let status: ComparisonRowStatus = result.status === 'ok'
+          ? (customerOffers.length ? 'ok' : 'unavailable')
+          : result.status === 'error' ? 'unavailable' : result.status;
+        rows.push({
+          channel_id: view.id,
+          channel_label: label,
+          status,
+          message: customerRowMessage(status, result.offers.length > 0),
+          retrieved_at: result.retrievedAt,
+          offers: customerOffers,
+        });
+        return;
+      }
+      let status: ComparisonRowStatus = result.status;
+      let message = neutralized(result.message || '', label) || '';
+      if (sandboxHit && allowSandboxTest) {
+        status = 'ok';
+        message = '沙盒/测试价格，仅管理员测试可见并已标记；不是真实可订报价。';
+      }
+      rows.push({
+        channel_id: view.id,
+        channel_label: label,
+        status,
+        message,
+        retrieved_at: result.retrievedAt,
+        latency_ms: result.latencyMs,
+        ...(result.errorCode ? { error_code: result.errorCode } : {}),
+        offers: internalOffers,
+      });
+      if (!sandboxHit) {
+        for (const customerOffer of customerOffers) {
+          if (customerQuotes.length >= 16) break;
+          if (!customerOffer.currency || !(customerOffer.total_price && customerOffer.total_price > 0) || !(customerOffer.price_per_night && customerOffer.price_per_night > 0)) continue;
+          customerQuotes.push({
+            hotel_name: input.hotelName,
+            room_name: customerOffer.room_name || '房型待确认',
+            check_in: input.checkIn,
+            check_out: input.checkOut,
+            nights,
+            rooms,
+            currency: customerOffer.currency,
+            average_price: customerOffer.price_per_night,
+            customer_total_price: customerOffer.total_price,
+            customer_average_price: customerOffer.price_per_night,
+            meal_plan: customerOffer.meal_plan || '以确认单为准',
+            cancel_policy: customerOffer.cancel_policy || '以确认单为准',
+            retrieved_at: result.retrievedAt,
+            inventory_status: customerOffer.inventory_status || 'unknown',
+            inventory_remaining: customerOffer.inventory_remaining ?? null,
+            is_on_request: customerOffer.is_on_request ?? null,
+            price_nature: 'customer_reference',
+            cost_basis_available: false,
+            price_locked: true,
+            channel_label: label,
+          });
+        }
+      }
     })());
   }
   // Explicit names outside the catalogue-selected list are handled above. A
   // requested channel without a service capability still receives a row.
-  if (selection.mode === 'requested') {
+  if (selection.mode === 'requested' && !customerView) {
     for (const id of selection.requested) {
       if (selectedViews.some(view => view.id === id)) continue;
       const view = viewById.get(id);
@@ -865,48 +1200,92 @@ export async function runTravelHotelComparison(
     try { await context.observe(observations); } catch { /* telemetry never blocks a price result */ }
   }
   const order = new Map(views.map((view, index) => [view.id, index]));
-  rows.sort((a, b) => (order.get(a.channel_id) ?? 999) - (order.get(b.channel_id) ?? 999));
+  rows.sort((a, b) => (order.get(a.channel_id || '') ?? 999) - (order.get(b.channel_id || '') ?? 999));
 
-  const comparableGroups = customerView ? [] : findComparableOfferGroups(rows);
+  const comparableGroups = findComparableOfferGroups(rows, {
+    audience: customerView ? 'customer' : 'internal',
+    nights,
+    rooms,
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    adults,
+    children,
+    childAges,
+  });
+  const finalRows: HotelComparisonRow[] = customerView
+    ? rows.map(({ channel_id: _channelId, latency_ms: _latency, error_code: _errorCode, ...row }) => row)
+    : rows;
+  const finalGroups = customerView
+    ? comparableGroups.map(group => ({
+        ...group,
+        offers: group.offers.map(({ channel_id: _channelId, ...offer }) => offer),
+      }))
+    : comparableGroups;
 
-  const notes = [
+  const internalNotes = [
     '只读参考价：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。',
-    '不同渠道的房型名称、床型、餐食、取消条款和税费口径可能不同；只有“可直接比较的条件组”里条件完全一致的报价才可直接比较最低价，其余不得宣称最低或节省。',
-    '沙盒价格、无库存/库存未确认、需人工确认等标记必须原样保留。',
-    '显式指定的渠道若查不到或缺少输入，会保留对应行，不会静默省略。',
+    '内部净价、公开零售价、渠道参考价、含权益售价和积分价值分别标明，不混排为同口径最低价。',
+    '只有“可直接比较的条件组”里酒店、日期、人数/间数、币种、价格口径、房型、床型、早餐份数、税费、权益及取消扣款条件完全一致时才比较最低价。',
+    '沙盒、无房、库存未确认、需人工确认、关键条件未知和非现金估值不进入最低价；显式指定的渠道仍保留说明行，不会静默省略。',
   ];
-  if (!rows.length) notes.push('没有可用且启用的默认渠道；请在设置 → AI 渠道管理中启用渠道，或明确指定渠道。');
-  return {
+  const customerNotes = [
+    '只读参考价：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。',
+    '不同渠道的房型、早餐份数、税费、权益和取消条件可能不同；只有同一条件组内的报价才可直接比较，其余不得宣称最低。',
+    '对客报价最终以奢隐确认为准；库存未确认或需人工确认时会明确提示。',
+  ];
+  if (!finalRows.length) {
+    internalNotes.push('没有可用且启用的默认渠道；请在设置 → AI 渠道管理中启用渠道，或明确指定渠道。');
+    customerNotes.push('当前没有可用的对客酒店报价渠道。');
+  }
+  const result: HotelComparisonResult = {
     kind: 'hotel_channel_comparison',
-    query: {
-      hotel_name: input.hotelName,
-      city: input.city || null,
-      country: input.country || null,
-      check_in: input.checkIn,
-      check_out: input.checkOut,
-      nights,
-      rooms,
-      adults_per_room: adults,
-      children: Math.max(0, Math.trunc(Number(input.children) || 0)),
-      child_ages: Array.isArray(input.childAges) ? input.childAges : [],
-      currency,
-      channels_mode: selection.mode,
-      requested_channels: selection.mode === 'requested' ? selection.requested : [],
-      room_keyword: input.roomKeyword?.trim() || null,
-    },
+    query: customerView
+      ? {
+          hotel_name: input.hotelName,
+          city: input.city || null,
+          country: input.country || null,
+          check_in: input.checkIn,
+          check_out: input.checkOut,
+          nights,
+          rooms,
+          adults_per_room: adults,
+          children,
+          child_ages: childAges,
+          currency,
+          room_keyword: input.roomKeyword?.trim() || null,
+        }
+      : {
+          hotel_name: input.hotelName,
+          city: input.city || null,
+          country: input.country || null,
+          check_in: input.checkIn,
+          check_out: input.checkOut,
+          nights,
+          rooms,
+          adults_per_room: adults,
+          children,
+          child_ages: childAges,
+          currency,
+          channels_mode: selection.mode,
+          requested_channels: selection.mode === 'requested' ? selection.requested : [],
+          room_keyword: input.roomKeyword?.trim() || null,
+        },
     retrieved_at: now().toISOString(),
-    rows,
-    comparable_groups: comparableGroups,
+    rows: finalRows,
+    comparable_groups: finalGroups,
     customer_pricing: customerView,
     read_only: true,
-    notes,
+    notes: customerView ? customerNotes : internalNotes,
+    ...(customerView ? { customer_sanitized: true } : { customer_quotes: customerQuotes }),
   };
+  return result;
 }
 
 function mealBucketLabel(bucket: string): string {
   switch (bucket) {
     case 'room_only': return '无早';
-    case 'breakfast': return '含早餐';
+    case 'breakfast_1': return '单早';
+    case 'breakfast_2': return '双早';
     case 'half_board': return '半食宿';
     case 'full_board': return '全食宿';
     case 'all_inclusive': return '全包';
@@ -914,55 +1293,110 @@ function mealBucketLabel(bucket: string): string {
   }
 }
 
+export type ComparableGroupOptions = {
+  audience: 'internal' | 'customer';
+  nights: number;
+  rooms: number;
+  checkIn?: string;
+  checkOut?: string;
+  adults?: number;
+  children?: number;
+  childAges?: number[];
+};
+
+function cancelDeadlineKnown(offer: ComparisonOffer): boolean {
+  if (offer.refundable === false) return true;
+  const text = offer.cancel_policy || '';
+  if (/未返回|未知|未提供|not\s*returned|unknown/i.test(text)) return false;
+  return Boolean(offer.cancel_deadline || extractCancelDeadline(text));
+}
+
+function perksComparableKey(offer: ComparisonOffer): string {
+  const list = Array.isArray(offer.perks) ? offer.perks : [];
+  return list
+    .map(item => normalizeRoomComparable(item) || '')
+    .filter(Boolean)
+    .sort()
+    .join('|');
+}
+
 /**
  * The only offers allowed into a "lowest price" conclusion. Both room name and
- * bed type must be explicitly present and equal (normalized), and meal,
- * cancellation, tax basis and currency must match exactly. A group needs at
- * least two distinct channels. No fuzzy or cross-language matching is applied.
+ * bed type, the same hotel, dates/occupancy, currency, price basis, breakfast
+ * count, taxes, perks, cancellation deadline and deduction terms must all be
+ * explicitly known and equal. Sandbox, unknown inventory, on-request/unknown
+ * confirmation, points and natural-language references are excluded. A group
+ * needs at least two distinct channels. No fuzzy or cross-language matching.
  */
-export function findComparableOfferGroups(rows: HotelComparisonRow[]): HotelComparisonResult['comparable_groups'] {
+export function findComparableOfferGroups(
+  rows: HotelComparisonRow[],
+  options: ComparableGroupOptions,
+): HotelComparisonResult['comparable_groups'] {
   if (!Array.isArray(rows) || !rows.length) return [];
-  const candidates: Array<{ key: string; basis: string; currency: string; channelId: string; label: string; offer: ComparisonOffer }> = [];
+  const candidates: Array<{ key: string; basis: string; currency: string; channelId: string; label: string; offer: ComparisonOffer; total: number; roomNight: number }> = [];
   for (const row of rows) {
+    if (row.status !== 'ok' || !row.channel_id) continue;
     for (const offer of row.offers) {
-      if (offer.price_kind !== 'cash' || !offer.currency || !(offer.price_per_night && offer.price_per_night > 0)) continue;
+      if (offer.price_kind !== 'cash' && offer.price_kind !== 'perks') continue;
+      if (!offer.currency || offer.is_sandbox === true) continue;
+      if (!(offer.total_price && offer.total_price > 0)) continue;
+      const roomNight = offer.price_per_room_per_night ?? offer.price_per_night;
+      if (!(roomNight && roomNight > 0)) continue;
       if (offer.refundable !== true && offer.refundable !== false) continue;
       if (offer.tax_included !== true && offer.tax_included !== false) continue;
-      const meal = mealBucket(offer.meal_plan);
+      if (offer.inventory_status !== 'known' || !Number.isInteger(offer.inventory_remaining) || (offer.inventory_remaining as number) < options.rooms) continue;
+      if (offer.is_on_request !== false) continue;
+      if (!cancelDeadlineKnown(offer)) continue;
+      const cancelText = normalizeRoomComparable(offer.cancel_policy);
+      if (!cancelText) continue;
+      const meal = mealComparableKey(offer.meal_plan);
       const room = normalizeRoomComparable(offer.room_name);
       const bed = normalizeRoomComparable(offer.bed_type);
-      if (!meal || !room || !bed) continue;
-      const basis = `同房型名「${offer.room_name}」 · 同床型「${offer.bed_type}」 · ${mealBucketLabel(meal)} · ${offer.refundable ? '可退' : '不可退'} · ${offer.tax_included ? '含税' : '未含税'} · ${offer.currency}`;
+      const hotel = normalizeRoomComparable(offer.hotel_name);
+      const priceBasis = options.audience === 'customer' ? 'customer' : (offer.price_basis || '');
+      if (!meal || !room || !bed || !hotel || !priceBasis || priceBasis === 'unknown') continue;
+      const cancelDeadline = offer.cancel_deadline || extractCancelDeadline(offer.cancel_policy) || '不可退（无截止时间）';
+      const basis = `同酒店「${offer.hotel_name}」 · ${options.checkIn || ''}→${options.checkOut || ''} · 入住 ${options.adults ?? ''} 成人/${options.children ?? 0} 儿童 · ${options.rooms} 间 · ${options.nights} 晚 · 同房型「${offer.room_name}」 · 同床型「${offer.bed_type}」 · ${mealBucketLabel(meal)} · ${offer.refundable ? `可退至 ${cancelDeadline}` : '不可退'} · ${offer.tax_included ? '含税' : '未含税'} · 权益：${offer.perks?.length ? offer.perks.join('、') : '无'} · 扣款条件：${offer.cancel_policy} · 价格口径：${priceBasis} · ${offer.currency}`;
       candidates.push({
         // The channel id must NOT be part of the condition key, otherwise two
         // channels could never form a comparable group.
-        key: `${offer.currency}|${offer.refundable}|${offer.tax_included}|${meal}|${room}|${bed}`,
+        key: [
+          hotel, options.checkIn || '', options.checkOut || '', options.adults ?? '', options.children ?? 0,
+          (options.childAges || []).join(','), options.rooms, options.nights, priceBasis,
+          offer.currency, offer.price_kind, room, bed, meal, offer.tax_included,
+          offer.refundable, cancelDeadline, cancelText, perksComparableKey(offer),
+        ].join('|'),
         basis,
         currency: offer.currency,
         channelId: row.channel_id,
         label: row.channel_label,
         offer,
+        total: offer.total_price,
+        roomNight,
       });
     }
   }
-  const groups = new Map<string, { basis: string; currency: string; offers: Array<{ channelId: string; label: string; offer: ComparisonOffer }> }>();
+  const groups = new Map<string, { basis: string; currency: string; offers: Array<{ channelId: string; label: string; offer: ComparisonOffer; total: number; roomNight: number }> }>();
   for (const candidate of candidates) {
     if (!groups.has(candidate.key)) groups.set(candidate.key, { basis: candidate.basis, currency: candidate.currency, offers: [] });
-    groups.get(candidate.key)!.offers.push({ channelId: candidate.channelId, label: candidate.label, offer: candidate.offer });
+    groups.get(candidate.key)!.offers.push({ channelId: candidate.channelId, label: candidate.label, offer: candidate.offer, total: candidate.total, roomNight: candidate.roomNight });
   }
   return Array.from(groups.values())
     .filter(group => new Set(group.offers.map(item => item.channelId)).size >= 2)
     .map(group => {
-      const lowest = Math.min(...group.offers.map(item => item.offer.price_per_night || Infinity));
+      const winner = group.offers.slice().sort((a, b) => a.total - b.total || a.roomNight - b.roomNight)[0];
       return {
         basis: group.basis,
         currency: group.currency,
-        lowest_price_per_night: lowest,
+        lowest_price_per_night: winner.roomNight,
+        lowest_total_price: winner.total,
         offers: group.offers.map(item => ({
           channel_id: item.channelId,
           channel_label: item.label,
-          price_per_night: item.offer.price_per_night || 0,
-          total_price: item.offer.total_price,
+          price_per_night: item.roomNight,
+          total_price: item.total,
+          price_per_room_per_night: item.roomNight,
+          price_all_rooms_per_night: item.offer.price_all_rooms_per_night,
           room_name: item.offer.room_name,
           bed_type: item.offer.bed_type,
           meal_plan: item.offer.meal_plan,
@@ -972,8 +1406,7 @@ export function findComparableOfferGroups(rows: HotelComparisonRow[]): HotelComp
     });
 }
 
-function shapeFlight(itinerary: FlightItinerary, customerView: boolean): FlightComparisonRow['itineraries'][number] | null {
-  if (customerView && !(itinerary.price && itinerary.price > 0)) return null;
+function buildInternalFlight(itinerary: FlightItinerary): FlightComparisonRow['itineraries'][number] {
   return {
     title: itinerary.title,
     airline: itinerary.airline,
@@ -989,14 +1422,41 @@ function shapeFlight(itinerary: FlightItinerary, customerView: boolean): FlightC
     stops: itinerary.stops ?? null,
     cabin_class: itinerary.cabinClass,
     baggage: itinerary.baggage,
-    price: itinerary.price === undefined ? undefined : customerView ? customerTravelAmount(itinerary.price) : itinerary.price,
+    price: itinerary.price,
     currency: itinerary.currency,
-    price_formatted: customerView ? undefined : itinerary.priceFormatted,
+    price_formatted: itinerary.priceFormatted,
     trip_type: itinerary.tripType,
-    price_note: customerView
-      ? '对客参考价，最终以出票确认为准；不含订单、GMV 或收款含义。'
-      : neutralized(itinerary.priceNote, '机票渠道'),
-    is_customer_price: customerView || undefined,
+    price_note: neutralized(itinerary.priceNote, '机票渠道'),
+  };
+}
+
+function buildCustomerFlight(
+  itinerary: FlightItinerary,
+  channelId: string,
+): FlightComparisonRow['itineraries'][number] | null {
+  if (!itinerary.currency) return null;
+  const price = customerFlightPrice(channelId, itinerary.price);
+  if (price === null) return null;
+  return {
+    title: itinerary.title,
+    airline: itinerary.airline,
+    flight_numbers: itinerary.flightNumbers,
+    origin: itinerary.origin,
+    destination: itinerary.destination,
+    departure_time: itinerary.departureTime,
+    arrival_time: itinerary.arrivalTime,
+    return_departure_time: itinerary.returnDepartureTime,
+    return_arrival_time: itinerary.returnArrivalTime,
+    duration_seconds: itinerary.durationSeconds,
+    duration_text: itinerary.durationText,
+    stops: itinerary.stops ?? null,
+    cabin_class: itinerary.cabinClass,
+    baggage: itinerary.baggage,
+    price,
+    currency: itinerary.currency,
+    trip_type: itinerary.tripType,
+    price_note: '对客参考价，最终以出票确认为准；不含订单、GMV 或收款含义。',
+    is_customer_price: true,
   };
 }
 
@@ -1048,58 +1508,86 @@ export async function runTravelFlightComparison(
   const customerView = context.customerTravelView === true;
   if (!input.origin || !input.destination || !input.departureDate) throw new Error('机票对比需要出发地、目的地和出发日期');
   if (input.returnDate && input.returnDate <= input.departureDate) throw new Error('返程日期必须晚于出发日期');
+  const adults = Math.trunc(Number(input.adults));
+  const children = Math.trunc(Number(input.children || 0));
+  const infants = Math.trunc(Number(input.infants || 0));
+  if (!Number.isInteger(adults) || adults < 1 || adults > 9) throw new Error('机票成人数需为 1-9 的整数，系统不会静默减少人数');
+  if (!Number.isInteger(children) || children < 0 || children > 8) throw new Error('机票儿童人数需为 0-8 的整数');
+  if (!Number.isInteger(infants) || infants < 0 || infants > 4) throw new Error('机票婴儿人数需为 0-4 的整数');
+  const currency = String(input.currency || 'CNY').toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('币种需为三位 ISO 代码');
   const statuses = travelChannelStatuses(env, { authorized: context.flybestToken ? { flybest: true } : undefined });
-  const views = mergeTravelChannelSettings(statuses, context.rows || [], now());
+  const mergedViews = mergeTravelChannelSettings(statuses, context.rows || [], now());
+  const settingsReady = context.settingsReady !== false;
+  const views = settingsReady
+    ? mergedViews
+    : mergedViews.map(view => ({
+        ...view,
+        enabled: false,
+        isDefault: false,
+        state: 'disabled' as const,
+        reason: '渠道配置读取失败，本次查询已暂停，请管理员检查配置后重试。',
+      }));
   const selection = selectChannelsForKind(views, 'flight', input.channels);
   if (selection.unknown.length) throw new Error(`未知渠道：${selection.unknown.join('、')}`);
+  const selectedViews = selection.selected.filter(view => !customerView || travelChannelCustomerEligible(view.id, 'flight'));
   const rows: FlightComparisonRow[] = [];
   const observations: TravelChannelObservation[] = [];
   const tasks: Array<Promise<void>> = [];
-  for (const view of selection.selected) {
+  for (const view of selectedViews) {
     const preflight = selectedViewResultMessage(view, 'flight');
     if (preflight) {
+      const preflightStatus = activePriceCapability(view, 'flight') ? rowStatusForView(view) : 'not_applicable';
       rows.push({
-        channel_id: view.id,
+        ...(customerView ? {} : { channel_id: view.id }),
         channel_label: view.label,
-        status: activePriceCapability(view, 'flight') ? rowStatusForView(view) : 'not_applicable',
-        message: preflight,
+        status: preflightStatus,
+        message: customerView ? customerRowMessage(preflightStatus) : preflight,
         retrieved_at: now().toISOString(),
-        latency_ms: 0,
+        ...(customerView ? {} : { latency_ms: 0 }),
         itineraries: [],
       });
       continue;
     }
     tasks.push((async () => {
       const result = await runFlightAdapter(view, input, context);
-      if (result.latencyMs > 0) {
-        observations.push({
+      observations.push({
           channelId: view.id,
           status: result.status === 'error' ? 'failed' : 'success',
           latencyMs: result.latencyMs,
           checkedAt: result.retrievedAt,
-          message: result.status === 'error' ? neutralized(result.message || '', view.label) || '' : '',
+          message: result.status === 'error' ? (result.errorCode || 'QUERY_FAILED') : '',
+      });
+      if (customerView) {
+        const shaped = result.offers.map(item => buildCustomerFlight(item, view.id)).filter((item): item is FlightComparisonRow['itineraries'][number] => item !== null);
+        const status: ComparisonRowStatus = result.status === 'ok'
+          ? (shaped.length ? 'ok' : 'unavailable')
+          : result.status === 'error' ? 'unavailable' : result.status;
+        rows.push({
+          channel_id: view.id,
+          channel_label: view.label,
+          status,
+          message: customerRowMessage(status, result.offers.length > 0),
+          retrieved_at: result.retrievedAt,
+          itineraries: shaped,
         });
+        return;
       }
-      const shaped = result.offers.map(item => shapeFlight(item, customerView)).filter((item): item is FlightComparisonRow['itineraries'][number] => item !== null);
-      let status: ComparisonRowStatus = result.status === 'ok' ? 'ok' : result.status;
-      let message = result.message || '';
-      if (customerView && result.offers.length && !shaped.length) {
-        status = 'unavailable';
-        message = '当前对客视图不展示该渠道的原始价格。';
-      }
+      const shaped = result.offers.map(buildInternalFlight);
       rows.push({
-        channel_id: result.channelId,
+        channel_id: view.id,
         channel_label: view.label,
-        status,
-        message: neutralized(message, view.label) || '',
+        status: result.status,
+        message: neutralized(result.message || '', view.label) || '',
         retrieved_at: result.retrievedAt,
         latency_ms: result.latencyMs,
+        ...(result.errorCode ? { error_code: result.errorCode } : {}),
         itineraries: shaped,
       });
     })());
   }
   const viewById = new Map(views.map(view => [view.id, view]));
-  if (selection.mode === 'requested') {
+  if (selection.mode === 'requested' && !customerView) {
     for (const id of selection.requested) {
       if (selection.selected.some(view => view.id === id)) continue;
       const view = viewById.get(id);
@@ -1121,53 +1609,90 @@ export async function runTravelFlightComparison(
     try { await context.observe(observations); } catch { /* telemetry never blocks a price result */ }
   }
   const order = new Map(views.map((view, index) => [view.id, index]));
-  rows.sort((a, b) => (order.get(a.channel_id) ?? 999) - (order.get(b.channel_id) ?? 999));
-  const notes = [
+  rows.sort((a, b) => (order.get(a.channel_id || '') ?? 999) - (order.get(b.channel_id || '') ?? 999));
+  const finalRows: FlightComparisonRow[] = customerView
+    ? rows.map(({ channel_id: _channelId, latency_ms: _latency, error_code: _errorCode, ...row }) => row)
+    : rows;
+  const internalNotes = [
     '只读机票现金价：不占位、不出票、不支付，也不写入订单、GMV 或收款。',
     '不同渠道的航司、时刻、行李、退改和是否联程不同，不能只按最低价判断同条件；请逐项核对。',
     '公开机票渠道已关闭隐藏城市票和虚拟联程；另一机票渠道只使用只读搜索工具，反馈/写入工具不在白名单。',
     '显式指定的渠道若查不到或缺少输入，会保留对应行。',
   ];
-  if (!rows.length) notes.push('没有可用且启用的机票渠道；请在设置 → AI 渠道管理中启用渠道，或明确指定渠道。');
+  const customerNotes = [
+    '只读机票参考价：不占位、不出票、不支付，也不写入订单、GMV 或收款。',
+    '不同渠道的航司、时刻、行李和退改条件可能不同，请逐项核对，不要只按最低价判断同条件。',
+    '对客报价最终以出票确认为准。',
+  ];
+  if (!finalRows.length) {
+    internalNotes.push('没有可用且启用的机票渠道；请在设置 → AI 渠道管理中启用渠道，或明确指定渠道。');
+    customerNotes.push('当前没有可用的对客机票渠道。');
+  }
   return {
     kind: 'flight_channel_comparison',
-    query: {
+    query: customerView ? {
       origin: input.origin,
       destination: input.destination,
       departure_date: input.departureDate,
       return_date: input.returnDate || null,
-      adults: clampInt(input.adults, 1, 1, 9),
-      children: clampInt(input.children, 0, 0, 8),
-      infants: clampInt(input.infants, 0, 0, 4),
+      adults,
+      children,
+      infants,
       cabin_class: input.cabinClass || null,
-      currency: String(input.currency || 'CNY').toUpperCase(),
+      currency,
+    } : {
+      origin: input.origin,
+      destination: input.destination,
+      departure_date: input.departureDate,
+      return_date: input.returnDate || null,
+      adults,
+      children,
+      infants,
+      cabin_class: input.cabinClass || null,
+      currency,
       channels_mode: selection.mode,
       requested_channels: selection.mode === 'requested' ? selection.requested : [],
     },
     retrieved_at: now().toISOString(),
-    rows,
+    rows: finalRows,
     customer_pricing: customerView,
     read_only: true,
-    notes,
+    notes: customerView ? customerNotes : internalNotes,
+    ...(customerView ? { customer_sanitized: true } : {}),
   };
 }
 
-function shapeActivity(item: ActivityOffer, customerView: boolean): ActivityComparisonRow['experiences'][number] | null {
+function buildInternalActivity(item: ActivityOffer): ActivityComparisonRow['experiences'][number] | null {
   if (!(item.fromPrice && item.fromPrice > 0)) return null;
   return {
     title: item.title,
     code: item.code,
-    from_price: customerView ? customerTravelAmount(item.fromPrice) : item.fromPrice,
+    from_price: item.fromPrice,
     currency: item.currency,
     rating: item.rating,
     review_count: item.reviewCount,
     duration_minutes: item.durationMinutes,
     free_cancellation: item.freeCancellation,
     category: item.category,
-    price_note: customerView
-      ? '对客参考价；具体场次、人数和取消条款以活动确认为准。'
-      : neutralized(item.priceNote, '活动渠道'),
-    is_customer_price: customerView || undefined,
+    price_note: neutralized(item.priceNote, '活动渠道'),
+  };
+}
+
+function buildCustomerActivity(item: ActivityOffer, channelId: string): ActivityComparisonRow['experiences'][number] | null {
+  if (!item.currency) return null;
+  const fromPrice = customerActivityPrice(channelId, item.fromPrice);
+  if (fromPrice === null) return null;
+  return {
+    title: item.title,
+    from_price: fromPrice,
+    currency: item.currency,
+    rating: item.rating,
+    review_count: item.reviewCount,
+    duration_minutes: item.durationMinutes,
+    free_cancellation: item.freeCancellation,
+    category: item.category,
+    price_note: '对客参考价；具体场次、人数和取消条款以活动确认为准。',
+    is_customer_price: true,
   };
 }
 
@@ -1180,23 +1705,37 @@ export async function runTravelActivityComparison(
   const customerView = context.customerTravelView === true;
   if (!input.searchTerm || !input.startDate) throw new Error('活动对比需要活动关键词和开始日期');
   const endDate = input.endDate || input.startDate;
+  const currency = String(input.currency || 'CNY').toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('币种需为三位 ISO 代码');
   const statuses = travelChannelStatuses(env, { authorized: context.flybestToken ? { flybest: true } : undefined });
-  const views = mergeTravelChannelSettings(statuses, context.rows || [], now());
+  const mergedViews = mergeTravelChannelSettings(statuses, context.rows || [], now());
+  const settingsReady = context.settingsReady !== false;
+  const views = settingsReady
+    ? mergedViews
+    : mergedViews.map(view => ({
+        ...view,
+        enabled: false,
+        isDefault: false,
+        state: 'disabled' as const,
+        reason: '渠道配置读取失败，本次查询已暂停，请管理员检查配置后重试。',
+      }));
   const selection = selectChannelsForKind(views, 'activity', input.channels);
   if (selection.unknown.length) throw new Error(`未知渠道：${selection.unknown.join('、')}`);
+  const selectedViews = selection.selected.filter(view => !customerView || travelChannelCustomerEligible(view.id, 'activity'));
   const rows: ActivityComparisonRow[] = [];
   const observations: TravelChannelObservation[] = [];
   const tasks: Array<Promise<void>> = [];
-  for (const view of selection.selected) {
+  for (const view of selectedViews) {
     const preflight = selectedViewResultMessage(view, 'activity');
     if (preflight) {
+      const preflightStatus = activePriceCapability(view, 'activity') ? rowStatusForView(view) : 'not_applicable';
       rows.push({
-        channel_id: view.id,
+        ...(customerView ? {} : { channel_id: view.id }),
         channel_label: view.label,
-        status: activePriceCapability(view, 'activity') ? rowStatusForView(view) : 'not_applicable',
-        message: preflight,
+        status: preflightStatus,
+        message: customerView ? customerRowMessage(preflightStatus) : preflight,
         retrieved_at: now().toISOString(),
-        latency_ms: 0,
+        ...(customerView ? {} : { latency_ms: 0 }),
         experiences: [],
       });
       continue;
@@ -1215,29 +1754,43 @@ export async function runTravelActivityComparison(
       } else {
         result = failureResult(view.id, nowMs(), '该渠道没有已实现的活动适配器。');
       }
-      if (result.latencyMs > 0) {
-        observations.push({
+      observations.push({
           channelId: view.id,
           status: result.status === 'error' ? 'failed' : 'success',
           latencyMs: result.latencyMs,
           checkedAt: result.retrievedAt,
-          message: result.status === 'error' ? neutralized(result.message || '', view.label) || '' : '',
+          message: result.status === 'error' ? (result.errorCode || 'QUERY_FAILED') : '',
+      });
+      if (customerView) {
+        const shaped = result.offers.map(item => buildCustomerActivity(item, view.id)).filter((item): item is ActivityComparisonRow['experiences'][number] => item !== null);
+        const status: ComparisonRowStatus = result.status === 'ok'
+          ? (shaped.length ? 'ok' : 'unavailable')
+          : result.status === 'error' ? 'unavailable' : result.status;
+        rows.push({
+          channel_id: view.id,
+          channel_label: view.label,
+          status,
+          message: customerRowMessage(status, result.offers.length > 0),
+          retrieved_at: result.retrievedAt,
+          experiences: shaped,
         });
+        return;
       }
-      const shaped = result.offers.map(item => shapeActivity(item, customerView)).filter((item): item is ActivityComparisonRow['experiences'][number] => item !== null);
+      const shaped = result.offers.map(buildInternalActivity).filter((item): item is ActivityComparisonRow['experiences'][number] => item !== null);
       rows.push({
-        channel_id: result.channelId,
+        channel_id: view.id,
         channel_label: view.label,
         status: result.status,
         message: neutralized(result.message || '', view.label) || '',
         retrieved_at: result.retrievedAt,
         latency_ms: result.latencyMs,
+        ...(result.errorCode ? { error_code: result.errorCode } : {}),
         experiences: shaped,
       });
     })());
   }
   const viewById = new Map(views.map(view => [view.id, view]));
-  if (selection.mode === 'requested') {
+  if (selection.mode === 'requested' && !customerView) {
     for (const id of selection.requested) {
       if (selection.selected.some(view => view.id === id)) continue;
       const view = viewById.get(id);
@@ -1259,45 +1812,101 @@ export async function runTravelActivityComparison(
     try { await context.observe(observations); } catch { /* telemetry never blocks a price result */ }
   }
   const order = new Map(views.map((view, index) => [view.id, index]));
-  rows.sort((a, b) => (order.get(a.channel_id) ?? 999) - (order.get(b.channel_id) ?? 999));
-  const notes = [
+  rows.sort((a, b) => (order.get(a.channel_id || '') ?? 999) - (order.get(b.channel_id || '') ?? 999));
+  const finalRows: ActivityComparisonRow[] = customerView
+    ? rows.map(({ channel_id: _channelId, latency_ms: _latency, error_code: _errorCode, ...row }) => row)
+    : rows;
+  const internalNotes = [
     '只读活动起价：不预订、不占位、不支付。',
     '不同活动的内容、时长、人数、税费与取消条款不同，起价不能直接当作同条件比较。',
     '显式指定的渠道若查不到或缺少输入，会保留对应行。',
   ];
-  if (!rows.length) notes.push('没有可用且启用的活动渠道；请在设置 → AI 渠道管理中启用渠道，或明确指定渠道。');
+  const customerNotes = [
+    '只读活动起价：不预订、不占位、不支付。',
+    '不同活动的内容、时长、人数、税费与取消条款不同，起价不能直接当作同条件比较。',
+    '对客报价最终以奢隐确认为准。',
+  ];
+  if (!finalRows.length) {
+    internalNotes.push('没有可用且启用的活动渠道；请在设置 → AI 渠道管理中启用渠道，或明确指定渠道。');
+    customerNotes.push('当前没有可用的对客活动渠道。');
+  }
   return {
     kind: 'activity_channel_comparison',
-    query: {
+    query: customerView ? {
       search_term: input.searchTerm,
       start_date: input.startDate,
       end_date: endDate,
-      currency: String(input.currency || 'CNY').toUpperCase(),
+      currency,
+      locale: input.locale || 'en-US',
+    } : {
+      search_term: input.searchTerm,
+      start_date: input.startDate,
+      end_date: endDate,
+      currency,
       locale: input.locale || 'en-US',
       channels_mode: selection.mode,
       requested_channels: selection.mode === 'requested' ? selection.requested : [],
     },
     retrieved_at: now().toISOString(),
-    rows,
+    rows: finalRows,
     customer_pricing: customerView,
     read_only: true,
-    notes,
+    notes: customerView ? customerNotes : internalNotes,
+    ...(customerView ? { customer_sanitized: true } : {}),
   };
 }
 
 /**
- * Load runtime channel preferences and refresh an expiring OAuth token for the
- * current request. Requires a service-role client; never call it from browser.
+ * Load runtime channel preferences for one request. Requires a service-role
+ * client; never call it from browser. OAuth tokens are read here only to know
+ * whether FlyBest is authorized. Refresh happens lazily inside the FlyBest
+ * adapter after it has been selected and passed the enabled preflight.
  */
 export async function loadTravelComparisonRuntime(
   adminClient: any,
   env: EnvReader = runtimeEnv,
-): Promise<Pick<TravelComparisonContext, 'rows' | 'flybestToken'>> {
-  const { rows } = await loadTravelChannelSettings(adminClient);
-  if (!adminClient?.from) return { rows, flybestToken: null };
-  const resolved = await resolveActiveOAuthToken(adminClient, 'flybest');
+  options: { userId?: string } = {},
+): Promise<Pick<TravelComparisonContext, 'rows' | 'flybestToken' | 'settingsReady' | 'settingsError' | 'confirmedHotelProfiles'>> {
+  const settings = await loadTravelChannelSettings(adminClient);
+  if (!adminClient?.from) {
+    return {
+      rows: settings.rows,
+      flybestToken: null,
+      settingsReady: false,
+      settingsError: settings.error || '数据库客户端不可用',
+      confirmedHotelProfiles: [],
+    };
+  }
+  const stored = await loadStoredOAuthToken(adminClient, 'flybest');
+  let confirmedHotelProfiles: ConfirmedHotelProfile[] = [];
+  if (options.userId) {
+    try {
+      const { data, error } = await adminClient
+        .from('hotel_profiles')
+        .select('city,hotel_name,hotel_name_en,provider_id,aliases')
+        .eq('user_id', options.userId);
+      if (!error && Array.isArray(data)) {
+        confirmedHotelProfiles = data
+          .filter((row: unknown) => Boolean(row) && typeof row === 'object')
+          .map((row: Record<string, unknown>) => ({
+            city: typeof row.city === 'string' ? row.city : undefined,
+            hotelName: String(row.hotel_name || '').trim(),
+            hotelNameEn: typeof row.hotel_name_en === 'string' ? row.hotel_name_en : undefined,
+            providerId: typeof row.provider_id === 'string' && row.provider_id.trim() ? row.provider_id.trim() : undefined,
+            aliases: Array.isArray(row.aliases) ? row.aliases.map((item: unknown) => String(item)).filter(Boolean) : [],
+          }))
+          .filter((row: ConfirmedHotelProfile) => Boolean(row.hotelName));
+      }
+    } catch {
+      // The pending hotel profile table is optional; identity matching still
+      // validates city + name without it.
+    }
+  }
   return {
-    rows,
-    flybestToken: resolved.token ? { accessToken: resolved.token.accessToken, expiresAt: resolved.token.expiresAt } : null,
+    rows: settings.rows,
+    flybestToken: stored ? { accessToken: stored.accessToken, expiresAt: stored.expiresAt } : null,
+    settingsReady: settings.schemaReady,
+    ...(settings.error ? { settingsError: settings.error } : {}),
+    confirmedHotelProfiles,
   };
 }

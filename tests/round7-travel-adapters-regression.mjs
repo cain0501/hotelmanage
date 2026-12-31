@@ -419,7 +419,8 @@ function trivagoPayload(price = '¥100', options = {}) {
   assert.match(calls[0].body.query, /广州瑰丽酒店/);
   const invalid = await queryCtripWendao({ hotelName: '测试酒店' }, { token: 'ctrip_test_token', fetchImpl: async () => new Response(JSON.stringify({ error: 'Invalid token' }), { status: 200, headers: { 'content-type': 'application/json' } }) });
   assert.equal(invalid.status, 'error');
-  assert.match(invalid.message, /授权异常|Invalid token/);
+  assert.match(invalid.message, /授权|未能完成|暂不可用|未返回可用/);
+  assert.equal(invalid.message.includes('Invalid token'), false, 'supplier error text must not be echoed');
 }
 
 // ---------- FlyBest ----------
@@ -514,7 +515,7 @@ function trivagoPayload(price = '¥100', options = {}) {
     env: env({}), rows: [{ channel_id: 'skiplagged', enabled: false, is_default: false }], fetchImpl: routerFetch([trivago]), customerTravelView: true,
   });
   assert.equal(customer.customer_pricing, true);
-  assert.equal(customer.rows[0].offers[0].price_per_night, 107, 'customer view applies the existing 7% customer pricing boundary');
+  assert.equal(customer.rows[0].offers[0].price_per_night, 100, 'Trivago customer view is zero markup');
   assert.equal(customer.rows[0].offers[0].is_customer_price, true);
   assert.equal(customer.rows[0].offers[0].price_note.includes('对客参考价'), true);
 
@@ -571,7 +572,7 @@ function trivagoPayload(price = '¥100', options = {}) {
   const customer = await runTravelFlightComparison({
     origin: 'CAN', destination: 'BKK', departureDate: DATE_IN, adults: 1, currency: 'CNY', channels: ['kiwi'],
   }, { env: env({}), fetchImpl: routerFetch([kiwi]), customerTravelView: true });
-  assert.equal(customer.rows[0].itineraries[0].price, 683.73);
+  assert.equal(customer.rows[0].itineraries[0].price, 639, 'all customer flight prices are zero markup');
   assert.equal(customer.rows[0].itineraries[0].is_customer_price, true);
 }
 
@@ -620,26 +621,42 @@ function trivagoPayload(price = '¥100', options = {}) {
 
 // ---------- Exact comparable groups ----------
 {
+  const groupOptions = {
+    audience: 'internal', nights: 2, rooms: 1, checkIn: DATE_IN, checkOut: DATE_OUT,
+    adults: 2, children: 0, childAges: [],
+  };
   const offer = (channel, price, extra = {}) => ({
     channel_id: channel, channel_label: channel === 'a' ? '渠道甲' : '渠道乙', status: 'ok', message: '', retrieved_at: '2026-12-31T00:00:00Z', latency_ms: 10,
     offers: [{
-      price_kind: 'cash', currency: 'CNY', price_per_night: price, total_price: price * 2, tax_included: true,
-      room_name: '豪华大床房', bed_type: '1 张特大床', meal_plan: '含双早', cancel_policy: '不可取消', refundable: false,
-      inventory_status: 'unknown', inventory_remaining: null, is_on_request: null, is_sandbox: false, ...extra,
+      price_kind: 'cash', currency: 'CNY', price_basis: 'channel_reference',
+      price_per_night: price, price_per_room_per_night: price, price_all_rooms_per_night: price, total_price: price * 2,
+      tax_included: true, room_name: '豪华大床房', bed_type: '1 张特大床', meal_plan: '含双早',
+      cancel_policy: '2027-03-14 18:00 前可免费取消', cancel_deadline: '2027-03-14T18:00', refundable: true,
+      inventory_status: 'known', inventory_remaining: 5, is_on_request: false, is_sandbox: false,
+      hotel_name: '广州瑰丽酒店', ...extra,
     }],
   });
-  const grouped = findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { meal_plan: '含早餐' })]);
+  const grouped = findComparableOfferGroups([offer('a', 5880), offer('b', 5600)], groupOptions);
   assert.equal(grouped.length, 1, 'two channels with the same normalized terms must form a group');
   assert.equal(grouped[0].lowest_price_per_night, 5600);
-  assert.match(grouped[0].basis, /含早餐/);
-  const unknownBed = findComparableOfferGroups([offer('a', 5880, { bed_type: undefined }), offer('b', 5600, { bed_type: undefined })]);
+  assert.equal(grouped[0].lowest_total_price, 11200, 'the authoritative total decides the lowest quote');
+  assert.match(grouped[0].basis, /双早/);
+  const unknownBed = findComparableOfferGroups([offer('a', 5880, { bed_type: undefined }), offer('b', 5600, { bed_type: undefined })], groupOptions);
   assert.equal(unknownBed.length, 0, 'unknown bed type must not be grouped');
-  const differentMeal = findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { meal_plan: '含早餐', refundable: true })]);
-  assert.equal(differentMeal.length, 0, 'different cancellation terms must not be grouped');
+  assert.equal(findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { meal_plan: '含早餐' })], groupOptions).length, 0, 'generic breakfast without a count is unknown');
+  assert.equal(findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { meal_plan: '含单早' })], groupOptions).length, 0, 'single vs double breakfast must not group');
+  assert.equal(findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { meal_plan: '无早' })], groupOptions).length, 0, 'no breakfast vs included breakfast must not group');
+  assert.equal(findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { cancel_policy: '2027-03-15 18:00 前可免费取消', cancel_deadline: '2027-03-15T18:00' })], groupOptions).length, 0, 'different refund deadlines must not group');
+  assert.equal(findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { refundable: false, cancel_policy: '不可退款', cancel_deadline: undefined })], groupOptions).length, 0, 'different deduction conditions must not group');
+  assert.equal(findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { inventory_status: 'unknown', inventory_remaining: null })], groupOptions).length, 0, 'unconfirmed inventory must not enter a lowest-price group');
+  assert.equal(findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { is_on_request: null })], groupOptions).length, 0, 'unknown on-request state must not enter a group');
+  assert.equal(findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { is_sandbox: true })], groupOptions).length, 0, 'sandbox offers must not enter a lowest-price group');
+  assert.equal(findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { price_basis: 'public_price' })], groupOptions).length, 0, 'different internal price bases must not group');
+  assert.equal(findComparableOfferGroups([offer('a', 5880), offer('b', 5600, { price_kind: 'points' })], groupOptions).length, 0, 'points valuations must not enter cash lowest-price groups');
   const sameChannel = findComparableOfferGroups([{
     ...offer('a', 5880),
     offers: [offer('a', 5880).offers[0], offer('a', 5600).offers[0]],
-  }]);
+  }], groupOptions);
   assert.equal(sameChannel.length, 0, 'a group needs at least two distinct channels');
 }
 

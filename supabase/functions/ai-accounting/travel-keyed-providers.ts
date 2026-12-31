@@ -12,6 +12,7 @@ import {
   asString,
   assertBusinessSuccess,
   cleanSupplierText,
+  decideHotelMatch,
   elapsed,
   extractMcpJson,
   failureResult,
@@ -28,6 +29,7 @@ import {
 } from './travel-adapter-common.ts';
 import type { AdapterResult, TravelOffer } from './travel-adapter-common.ts';
 import { findMyTourHotel } from './travel-keyless-providers.ts';
+import { safeTravelDiagnostic, safeTravelHint, TravelProviderError } from './travel-errors.ts';
 
 const LITEAPI_URL = 'https://mcp.connect.nuitee.com/api/mcp';
 const DIRECTRATE_URL = 'https://api.directrate.dev/mcp';
@@ -45,6 +47,8 @@ export type LiteApiHotelInput = {
   children?: number;
   childAges?: number[];
   currency?: string;
+  /** Preferred confirmed mapping, when a hotel profile already has a LiteAPI id. */
+  providerHotelId?: string;
 };
 
 export type DirectRateAwardInput = {
@@ -136,6 +140,18 @@ function sumAmounts(value: unknown): { amount: number; currency?: string } | nul
   return found ? { amount: total, currency } : null;
 }
 
+function commissionSum(value: unknown): { amount: number; currency?: string } | null {
+  if (Array.isArray(value)) return sumAmounts(value);
+  if (isRecord(value)) {
+    const parsed = firstAmount(value);
+    return parsed.amount === undefined ? null : { amount: parsed.amount, currency: parsed.currency };
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return { amount: value };
+  return null;
+}
+
+const roundMoney = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
+
 function liteApiHotelList(payload: Record<string, unknown>): Record<string, unknown>[] {
   const direct = payload.data;
   if (Array.isArray(direct)) return direct.filter(isRecord);
@@ -192,7 +208,6 @@ function liteApiOfferFromRoomType(
   hotelId: string | undefined,
   nights: number,
   rooms: number,
-  requestedCurrency: string,
   sandbox: boolean,
 ): TravelOffer | null {
   const rates = Array.isArray(roomType.rates) ? roomType.rates.filter(isRecord) : [];
@@ -201,6 +216,13 @@ function liteApiOfferFromRoomType(
   const offerRetail = firstAmount(roomType.offerRetailRate);
   let grossTotal = offerRetail.amount;
   let grossCurrency = offerRetail.currency;
+  const rateCurrencies = rates
+    .map(rate => {
+      const retail = isRecord(rate.retailRate) ? rate.retailRate : {};
+      return sumAmounts(retail.total)?.currency || asString(rate.currency);
+    })
+    .filter((value): value is string => Boolean(value));
+  if (!grossCurrency && rateCurrencies.length && new Set(rateCurrencies).size === 1) grossCurrency = rateCurrencies[0];
   if (grossTotal === undefined) {
     const summed = rates
       .map(rate => sumAmounts(isRecord(rate.retailRate) ? rate.retailRate.total : undefined))
@@ -212,18 +234,34 @@ function liteApiOfferFromRoomType(
   if (!(grossTotal > 0)) return null;
   let commissionTotal = 0;
   let commissionCurrency: string | undefined;
+  let commissionDeclared = true;
+  let commissionCurrencyConflict = false;
   for (const rate of rates) {
-    const commission = sumAmounts(rate.commission);
-    if (commission) {
-      if (commissionCurrency && commission.currency && commission.currency !== commissionCurrency) continue;
-      commissionCurrency = commission.currency || commissionCurrency;
-      commissionTotal += commission.amount;
+    const commission = commissionSum(rate.commission);
+    if (!commission) {
+      commissionDeclared = false;
+      continue;
     }
+    if (commissionCurrency && commission.currency && commission.currency !== commissionCurrency) {
+      commissionCurrencyConflict = true;
+      continue;
+    }
+    commissionCurrency = commission.currency || commissionCurrency;
+    commissionTotal += commission.amount;
   }
-  const safeCommission = commissionCurrency && grossCurrency && commissionCurrency !== grossCurrency ? 0 : commissionTotal;
-  const netTotal = Math.max(0, grossTotal - safeCommission);
-  const currency = grossCurrency || commissionCurrency || requestedCurrency;
-  const pricePerNight = Math.round((netTotal / Math.max(1, nights) / Math.max(1, rooms)) * 100) / 100;
+  const commissionKnown = commissionDeclared && !commissionCurrencyConflict;
+  const commissionCurrencyVerified = commissionTotal === 0
+    || Boolean(commissionCurrency && grossCurrency && commissionCurrency === grossCurrency);
+  const netKnown = commissionKnown
+    && Boolean(grossCurrency)
+    && commissionCurrencyVerified
+    && commissionTotal >= 0
+    && commissionTotal <= grossTotal;
+  const netTotal = netKnown ? roundMoney(grossTotal - commissionTotal) : undefined;
+  const currency = grossCurrency || commissionCurrency || undefined;
+  const pricePerNight = netTotal === undefined
+    ? undefined
+    : roundMoney(netTotal / Math.max(1, nights) / Math.max(1, rooms));
   const name = asString(first.name);
   const boardName = asString(first.boardName) || asString(first.boardType);
   const taxLists = rates.map(rate => {
@@ -231,8 +269,10 @@ function liteApiOfferFromRoomType(
     return Array.isArray(retail.taxesAndFees) ? retail.taxesAndFees.filter(isRecord) : null;
   });
   let taxIncluded: boolean | null = null;
+  // Every returned rate must state its tax fields. A single missing list makes
+  // the whole offer's tax basis unknown; "some rates known" is not proof.
   const knownTaxLists = taxLists.filter((item): item is Record<string, unknown>[] => item !== null);
-  if (knownTaxLists.length) {
+  if (knownTaxLists.length === rates.length) {
     taxIncluded = knownTaxLists.every(list => list.every(item => item.included !== false || Number(item.amount) === 0));
   }
   const cancel = cancellationFromLiteApi(first);
@@ -240,7 +280,9 @@ function liteApiOfferFromRoomType(
     priceKind: 'cash',
     currency,
     pricePerNight,
-    totalPrice: Math.round(netTotal * 100) / 100,
+    totalPrice: netTotal,
+    totalIsEstimate: false,
+    priceBasis: 'net_estimate',
     taxIncluded,
     roomName: name || asString(first.name) || '房型名称未返回',
     roomNameEn: name,
@@ -250,27 +292,29 @@ function liteApiOfferFromRoomType(
     inventoryStatus: 'unknown',
     isOnRequest: null,
     isSandbox: sandbox,
+    grossTotalPrice: roundMoney(grossTotal),
+    netTotalPrice: netTotal,
+    netKnown,
+    commissionKnown,
+    ...(commissionKnown ? { commissionAmount: roundMoney(commissionTotal) } : {}),
+    ...(commissionCurrency ? { commissionCurrency } : {}),
+    ...(commissionKnown ? { commissionBasis: 'stay_total' } : {}),
     hotelName: undefined,
     providerHotelId: hotelId,
     priceNote: [
       'LiteAPI 渠道价',
-      safeCommission > 0
-        ? `报价总额 ${grossTotal} 含佣，已按总额减佣金 ${safeCommission} 估算净价（${currency}）`
-        : '返回报价未包含可扣除佣金，按返回总额计',
+      netKnown
+        ? `含佣总价 ${roundMoney(grossTotal)}${currency ? ` ${currency}` : ''}，佣金 ${roundMoney(commissionTotal)}，已按总价扣佣一次估算净价 ${netTotal}`
+        : commissionKnown
+          ? '已返回佣金金额，但币种或扣佣依据不完整，未推算净价或对客售价'
+          : '未返回可验证的佣金结构，未推算净价或对客售价',
       sandbox ? '沙盒价格，不承诺真实可订' : '请以预订/确认时价格为准',
       boardName ? `餐食：${boardName}` : '',
     ].filter(Boolean).join('；'),
-    rawDetails: {
-      grossTotal,
-      commissionTotal: safeCommission,
-      netTotal,
-      boardType: asString(first.boardType),
-      refundableTag: asString(first.cancellationPolicies && isRecord(first.cancellationPolicies) ? first.cancellationPolicies.refundableTag : undefined),
-      offerId: asString(roomType.offerId),
-      rateId: asString(first.rateId),
-      occupancyNumber: asNumber(first.occupancyNumber),
-    },
-  };
+    ...(isRecord(first.cancellationPolicies) && asString(first.cancellationPolicies.refundableTag)
+      ? { rawDetails: { refundableTag: asString(first.cancellationPolicies.refundableTag) } }
+      : {}),
+  } satisfies TravelOffer;
 }
 
 export async function queryLiteApiHotel(
@@ -282,11 +326,19 @@ export async function queryLiteApiHotel(
   if (!asString(input.hotelName)) return needsInputResult('liteapi', startedAt, '需要酒店名称');
   const nights = nightsFrom(input.checkIn, input.checkOut);
   if (!nights) return needsInputResult('liteapi', startedAt, 'LiteAPI 查询需要有效的入住和退房日期');
-  const rooms = Math.min(8, Math.max(1, Math.trunc(Number(input.rooms) || 1)));
-  const adults = Math.min(16, Math.max(1, Math.trunc(Number(input.adults) || 2)));
-  const childAges = Array.isArray(input.childAges) ? input.childAges.map(age => Math.min(17, Math.max(0, Math.trunc(age)))) : [];
+  const requestedRooms = Math.trunc(Number(input.rooms) || 1);
+  const requestedAdults = Math.trunc(Number(input.adults) || 2);
+  const childAges = Array.isArray(input.childAges) ? input.childAges.map(age => Math.trunc(Number(age))) : [];
   const childCount = Math.max(0, Math.trunc(Number(input.children) || 0));
+  if (requestedRooms < 1 || requestedRooms > 8) return needsInputResult('liteapi', startedAt, 'LiteAPI 仅支持 1-8 间房，请调整间数后重试。');
+  if (requestedAdults < 1 || requestedAdults > 16) return needsInputResult('liteapi', startedAt, 'LiteAPI 每间房仅支持 1-16 位成人，请调整人数后重试。');
+  if (childCount > 8 || childAges.some(age => !Number.isInteger(age) || age < 0 || age > 17)) {
+    return needsInputResult('liteapi', startedAt, 'LiteAPI 儿童人数或年龄超出支持范围（0-17 岁，最多 8 位）。');
+  }
   if (childCount > 0 && childAges.length === 0) return needsInputResult('liteapi', startedAt, '携带儿童时需要提供儿童年龄数组');
+  if (childCount > 0 && childAges.length !== childCount) return needsInputResult('liteapi', startedAt, '儿童人数必须与儿童年龄数量一致，未减少人数或继续查询。');
+  const rooms = requestedRooms;
+  const adults = requestedAdults;
   const occupancies = Array.from({ length: rooms }, (_, index) => ({
     adults,
     ...(index === 0 && childAges.length ? { children: childAges } : {}),
@@ -313,45 +365,56 @@ export async function queryLiteApiHotel(
     const hotelList = liteApiHotelList(payload);
     if (!hotelList.length) return notFoundResult('liteapi', startedAt, 'LiteAPI 未返回匹配酒店的房型价格');
     const nameMap = liteApiHotelNames(payload);
-    let selected: Record<string, unknown> | null = null;
-    let selectedName = '';
-    if (hotelList.length === 1) {
-      selected = hotelList[0];
-      const id = asString(selected.hotelId) || '';
-      selectedName = nameMap.get(id) || asString(selected.hotelName) || asString(selected.name) || input.hotelName;
-    } else {
-      let bestScore = 0;
-      for (const hotel of hotelList) {
-        const id = asString(hotel.hotelId) || '';
-        const name = nameMap.get(id) || asString(hotel.hotelName) || asString(hotel.name) || '';
-        const score = hotelNameMatchScore(input.hotelName, name);
-        if (score > bestScore) {
-          bestScore = score;
-          selected = hotel;
-          selectedName = name;
-        }
-      }
+    const hotelIdOf = (item: Record<string, unknown>) => asString(item.hotelId) || asString(item.id);
+    const hotelNameOf = (item: Record<string, unknown>) => {
+      const id = hotelIdOf(item) || '';
+      return nameMap.get(id) || asString(item.hotelName) || asString(item.name);
+    };
+    const hotelCityOf = (item: Record<string, unknown>) => {
+      const hotelData = isRecord(item.hotelData) ? item.hotelData : {};
+      const address = isRecord(item.address) ? item.address : {};
+      return asString(item.city) || asString(item.cityName) || asString(hotelData.city)
+        || asString(hotelData.cityName) || asString(address.city);
+    };
+    const identity = decideHotelMatch(hotelList, input.hotelName, {
+      city: input.city,
+      nameOf: hotelNameOf,
+      cityOf: hotelCityOf,
+      idOf: hotelIdOf,
+      confirmedProviderId: input.providerHotelId,
+      minimumScore: 0.9,
+    });
+    if (identity.status === 'ambiguous') {
+      return needsInputResult('liteapi', startedAt, 'LiteAPI 返回多家相近酒店，无法确认具体酒店；需人工确认酒店身份后再查询，未返回价格。');
     }
-    if (!selected) return notFoundResult('liteapi', startedAt, `LiteAPI 返回 ${hotelList.length} 家酒店但未匹配到目标酒店`, { requested: input.hotelName });
+    if (identity.status !== 'matched') {
+      return notFoundResult('liteapi', startedAt, `LiteAPI 返回 ${hotelList.length} 家酒店但未匹配到目标酒店（城市或酒店名不一致），未返回价格`);
+    }
+    const selected = identity.item;
+    const selectedName = hotelNameOf(selected) || input.hotelName;
     const roomTypes = Array.isArray(selected.roomTypes) ? selected.roomTypes.filter(isRecord) : [];
-    const sandbox = Boolean(payload.sandbox === true || selected.sandbox === true || /^sand_/i.test(options.apiKey));
+    const sandbox = Boolean(
+      payload.sandbox === true || payload.isSandbox === true
+      || selected.sandbox === true || selected.isSandbox === true
+      || /^sand_/i.test(options.apiKey),
+    );
     const offers = roomTypes
-      .map(roomType => liteApiOfferFromRoomType(roomType, asString(selected!.hotelId), nights, rooms, String(args.currency), sandbox))
+      .map(roomType => liteApiOfferFromRoomType(roomType, asString(selected.hotelId), nights, rooms, sandbox))
       .filter((offer): offer is TravelOffer => offer !== null)
       .map(offer => ({ ...offer, hotelName: selectedName || input.hotelName }))
-      .sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity))
-      .slice(0, 8);
+      .sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity));
     return okResult('liteapi', startedAt, offers, {
       selected_hotel_name: selectedName,
       provider_hotel_id: asString(selected.hotelId),
       sandbox,
-      commission_adjusted: true,
+      commission_adjusted: offers.some(offer => offer.netKnown === true),
+      identity_verified: true,
       note: sandbox
         ? 'LiteAPI 沙盒价格，不是真实可订报价；仅用于接口验证。'
-        : 'LiteAPI 返回的含佣报价已折算净价；实际扣佣与税费以预订为准。',
+        : 'LiteAPI 只有金额、币种和佣金依据完整时才折算净价；实际扣佣与税费以预订为准。',
     });
   } catch (error) {
-    return failureResult('liteapi', startedAt, `LiteAPI 查询失败：${cleanSupplierText(error instanceof Error ? error.message : error, 300)}`);
+    return failureResult('liteapi', startedAt, safeTravelHint('LiteAPI', error), undefined, safeTravelDiagnostic(error));
   }
 }
 
@@ -384,11 +447,16 @@ export async function queryDirectRateAward(
   if (!DIRECTRATE_CHAINS.has(chain)) return needsInputResult('directrate', startedAt, `不支持的 Directrate 酒店集团：${chain}`);
   const nights = nightsFrom(input.checkIn, input.checkOut);
   if (!nights) return needsInputResult('directrate', startedAt, 'Directrate 查询需要有效的入住和退房日期');
-  const rooms = Math.min(8, Math.max(1, Math.trunc(Number(input.rooms) || 1)));
-  const adults = Math.min(8, Math.max(1, Math.trunc(Number(input.adults) || 2)));
+  const rooms = Math.trunc(Number(input.rooms) || 1);
+  const adults = Math.trunc(Number(input.adults) || 2);
   const childAges = Array.isArray(input.childAges)
-    ? input.childAges.map(age => Math.min(17, Math.max(0, Math.trunc(age)))).slice(0, 8)
+    ? input.childAges.map(age => Math.trunc(Number(age)))
     : [];
+  if (rooms < 1 || rooms > 8) return needsInputResult('directrate', startedAt, 'Directrate 仅支持 1-8 间房，请调整间数后重试。');
+  if (adults < 1 || adults > 8) return needsInputResult('directrate', startedAt, 'Directrate 每间房仅支持 1-8 位成人，请调整人数后重试。');
+  if (childAges.length > 8 || childAges.some(age => !Number.isInteger(age) || age < 0 || age > 17)) {
+    return needsInputResult('directrate', startedAt, 'Directrate 儿童人数或年龄超出支持范围（0-17 岁，最多 8 位）。');
+  }
   try {
     const client = compactMcp(DIRECTRATE_URL, { 'x-api-key': options.apiKey }, options.fetchImpl, options.timeoutMs ?? 35000);
     let hotelCode = asString(input.hotelCode);
@@ -443,7 +511,7 @@ export async function queryDirectRateAward(
     const lowestCash = asNumber(cash.lowest_cash_after_tax) ?? asNumber(cash.lowest_cash);
     const cpp = asNumber(payload.cpp);
     if (status && !['available', 'ok', 'success'].includes(status.toLowerCase())) {
-      return notFoundResult('directrate', startedAt, `Directrate 状态：${status}${asString(payload.note) ? `，${asString(payload.note)}` : ''}`, {
+      return notFoundResult('directrate', startedAt, 'Directrate 未返回可用积分房。', {
         chain, hotel_code: hotelCode, credits_charged: creditsCharged,
       });
     }
@@ -481,7 +549,7 @@ export async function queryDirectRateAward(
       } satisfies TravelOffer;
     }).filter((offer): offer is TravelOffer => offer !== null)
       .sort((a, b) => (a!.pointsPerNight || Infinity) - (b!.pointsPerNight || Infinity))
-      .slice(0, 6);
+      ;
     if (!offers.length && payload.lowest_points !== null && payload.lowest_points !== undefined) {
       const lowestPoints = asNumber(payload.lowest_points);
       if (lowestPoints && lowestPoints > 0) {
@@ -516,7 +584,7 @@ export async function queryDirectRateAward(
       note: 'Directrate 积分房只读参考；积分房会消耗账户 credits。',
     });
   } catch (error) {
-    return failureResult('directrate', startedAt, `Directrate 积分查询失败：${cleanSupplierText(error instanceof Error ? error.message : error, 300)}`);
+    return failureResult('directrate', startedAt, safeTravelHint('Directrate', error), undefined, safeTravelDiagnostic(error));
   }
 }
 
@@ -569,8 +637,7 @@ export async function queryCtripWendao(
     });
     const rawText = (await response.text()).slice(0, 60000);
     if (!response.ok) {
-      const preview = cleanSupplierText(rawText, 240);
-      throw new Error(`问道返回 HTTP ${response.status}${preview ? `：${preview}` : ''}`);
+      throw new TravelProviderError(`HTTP_${response.status}`, '问道返回 HTTP 错误', response.status);
     }
     const trimmed = rawText.trim();
     if (!trimmed) throw new Error('问道返回空响应');
@@ -579,7 +646,7 @@ export async function queryCtripWendao(
       const parsed = parseJsonText(trimmed);
       if (isRecord(parsed)) {
         if (parsed.success === false || parsed.error || parsed.code && Number(parsed.code) >= 400) {
-          throw new Error(cleanSupplierText(parsed.message || parsed.error || parsed.msg || '问道返回错误', 240));
+          throw new TravelProviderError('BUSINESS_ERROR', '问道返回错误');
         }
         const candidate = parsed.answer ?? parsed.content ?? parsed.data ?? parsed.result ?? parsed.message;
         if (typeof candidate === 'string' && candidate.trim()) summary = candidate;
@@ -593,7 +660,7 @@ export async function queryCtripWendao(
     const text = narrativeText(summary, 4000);
     if (!text) throw new Error('问道返回内容为空');
     if (/invalid token|unauthorized|forbidden|expired/i.test(text.slice(0, 600)) && text.length < 1000) {
-      throw new Error(`问道授权异常：${text.slice(0, 180)}`);
+      throw new TravelProviderError('AUTH_UNAVAILABLE', '问道授权异常');
     }
     const offer: TravelOffer = {
       priceKind: 'reference_text',
@@ -613,7 +680,7 @@ export async function queryCtripWendao(
     });
   } catch (error) {
     if (controller.signal.aborted) return failureResult('ctrip', startedAt, `问道查询超时（${timeoutMs}ms）`);
-    return failureResult('ctrip', startedAt, `问道查询失败：${cleanSupplierText(error instanceof Error ? error.message : error, 300)}`);
+    return failureResult('ctrip', startedAt, safeTravelHint('问道', error), undefined, safeTravelDiagnostic(error));
   } finally {
     clearTimeout(timer);
   }
@@ -668,6 +735,111 @@ function findFlyBestRateRecords(payload: unknown, depth = 0): Record<string, unk
   return [];
 }
 
+const FLYBEST_COMMISSION_AMOUNT_KEYS = [
+  'commission', 'commission_amount', 'commissionAmount', 'supplier_commission', 'supplierCommission',
+  'total_commission', 'totalCommission',
+];
+const FLYBEST_COMMISSION_RATE_KEYS = ['commission_rate', 'commissionRate', 'commission_percent', 'commissionPercent'];
+const FLYBEST_COMMISSION_BASIS_KEYS = ['commission_basis', 'commissionBasis'];
+
+/**
+ * FlyBest commission is shown only when the supplier returns a structured
+ * amount (or an explicit zero). Natural-language text, percentages without a
+ * verified basis, and other channels' rates are never converted into an amount.
+ */
+function flyBestCommission(record: Record<string, unknown>): {
+  known: boolean;
+  amount?: number;
+  currency?: string;
+  ratePercent?: number;
+  basis?: string;
+} {
+  let ratePercent: number | undefined;
+  for (const key of FLYBEST_COMMISSION_RATE_KEYS) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      ratePercent = value;
+      break;
+    }
+  }
+  let basis: string | undefined;
+  for (const key of FLYBEST_COMMISSION_BASIS_KEYS) {
+    const value = asString(record[key]);
+    if (value) {
+      basis = value.slice(0, 80);
+      break;
+    }
+  }
+  const presentKeys = FLYBEST_COMMISSION_AMOUNT_KEYS.filter((key) => {
+    const value = record[key];
+    return value !== null && value !== undefined && value !== '';
+  });
+  if (!presentKeys.length) return { known: false, ...(ratePercent !== undefined ? { ratePercent } : {}), ...(basis ? { basis } : {}) };
+  const parsed: Array<{ amount: number; currency?: string }> = [];
+  for (const key of presentKeys) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      parsed.push({
+        amount: value,
+        currency: asString(record.commission_currency) || asString(record.commissionCurrency),
+      });
+      continue;
+    }
+    if (isRecord(value)) {
+      const amount = asNumber(value.amount ?? value.total ?? value.value);
+      if (amount === undefined) continue;
+      parsed.push({
+        amount,
+        currency: asString(value.currency) || asString(value.currency_code)
+          || asString(record.commission_currency) || asString(record.commissionCurrency),
+      });
+      if (ratePercent === undefined) {
+        const nestedRate = asNumber(value.rate ?? value.percent ?? value.percentage);
+        if (nestedRate !== undefined) ratePercent = nestedRate;
+      }
+      if (!basis) {
+        const nestedBasis = asString(value.basis) || asString(value.basis_type) || asString(value.applies_to);
+        if (nestedBasis) basis = nestedBasis.slice(0, 80);
+      }
+      continue;
+    }
+    // A free-text string is not a verifiable structured commission field.
+    return { known: false, ...(ratePercent !== undefined ? { ratePercent } : {}), ...(basis ? { basis } : {}) };
+  }
+  if (!parsed.length) return { known: false, ...(ratePercent !== undefined ? { ratePercent } : {}), ...(basis ? { basis } : {}) };
+  const unique = new Map(parsed.map(item => [`${item.amount}|${item.currency || ''}`, item]));
+  if (unique.size > 1) return { known: false, ...(ratePercent !== undefined ? { ratePercent } : {}), ...(basis ? { basis } : {}) };
+  const only = Array.from(unique.values())[0];
+  return {
+    known: true,
+    amount: only.amount,
+    ...(only.currency ? { currency: only.currency } : {}),
+    ...(ratePercent !== undefined ? { ratePercent } : {}),
+    ...(basis ? { basis } : {}),
+  };
+}
+
+function flyBestPerks(record: Record<string, unknown>): string[] {
+  const source = record.perks ?? record.benefits ?? record.inclusions ?? record.amenities;
+  const raw: unknown[] = Array.isArray(source) ? source : source === undefined || source === null ? [] : [source];
+  for (const extra of [record.hotel_credit ?? record.hotelCredit ?? record.credit, record.upgrade ?? record.room_upgrade ?? record.roomUpgrade]) {
+    if (extra !== undefined && extra !== null) raw.push(extra);
+  }
+  const items: string[] = [];
+  for (const entry of raw) {
+    const text = cleanSupplierText(
+      isRecord(entry) ? (entry.name ?? entry.description ?? entry.title) : entry,
+      120,
+    );
+    if (!text) continue;
+    // Never let commission or cost text masquerade as a guest benefit.
+    if (/commission|佣金|返佣|返利|抽成|净价|成本|cost|net\s*rate/i.test(text)) continue;
+    if (!items.includes(text)) items.push(text);
+    if (items.length >= 12) break;
+  }
+  return items;
+}
+
 function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number, requestedCurrency: string, hotelName: string): TravelOffer | null {
   const currencyRecord = asString(record.currency) || asString(record.currency_code) || asString(record.currencyCode);
   const perNightKeys = ['price_per_night', 'pricePerNight', 'nightly_price', 'nightlyPrice', 'average_price', 'averagePrice', 'rate_per_night', 'lowest_price'];
@@ -691,7 +863,11 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
       break;
     }
   }
-  if (total === undefined && perNight !== undefined) total = Math.round(perNight * nights * 100) / 100;
+  let totalIsEstimate = false;
+  if (total === undefined && perNight !== undefined) {
+    total = Math.round(perNight * nights * 100) / 100;
+    totalIsEstimate = true;
+  }
   if (perNight === undefined && total !== undefined) perNight = Math.round((total / nights) * 100) / 100;
   if (perNight === undefined || !(perNight > 0)) return null;
   const room = cleanSupplierText(record.room_name ?? record.roomName ?? record.room_type ?? record.roomType ?? record.room ?? record.room_description, 180);
@@ -703,39 +879,40 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
   const refundable = typeof refundableRaw === 'boolean'
     ? refundableRaw
     : typeof freeCancel === 'boolean' ? freeCancel : null;
-  const perksSource = record.perks ?? record.benefits ?? record.amenities ?? record.inclusions;
-  const perksText = Array.isArray(perksSource)
-    ? perksSource.map(item => cleanSupplierText(isRecord(item) ? (item.name ?? item.description ?? item.title) : item, 100)).filter(Boolean)
-    : typeof perksSource === 'string' ? [cleanSupplierText(perksSource, 200)].filter(Boolean) : [];
-  const credit = record.hotel_credit ?? record.hotelCredit ?? record.credit;
-  const upgrades = record.upgrade ?? record.room_upgrade ?? record.roomUpgrade;
+  const perks = flyBestPerks(record);
+  const commission = flyBestCommission(record);
+  const rawCancellation = cleanSupplierText(record.cancellation_policy ?? record.cancellationPolicy ?? record.cancel_policy ?? record.cancelPolicy, 200);
+  const cancellationPolicy = rawCancellation && !/commission|佣金|返佣|抽成|净价|成本/i.test(rawCancellation)
+    ? rawCancellation
+    : undefined;
   return {
     priceKind: 'perks',
     currency: currency || requestedCurrency,
     pricePerNight: perNight,
     totalPrice: total ?? Math.round(perNight * nights * 100) / 100,
+    totalIsEstimate,
+    priceBasis: 'perks_rate',
     taxIncluded: null,
     roomName: room || rateName || '权益价方案',
     bedType: cleanSupplierText(record.bed_type ?? record.bedType, 100),
     mealPlan: normalizeMealLabel(meal) || (breakfast ? '含早餐' : undefined),
-    cancellationPolicy: cleanSupplierText(record.cancellation_policy ?? record.cancellationPolicy ?? record.cancel_policy ?? record.cancelPolicy, 200),
+    cancellationPolicy,
     refundable,
     inventoryStatus: 'unknown',
     isOnRequest: null,
     hotelName,
+    perks,
+    commissionKnown: commission.known,
+    ...(commission.known && commission.amount !== undefined ? { commissionAmount: commission.amount } : {}),
+    ...(commission.currency ? { commissionCurrency: commission.currency } : {}),
+    ...(commission.ratePercent !== undefined ? { commissionRatePercent: commission.ratePercent } : {}),
+    ...(commission.basis ? { commissionBasis: commission.basis } : {}),
     priceNote: [
       'FlyBest 权益价，只查价不在该渠道下单',
       rateName ? `方案：${rateName}` : '',
-      ...perksText,
-      credit ? `酒店消费额度：${cleanSupplierText(credit, 120)}` : '',
-      upgrades ? `升级权益：${cleanSupplierText(upgrades, 120)}` : '',
-      '价格通常含早餐及权益，具体以权益条款为准',
+      '权益与取消条款单独列出，以权益条款为准',
     ].filter(Boolean).join('；'),
-    rawDetails: {
-      rateName,
-      refundableTag: refundableRaw,
-      freeCancellation: freeCancel,
-    },
+    ...(rateName ? { rawDetails: { rateName } } : {}),
   };
 }
 
@@ -752,7 +929,7 @@ export async function queryFlyBestHotel(
   try {
     const identity = await findMyTourHotel({ hotelName: input.hotelName, city: input.city, limit: 5 }, { fetchImpl: options.fetchImpl, timeoutMs: 20000 });
     if (identity.status === 'error') {
-      return failureResult('flybest', startedAt, `通过 MyTour 解析酒店代码失败：${identity.message || '未知错误'}`);
+      return failureResult('flybest', startedAt, '通过酒店身份辅助渠道解析代码失败，请稍后再试。');
     }
     const match = identity.offers.find(item => Boolean(item.chainCode && item.hotelCode));
     if (!match || !match.chainCode || !match.hotelCode) {
@@ -779,7 +956,7 @@ export async function queryFlyBestHotel(
       .map(item => String(item.text))
       .filter(Boolean);
     if (toolResult.isError) {
-      throw new Error(`FlyBest 工具返回错误：${cleanSupplierText(textContent.join(' '), 300) || '未知错误'}`);
+      throw new TravelProviderError('TOOL_ERROR', 'FlyBest 工具返回错误');
     }
     let payload: unknown = toolResult.structuredContent;
     let referenceText: string | undefined;
@@ -817,8 +994,7 @@ export async function queryFlyBestHotel(
     const offers = records
       .map(record => flyBestOfferFromRecord(record, nights, String(input.currency || 'CNY').toUpperCase(), match.name || input.hotelName))
       .filter((offer): offer is TravelOffer => offer !== null)
-      .sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity))
-      .slice(0, 6);
+      .sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity));
     return okResult('flybest', startedAt, offers, {
       resolved_hotel: { name: match.name, chain_code: match.chainCode, hotel_code: match.hotelCode, sabre: match.sabreCode },
       parse_mode: 'structured',
@@ -826,6 +1002,6 @@ export async function queryFlyBestHotel(
       note: 'FlyBest 权益价，只查价不在该渠道下单；价格结构在首次真实授权查询后仍需核对。',
     });
   } catch (error) {
-    return failureResult('flybest', startedAt, `FlyBest 权益价查询失败：${cleanSupplierText(error instanceof Error ? error.message : error, 300)}`);
+    return failureResult('flybest', startedAt, safeTravelHint('FlyBest', error), undefined, safeTravelDiagnostic(error));
   }
 }

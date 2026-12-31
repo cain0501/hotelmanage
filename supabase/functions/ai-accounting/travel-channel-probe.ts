@@ -11,6 +11,7 @@ import { McpHttpClient } from './mcp-http-client.ts';
 import { runtimeEnv } from './travel-provider.ts';
 import { travelChannelById } from './travel-channels.ts';
 import type { TravelChannelStatus } from './travel-channels.ts';
+import { safeTravelDiagnostic, safeTravelHint } from './travel-errors.ts';
 
 export type TravelChannelQuota = {
   remaining?: number;
@@ -33,6 +34,7 @@ export type TravelChannelProbeResult = {
   quota?: TravelChannelQuota;
   authExpiresAt?: string | null;
   serviceLabel?: string;
+  errorCode?: string;
 };
 
 export type TravelChannelProbeOptions = {
@@ -223,13 +225,15 @@ async function probeCtripWendao(
     });
     const text = (await response.text()).slice(0, 50000);
     if (!response.ok) {
-      let message = `问道返回 HTTP ${response.status}`;
-      const parsed = parseJsonText(text);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const errorMessage = (parsed as Record<string, unknown>).message || (parsed as Record<string, unknown>).error;
-        if (typeof errorMessage === 'string' && errorMessage.trim()) message += `：${errorMessage.trim().slice(0, 180)}`;
-      }
-      return baseResult(channel, startedAt, checkedAt, false, sanitizeProbeMessage(message));
+      return baseResult(
+        channel,
+        startedAt,
+        checkedAt,
+        false,
+        response.status === 401 || response.status === 403
+          ? '问道连接测试未通过：授权暂不可用。'
+          : `问道连接测试未通过（HTTP_${response.status}），未转发供应商错误正文。`,
+      );
     }
     const trimmed = text.trim();
     if (!trimmed) return baseResult(channel, startedAt, checkedAt, false, '问道返回空响应，未确认连接成功。');
@@ -239,14 +243,14 @@ async function probeCtripWendao(
         const record = parsed as Record<string, unknown>;
         const errorMessage = record.message || record.error || record.msg;
         if (errorMessage && /invalid token|unauthor|forbidden|expired|invalid/i.test(String(errorMessage))) {
-          return baseResult(channel, startedAt, checkedAt, false, `问道返回授权错误：${String(errorMessage).slice(0, 180)}`);
+          return baseResult(channel, startedAt, checkedAt, false, '问道连接测试未通过：授权暂不可用，请更新 Token 后重试。');
         }
       }
     }
     return baseResult(channel, startedAt, checkedAt, true, '问道真实只读查询成功；返回自然语言摘要，不代表已核对精确房型与取消条款。');
   } catch (error) {
     if (controller.signal.aborted) return baseResult(channel, startedAt, checkedAt, false, `问道查询超时（${timeoutMs}ms）。`);
-    return baseResult(channel, startedAt, checkedAt, false, `问道连接失败：${sanitizeProbeMessage(error)}`);
+    return baseResult(channel, startedAt, checkedAt, false, safeTravelHint('问道', error));
   } finally {
     clearTimeout(timer);
   }
@@ -272,6 +276,8 @@ export async function probeTravelChannel(options: TravelChannelProbeOptions): Pr
       kind: 'hotel',
       state: 'unavailable',
       enabled: false,
+      defaultEnabled: false,
+      testMayCharge: false,
       requirement: '',
       reason: '未知渠道',
       adapterImplemented: false,
@@ -385,6 +391,7 @@ export async function probeTravelChannel(options: TravelChannelProbeOptions): Pr
       ...(quota ? { quota } : {}),
     };
   } catch (error) {
-    return baseResult(channel, startedAt, checkedAt, false, `连接失败：${sanitizeProbeMessage(error)}`);
+    const result = baseResult(channel, startedAt, checkedAt, false, safeTravelHint(channel.serviceName || channel.label || '该渠道', error));
+    return { ...result, errorCode: safeTravelDiagnostic(error) };
   }
 }

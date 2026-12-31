@@ -10,8 +10,9 @@ assert.doesNotMatch(indexSource, /channels: travelChannelStatuses\(\)/, 'ordinar
 assert.match(indexSource, /channels_mode: selection\.mode|runTravelHotelComparison/, 'ordinary travel results must use the admin-filtered comparison service');
 assert.match(indexSource, /runTravelFlightComparison/, 'flight comparison must be wired into the AI tool loop');
 assert.match(indexSource, /runTravelActivityComparison/, 'activity comparison must be wired into the AI tool loop');
-assert.match(indexSource, /channel_id: result\.provider/, 'legacy single-channel results must keep identifying the returned channel internally');
-assert.match(indexSource, /nights,\s+rooms: request\.rooms\|\|1/, 'legacy rate results must keep exposing the stay basis for full-stay estimates');
+assert.match(indexSource, /channel_id: customerTravelView \? undefined : result\.provider/, 'legacy results may identify the channel internally but not in customer view');
+assert.match(indexSource, /const rooms=request\.rooms\|\|1;/, 'legacy rate results must keep exposing the stay basis for full-stay estimates');
+assert.match(indexSource, /customer_total_price: customerTotal/, 'legacy rate results must expose the server customer total');
 
 const env = values => name => values[name];
 const configured = travelChannelStatuses(env({

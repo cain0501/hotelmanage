@@ -5,6 +5,7 @@
  * and the browser never sees the verifier, authorisation code, access token or
  * refresh token. The only supported OAuth channel today is FlyBest.
  */
+import { TravelProviderError } from './travel-errors.ts';
 
 export const FLYBEST_RESOURCE = 'https://ai.flybest.org/mcp';
 export const FLYBEST_AUTHORIZATION_ENDPOINT = 'https://ai.flybest.org/authorize';
@@ -66,13 +67,12 @@ export function oauthTokenFromResponse(payload: unknown, now = new Date()): OAut
   }
   const record = payload as OAuthTokenResponse;
   if (record.error) {
-    const description = typeof record.error_description === 'string' && record.error_description.trim()
-      ? `：${record.error_description.trim().slice(0, 180)}`
-      : '';
-    throw new Error(`授权服务返回错误 ${String(record.error).slice(0, 80)}${description}`);
+    // error_description is supplier-controlled and may echo codes, verifiers
+    // or refresh tokens. It must never reach a response, log or page.
+    throw new TravelProviderError('OAUTH_ERROR', '授权服务返回错误');
   }
   if (typeof record.access_token !== 'string' || !record.access_token.trim()) {
-    throw new Error('授权服务没有返回访问令牌');
+    throw new TravelProviderError('OAUTH_ERROR', '授权服务没有返回访问令牌');
   }
   const expiresIn = Number(record.expires_in);
   return {
@@ -95,17 +95,13 @@ async function readOAuthResponse(response: Response): Promise<unknown> {
     parsed = null;
   }
   if (!response.ok) {
-    let message = `授权服务返回 HTTP ${response.status}`;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const record = parsed as Record<string, unknown>;
-      const detail = record.error_description || record.error || record.message;
-      if (typeof detail === 'string' && detail.trim()) message += `：${detail.trim().slice(0, 180)}`;
-    } else if (text.trim()) {
-      message += '（响应不是有效 JSON）';
-    }
-    throw new Error(message);
+    throw new TravelProviderError(
+      response.status === 401 || response.status === 403 ? 'AUTH_UNAVAILABLE' : `HTTP_${response.status}`,
+      `授权服务返回 HTTP ${response.status}`,
+      response.status,
+    );
   }
-  if (parsed === null) throw new Error('授权服务返回了无法解析的内容');
+  if (parsed === null) throw new TravelProviderError('OAUTH_ERROR', '授权服务返回了无法解析的内容');
   return parsed;
 }
 
@@ -132,9 +128,9 @@ export async function registerOAuthClient(
     redirect: 'error',
   });
   const payload = await readOAuthResponse(response);
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('授权服务没有返回客户端编号');
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new TravelProviderError('OAUTH_ERROR', '授权服务没有返回客户端编号');
   const clientId = (payload as Record<string, unknown>).client_id;
-  if (typeof clientId !== 'string' || !clientId.trim()) throw new Error('授权服务没有返回客户端编号');
+  if (typeof clientId !== 'string' || !clientId.trim()) throw new TravelProviderError('OAUTH_ERROR', '授权服务没有返回客户端编号');
   return { clientId: clientId.trim() };
 }
 

@@ -4,7 +4,10 @@ const rateResult = {
   kind: 'hotel_rate_plans', provider: 'rollinggo', live: true, retrieved_at: '2027-01-01T02:00:00.000Z',
   hotel_id: '102906', hotel_name: '杭州西溪示例酒店', booking_url: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=102906',
   check_in: '2027-03-11', check_out: '2027-03-12', nights: 1, rooms: 1,
-  channel_id: 'rollinggo', channel_label: '奢隐主渠道', customer_pricing: true, booking_disabled: false,
+  // Internal raw-price view: this fixture exercises the internal comparison
+  // table. Customer-priced results deliberately hide that table under the
+  // Round 7 rework isolation rules.
+  channel_id: 'rollinggo', channel_label: '奢隐主渠道', customer_pricing: false, booking_disabled: false,
   channels: [
     { id: 'rollinggo', label: '奢隐主渠道', kind: 'hotel', state: 'available', enabled: true, reason: '已配置只读参考价；不是锁定价。', commissionRule: '' },
     { id: 'trivago', label: '公开住宿价渠道一', kind: 'hotel', state: 'not_implemented', enabled: false, reason: '当前没有已确认的官方服务端接口或授权，未启用。', commissionRule: '' },

@@ -11,12 +11,20 @@ const reworkRawKnownRate = { ...reworkRawQuoteRate, providerRateId: 'RP-RECHECK-
 const travelRateResultForTest = (rate, { customerPricing = false, rooms = 1, nights = 1 } = {}) => {
   const checkIn = '2027-03-11';
   const checkOut = new Date(Date.parse(`${checkIn}T00:00:00Z`) + nights * 86400000).toISOString().slice(0, 10);
+  const customerTotal = customerPricing
+    ? Math.round(Number(rate.average_price) * nights * rooms * 100) / 100
+    : Math.round(Number(rate.average_price) * nights * rooms * 1.07 * 100) / 100;
+  const pricedRate = {
+    ...rate,
+    customer_total_price: customerTotal,
+    customer_average_price: Math.round(customerTotal / nights / rooms * 100) / 100,
+  };
   return {
     kind: 'hotel_rate_plans', provider: 'rollinggo', live: true, retrieved_at: '2027-01-01T02:00:00.000Z',
     hotel_id: '900001', hotel_name: '加价验证酒店', booking_url: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=900001',
     check_in: checkIn, check_out: checkOut, nights, rooms, guests: 2, children: 0, child_ages: [],
     channel_id: 'rollinggo', channel_label: '奢隐主渠道', customer_pricing: customerPricing, booking_disabled: customerPricing,
-    channels: [], rates: [rate],
+    channels: [], rates: [pricedRate],
   };
 };
 const reworkCustomerPricedResult = travelRateResultForTest(shapeTravelRateResult(applyCustomerTravelRate(reworkRawQuoteRate), true), { customerPricing: true });
@@ -28,8 +36,8 @@ const reworkRequestUnknownRate = { ...reworkRawQuoteRate };
 delete reworkRequestUnknownRate.isOnRequest;
 const reworkRequestUnknownResult = travelRateResultForTest(shapeTravelRateResult(reworkRequestUnknownRate, false));
 const reworkLegacyPricedResult = {
-  ...reworkCustomerPricedResult,
-  rates: reworkCustomerPricedResult.rates.map(rate => {
+  ...reworkRawPricedResult,
+  rates: reworkRawPricedResult.rates.map(rate => {
     const legacy = { ...rate };
     delete legacy.price_nature;
     delete legacy.cost_basis_available;
@@ -503,7 +511,18 @@ export async function checkRound6ReworkCritical(page) {
       return snapshot;
     };
     try {
-      out.customer = await runCase(customerResult, 1500);
+      // A customer-priced result is safe to display but must not render the
+      // internal comparison/quote controls in the reworked isolation model.
+      const customerContainer = document.createElement('div');
+      customerContainer.innerHTML = renderAssistantTravelResults([customerResult]);
+      out.customerHidden = {
+        compare: Boolean(customerContainer.querySelector('.travel-channel-compare')),
+        compareButtons: customerContainer.querySelectorAll('[data-compare-travel-rate]').length,
+        quoteButtons: customerContainer.querySelectorAll('[data-open-travel-quote]').length,
+        internalCommission: customerContainer.textContent.includes('预计佣金'),
+        internalChannelLabel: customerContainer.textContent.includes('奢隐主渠道'),
+      };
+      customerContainer.remove();
       out.legacy = await runCase(legacyResult, 1500);
       out.raw = await runCase(rawResult, 1500);
       out.rawMulti = await runCase(rawMultiResult, 9000);
@@ -521,21 +540,18 @@ export async function checkRound6ReworkCritical(page) {
     return out;
   }, { customerResult: reworkCustomerPricedResult, rawResult: reworkRawPricedResult, rawMultiResult: reworkRawMultiResult, legacyResult: reworkLegacyPricedResult });
 
-  assert.equal(r6a.customer.draft, null, 'A: the server-marked customer reference price must not become a draft cost');
-  assert.match(r6a.customer.quoteStatus + r6a.customer.status, /渠道成本|参考价|原价权限|成本核实/, 'A: blocked customer pricing must explain that channel cost must be verified by a permissioned user');
-  assert.equal(r6a.customer.costKnown, false, 'A: a customer-reference plan must not be treated as known channel cost');
-  assert.equal(r6a.customer.planBefore?.average_price, 1070, 'A: the customer-visible 1.07x reference stays intact for display and is not divided back');
-  assert.equal(r6a.customer.planBefore?.price_nature, 'customer_reference', 'A: compare must preserve the server price nature');
-  assert.equal(r6a.customer.planBefore?.cost_basis_available, false);
-  assert.equal(r6a.customer.payload?.price_nature, 'customer_reference', 'A: server price nature must flow through the real comparison button');
-  assert.match(r6a.customer.preview, /库存未确认/, 'B: customer preview must disclose unknown stock');
+  assert.equal(r6a.customerHidden.compare, false, 'A: customer-priced results must not render the internal comparison table');
+  assert.equal(r6a.customerHidden.compareButtons, 0);
+  assert.equal(r6a.customerHidden.quoteButtons, 0, 'A: customer results do not expose employee customer-quote controls');
+  assert.equal(r6a.customerHidden.internalCommission, false);
+  assert.equal(r6a.customerHidden.internalChannelLabel, false);
   assert.equal(r6a.legacy.draft, null, 'A: a historical plan without a price-source marker must fail closed');
   assert.match(r6a.legacy.quoteStatus + r6a.legacy.status, /价格来源|渠道成本|参考价|核实/);
   assert.equal(r6a.raw.draft?.cost, 1000, 'A: a permissioned channel-cost reference still produces the raw 1000 cost');
-  assert.equal(r6a.raw.draft?.gmv, 1500);
+  assert.equal(r6a.raw.draft?.gmv, 1070, 'A: a raw employee customer quote uses the server +7% total, not the manual input');
   assert.equal(r6a.raw.draft?.id, null, 'A: creating a quote draft must still not save it');
   assert.equal(r6a.rawMulti.draft?.cost, 6000, 'A: raw channel cost must multiply by nights and rooms');
-  assert.equal(r6a.rawMulti.draft?.gmv, 9000);
+  assert.equal(r6a.rawMulti.draft?.gmv, 6420, 'A: multi-room/night customer quote uses the server total');
   console.log('A rework: customer 1.07x reference is preserved but blocked from cost; legacy missing source fails closed; raw 1000 cost and multi-room/night cost remain correct');
 
   const r6b = await page.evaluate(async ({ rawResult }) => {
@@ -583,6 +599,7 @@ export async function checkRound6ReworkCritical(page) {
     };
     const basePlan = {
       rate_plan_id: 'RP-LIFE-A', room_name: '双卧套房', average_price: 1200, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消',
+      customer_total_price: 1284, customer_average_price: 1284,
       is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 5,
       hotel_id: 'LIFE-H', hotel_name: '方案酒店', check_in: '2027-03-11', check_out: '2027-03-12', nights: 1, rooms: 1,
       retrieved_at: '2027-01-01T02:00:00.000Z', account_id: saved.user.id, scope: 'life',
@@ -818,7 +835,12 @@ export async function checkRound6ReworkCritical(page) {
       await openQuoteCase(customerResult);
       const beforeGrant = currentTravelQuoteView();
       out.grant = {
-        before: { viewOk: beforeGrant.ok, costKnown: beforeGrant.costKnown, planNature: travelQuote?.plan?.price_nature || '', inventoryKnown: beforeGrant.inventoryKnown, candidateCount: travelQuoteCurrentCandidates().length },
+        before: {
+          viewOk: beforeGrant.ok, costKnown: beforeGrant.costKnown, planNature: travelQuote?.plan?.price_nature || '',
+          inventoryKnown: beforeGrant.inventoryKnown, candidateCount: travelQuoteCurrentCandidates().length,
+          compareButtons: container.querySelectorAll('[data-compare-travel-rate]').length,
+          quoteButtons: container.querySelectorAll('[data-open-travel-quote]').length,
+        },
       };
       await createOrderDraftFromTravelQuote(); await sleep(0);
       out.grant.draftBefore = draftSummary();
@@ -829,7 +851,10 @@ export async function checkRound6ReworkCritical(page) {
       out.grant.after = {
         viewOk: afterGrant.ok, costKnown: afterGrant.costKnown, planNature: travelQuote?.plan?.price_nature || '',
         selection: [...travelCompareSelection.values()].filter(entry => entry.account_id === currentUser.id).length,
-        quoteStillOpen: travelQuote === saved.quote || Boolean(travelQuote),
+        quoteStillOpen: Boolean(travelQuote),
+        candidateCount: travelQuoteCurrentCandidates().length,
+        compareButtons: container.querySelectorAll('[data-compare-travel-rate]').length,
+        quoteButtons: container.querySelectorAll('[data-open-travel-quote]').length,
       };
       await createOrderDraftFromTravelQuote(); await sleep(0);
       out.grant.draftAfter = draftSummary();
@@ -860,18 +885,19 @@ export async function checkRound6ReworkCritical(page) {
   assert.equal(r6Permissions.withdraw.afterReconcile.candidateCount, 0);
   assert.equal(r6Permissions.withdraw.afterReconcile.selection, 0, 'permission boundary: revoked raw comparison entries must be removed');
   assert.equal(r6Permissions.withdraw.afterReconcile.dialogOpen, false, 'permission boundary: a revoked raw quote dialog must close');
-  assert.equal(r6Permissions.grant.before.viewOk, true, 'permission boundary: a customer-reference quote stays presentable without raw-price access');
-  assert.equal(r6Permissions.grant.before.costKnown, false);
-  assert.equal(r6Permissions.grant.before.planNature, 'customer_reference');
-  assert.equal(r6Permissions.grant.draftBefore, null, 'permission boundary: customer reference still must not become cost before raw-price grant');
-  assert.match(r6Permissions.grant.statusBefore, /参考价|渠道成本|原价/, 'permission boundary: pre-grant refusal must explain the missing cost basis');
-  assert.equal(r6Permissions.grant.after.viewOk, true, 'permission boundary: granting raw-price access must not invalidate a customer quote');
-  assert.equal(r6Permissions.grant.after.costKnown, false, 'permission boundary: a new grant must not retroactively reinterpret the old customer reference as cost');
-  assert.equal(r6Permissions.grant.after.planNature, 'customer_reference');
-  assert.equal(r6Permissions.grant.after.selection, 1, 'permission boundary: granting raw-price access should not turn the customer plan into a revoked raw plan');
-  assert.equal(r6Permissions.grant.draftAfter, null, 'permission boundary: granting raw-price access must not make an old customer reference draftable as cost');
-  assert.match(r6Permissions.grant.statusAfter, /参考价|渠道成本|原价/, 'permission boundary: post-grant refusal must still identify the customer reference as non-cost');
-  console.log('permission boundary: revoking travel.raw_price invalidates/removes a selected raw plan; granting it never reinterprets an old customer reference as cost');
+  assert.equal(r6Permissions.grant.before.viewOk, false, 'permission boundary: customer results no longer expose the internal quote workflow');
+  assert.equal(r6Permissions.grant.before.compareButtons, 0);
+  assert.equal(r6Permissions.grant.before.quoteButtons, 0);
+  assert.equal(r6Permissions.grant.before.candidateCount, 0);
+  assert.equal(r6Permissions.grant.draftBefore, null, 'permission boundary: customer results cannot create an internal cost draft');
+  assert.equal(r6Permissions.grant.after.viewOk, false, 'permission boundary: granting raw access does not reveal internal quote controls for a customer result');
+  assert.equal(r6Permissions.grant.after.selection, 0);
+  assert.equal(r6Permissions.grant.after.candidateCount, 0);
+  assert.equal(r6Permissions.grant.after.compareButtons, 0);
+  assert.equal(r6Permissions.grant.after.quoteButtons, 0);
+  assert.equal(r6Permissions.grant.draftAfter, null);
+  assert.notEqual(r6Permissions.grant.after.costKnown, true, 'permission boundary: no customer result may acquire a cost basis by a raw-price grant');
+  console.log('permission boundary: revoking travel.raw_price invalidates/removes a selected raw plan; customer results never expose internal comparison/quote controls before or after a raw-price grant');
 
   const r603 = await page.evaluate(async () => {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -886,7 +912,7 @@ export async function checkRound6ReworkCritical(page) {
     document.body.appendChild(container);
     try {
       assistantConversationId = 'rework-A';
-      const base = { rate_plan_id: 'RP-SHARED', room_name: '双卧套房', average_price: 1200, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消', is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 10, hotel_id: 'H1', hotel_name: '示例酒店', check_in: '2027-03-11', check_out: '2027-03-13', nights: 2, rooms: 2, retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: 'rework-A', scope: 'base' };
+      const base = { rate_plan_id: 'RP-SHARED', room_name: '双卧套房', average_price: 1200, customer_total_price: 5136, customer_average_price: 1284, currency: 'CNY', meal_plan: '含双早', cancel_policy: '不可取消', is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 10, hotel_id: 'H1', hotel_name: '示例酒店', check_in: '2027-03-11', check_out: '2027-03-13', nights: 2, rooms: 2, retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: 'rework-A', scope: 'base' };
       travelCompareSelection.clear();
       travelCompareSelection.set('A', { ...base, rate_plan_id: 'A', account_id: currentUser.id, conversation_id: 'rework-A', hotel_name: 'A 酒店', room_name: 'A 房型', scope: 'A' });
       travelCompareSelection.set('B', { ...base, rate_plan_id: 'B', account_id: currentUser.id, conversation_id: 'rework-A', hotel_name: 'B 酒店', room_name: 'B 房型', scope: 'B' });

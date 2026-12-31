@@ -97,3 +97,19 @@
 - 本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。
 - 上线前待办：执行迁移；重新部署 `ai-accounting`；部署 `admin-travel-channels` 与 `travel-channel-oauth --no-verify-jwt`；管理员在页面完成 FlyBest OAuth 并逐个测试 Keyed 渠道。生产 Keyed 调用尚未由本代理执行。
 - 详细说明、费用提醒和验收边界见 `docs/round7-travel-channel-integration.md`。
+
+## 2026-12-31 更新：第七轮第一次返工
+
+按 `docs/round7-rework-01.md` 完成整改，覆盖此前关于“统一 7% 加价”“计费渠道默认启用/默认参与”的说明：
+
+- 角色：已批准管理员与持有 `travel.raw_price` 的已批准员工可看内部采购价、佣金、供应商和估值；其他 approved 账号只看到服务端重建的对客字段；未批准拒绝；权限读取失败不返回内部数据。渠道管理和账号管理仍仅管理员。
+- 渠道定价：Trivago/Skiplagged 酒店、FlyBest 房价、所有机票零加价；RollingGo 酒店原价 +7%；LiteAPI 可信净价 +7%（只扣一次）；Viator 暂沿用 +7%；Directrate/Ctrip 不参与对客报价；未知渠道不对客输出。总价为权威，2 间×3 晚×1000=6000，不再对已给总价重复乘间夜数。
+- 对客隔离：进入模型和浏览器前按允许字段重建；不包含渠道 ID、供应商资料、佣金、成本、利润、积分估值、私人备注、内部预订链接、原始摘要或沙盒价。员工生成客户报价也只使用服务端 `customer_quotes` / `customer_total_price`。
+- 错误安全：供应商错误正文、嵌套字段、OAuth error_description、MCP JSON-RPC 错误文本不再外发；浏览器响应、模型输入、工具记录、审计、遥测、历史均不保存合成测试凭据。新增请求级测试验证。
+- 历史：新增迁移触发器，内部旅行结果和原始工具记录不持久化可回放原文；旧记录由迁移重写为“请重新查询”的占位，customer-safe 且经白名单重建的结果可保留。降权后旧原价/佣金不可读。
+- 默认与费用：`enabled`/`is_default` SQL 默认改为 false；LiteAPI/Directrate/Ctrip/FlyBest 在无管理员偏好时默认关闭且不参与默认比价；RollingGo 既有配置保留；免费免 Key 渠道按目录默认；测试/遥测不隐式开通；全局/管理员停用优先于点名/all/旧工具，外呼次数断言为 0。
+- OAuth：新增授权版本，回调/刷新以版本（和旧访问令牌）做原子 CAS；解除授权递增版本、清空令牌并删除待回调；先发起后解除、刷新期间解除、重授权后旧回调、重复/过期回调、管理员降权均有测试。
+- 第 7 轮 `/` Edge 入口已拆成可请求级测试的 handler；Node 端同时验证真实 handler 的权限与 OAuth 状态机。真实 Deno/Supabase 运行时仍未执行。
+- 本地验证：Node 单测 56/56、四组 SQL 检查、原有全量浏览器 E2E、第 7 轮浏览器检查、Round 6/7 TypeScript 与 Edge shim 类型检查全部通过。返工后再次执行免 Key 真实只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour 最终全部成功；重试中曾遇到公共接口 429 限流）。
+- 尚未真实验证：LiteAPI/Directrate/Ctrip 真实密钥调用、FlyBest 真实 OAuth 与真实佣金字段、供应商计费单位、真实模型调用新工具、生产迁移/部署。只能用模拟通过的结论不能代替这些真实联调。
+- 详细逐项说明、限制与复跑命令见 `docs/round7-travel-channel-integration.md`；复审交接见 `docs/round7-review-handoff.md`。

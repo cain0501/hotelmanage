@@ -1,0 +1,493 @@
+import assert from 'node:assert/strict';
+import {
+  buildCustomerHotelOffer,
+  buildInternalHotelOffer,
+  runTravelHotelComparison,
+} from '../supabase/functions/ai-accounting/travel-comparison.ts';
+import { hotelNameMatchScore } from '../supabase/functions/ai-accounting/travel-adapter-common.ts';
+import {
+  queryFlyBestHotel,
+  queryLiteApiHotel,
+} from '../supabase/functions/ai-accounting/travel-keyed-providers.ts';
+import {
+  customerActivityPrice,
+  customerFlightPrice,
+  customerHotelTotal,
+  stayMoneyViews,
+  travelPricingRule,
+} from '../supabase/functions/ai-accounting/travel-pricing.ts';
+import { makeMcpServer, routerFetch } from './support/mcp-fake.mjs';
+
+const env = values => name => values[name];
+const DATE_IN = '2027-03-15';
+const DATE_OUT = '2027-03-18';
+const NIGHTS = 3;
+const ROOMS = 2;
+
+const cashOffer = (overrides = {}) => ({
+  priceKind: 'cash',
+  currency: 'CNY',
+  pricePerNight: 1000,
+  totalPrice: NIGHTS * ROOMS * 1000,
+  priceBasis: 'public_price',
+  taxIncluded: true,
+  roomName: '豪华大床房',
+  bedType: '1 张特大床',
+  mealPlan: '含双早',
+  cancellationPolicy: '2027-03-14 18:00 前可免费取消',
+  cancelDeadline: '2027-03-14T18:00',
+  refundable: true,
+  inventoryStatus: 'known',
+  inventoryRemaining: 5,
+  isOnRequest: false,
+  isSandbox: false,
+  hotelName: '广州瑰丽酒店',
+  ...overrides,
+});
+
+function assertCustomerWhitelist(offer) {
+  const allowed = new Set([
+    'price_kind', 'currency', 'price_per_night', 'total_price', 'price_per_room_per_night',
+    'price_all_rooms_per_night', 'tax_included', 'room_name', 'bed_type', 'meal_plan',
+    'cancel_policy', 'cancel_deadline', 'refundable', 'perks', 'inventory_status',
+    'inventory_remaining', 'is_on_request', 'hotel_name', 'price_note', 'is_customer_price',
+  ]);
+  for (const key of Object.keys(offer)) {
+    assert.equal(allowed.has(key), true, `customer offer leaked non-whitelisted field: ${key}`);
+  }
+  assert.equal('channel_id' in offer, false);
+  assert.equal('commission' in offer, false);
+  assert.equal('commission_amount' in offer, false);
+  assert.equal('reference_text' in offer, false);
+  assert.equal('booking_url' in offer, false);
+}
+
+// ---------------------------------------------------------------------------
+// 1. Per-channel price rules and total-authoritative rounding.
+// ---------------------------------------------------------------------------
+{
+  const publicOffer = cashOffer({ priceBasis: 'public_price' });
+  const trivagoCustomer = buildCustomerHotelOffer(publicOffer, 'trivago', NIGHTS, ROOMS);
+  assert.equal(trivagoCustomer.total_price, 6000, '2 rooms × 3 nights × 1000 = 6000 and Trivago is zero markup');
+  assert.equal(trivagoCustomer.price_per_night, 1000);
+  assert.equal(trivagoCustomer.price_all_rooms_per_night, 2000);
+  assert.equal(trivagoCustomer.price_per_room_per_night, 1000);
+  assertCustomerWhitelist(trivagoCustomer);
+  assert.equal(buildCustomerHotelOffer(publicOffer, 'skiplagged', NIGHTS, ROOMS).total_price, 6000, 'Skiplagged hotel is zero markup');
+
+  const rolling = cashOffer({ priceBasis: 'channel_reference', pricePerNight: 1000, totalPrice: 6000 });
+  const rollingInternal = buildInternalHotelOffer(rolling, 'rollinggo', NIGHTS, ROOMS, '主渠道');
+  assert.equal(rollingInternal.total_price, 6000, 'supplier total is not multiplied again');
+  assert.equal(rollingInternal.price_per_room_per_night, 1000);
+  assert.equal(rollingInternal.price_all_rooms_per_night, 2000);
+  const rollingCustomer = buildCustomerHotelOffer(rolling, 'rollinggo', NIGHTS, ROOMS);
+  assert.equal(rollingCustomer.total_price, 6420, 'RollingGo customer price is total +7%');
+  assert.equal(rollingCustomer.price_per_night, 1070);
+  assert.equal(rollingCustomer.total_price, stayMoneyViews(6000 * 1.07, NIGHTS, ROOMS).totalPrice);
+
+  const flyBest = cashOffer({
+    priceKind: 'perks', priceBasis: 'perks_rate', currency: 'CNY', pricePerNight: 1500, totalPrice: 3000,
+    nights: 2, commissionKnown: true, commissionAmount: 300, commissionCurrency: 'CNY', commissionBasis: 'room_total',
+    perks: ['每日早餐', 'USD 100 酒店消费额度'],
+  });
+  const flyInternal = buildInternalHotelOffer(flyBest, 'flybest', 2, 1, '权益渠道');
+  assert.equal(flyInternal.commission_known, true);
+  assert.equal(flyInternal.commission_amount, 300);
+  assert.equal(flyInternal.total_price, 3000);
+  assert.deepEqual(flyInternal.perks, ['每日早餐', 'USD 100 酒店消费额度']);
+  const flyCustomer = buildCustomerHotelOffer(flyBest, 'flybest', 2, 1);
+  assert.equal(flyCustomer.total_price, 3000, 'FlyBest customer price is the room price, no commission deduction or markup');
+  assert.equal('commission_amount' in flyCustomer, false, 'customer FlyBest must not show commission');
+  assert.equal('commission_known' in flyCustomer, false);
+  assert.deepEqual(flyCustomer.perks, ['每日早餐', 'USD 100 酒店消费额度']);
+  assertCustomerWhitelist(flyCustomer);
+  const flyMissing = buildInternalHotelOffer({ ...flyBest, commissionKnown: false, commissionAmount: undefined }, 'flybest', 2, 1, '权益渠道');
+  assert.equal(flyMissing.commission_known, false, 'missing commission must stay unknown, not zero');
+  assert.equal('commission_amount' in flyMissing, false);
+  const flyZero = buildInternalHotelOffer({ ...flyBest, commissionKnown: true, commissionAmount: 0 }, 'flybest', 2, 1, '权益渠道');
+  assert.equal(flyZero.commission_amount, 0, 'explicit zero commission stays 0');
+
+  const liteOffer = {
+    ...cashOffer(),
+    priceKind: 'cash',
+    priceBasis: 'net_estimate',
+    currency: 'USD',
+    pricePerNight: 1000 / NIGHTS,
+    totalPrice: 1000,
+    grossTotalPrice: 1100,
+    commissionKnown: true,
+    commissionAmount: 100,
+    commissionCurrency: 'USD',
+    netKnown: true,
+    netTotalPrice: 1000,
+    hotelName: 'Hotel Example',
+  };
+  const liteInternal = buildInternalHotelOffer(liteOffer, 'liteapi', NIGHTS, 1, '净价渠道');
+  assert.equal(liteInternal.gross_total, 1100);
+  assert.equal(liteInternal.commission_amount, 100);
+  assert.equal(liteInternal.net_total, 1000);
+  assert.equal(liteInternal.net_known, true);
+  assert.equal(liteInternal.total_price, 1000);
+  assert.equal(liteInternal.price_basis, 'net_estimate');
+  const liteCustomer = buildCustomerHotelOffer(liteOffer, 'liteapi', NIGHTS, 1);
+  assert.equal(liteCustomer.total_price, 1070, 'LiteAPI customer price deducts commission once, then +7%');
+  assert.equal(liteCustomer.price_per_night, 356.67, 'nightly average is derived from the authoritative total');
+  assert.equal('gross_total' in liteCustomer, false);
+  assert.equal('net_total' in liteCustomer, false);
+  assert.equal('commission_amount' in liteCustomer, false);
+  assertCustomerWhitelist(liteCustomer);
+  assert.equal(buildCustomerHotelOffer({ ...liteOffer, commissionKnown: false, netKnown: false, netTotalPrice: undefined }, 'liteapi', NIGHTS, 1), null, 'unknown commission cannot be priced for customers');
+  assert.equal(buildCustomerHotelOffer({ ...liteOffer, currency: undefined }, 'liteapi', NIGHTS, 1), null, 'unknown currency cannot be priced for customers');
+  assert.equal(buildCustomerHotelOffer({ ...liteOffer, netKnown: false, netTotalPrice: undefined }, 'liteapi', NIGHTS, 1), null, 'unknown net cannot be priced for customers');
+
+  assert.equal(customerHotelTotal('viator', { totalPrice: 1000 }), null, 'hotel rule does not apply to activity');
+  assert.equal(customerFlightPrice('kiwi', 1000), 1000, 'all flights are zero markup');
+  assert.equal(customerFlightPrice('skiplagged', 1000), 1000);
+  assert.equal(customerActivityPrice('viator', 1000), 1070, 'Viator activity keeps the temporary +7%');
+  assert.equal(customerHotelTotal('directrate', { totalPrice: 1000, currency: 'CNY' }), null);
+  assert.equal(customerHotelTotal('ctrip', { totalPrice: 1000, currency: 'CNY' }), null);
+  assert.equal(customerHotelTotal('mytour', { totalPrice: 1000, currency: 'CNY' }), null);
+  assert.equal(customerHotelTotal('tripdeals', { totalPrice: 1000, currency: 'CNY' }), null);
+  assert.equal(customerHotelTotal('unknown-new-channel', { totalPrice: 1000, currency: 'CNY' }), null, 'undefined new channels are not quoted to customers');
+  assert.equal(travelPricingRule('rollinggo', 'hotel').markupRate, 0.07);
+  assert.equal(travelPricingRule('trivago', 'hotel').markupRate, 0);
+  assert.equal(travelPricingRule('liteapi', 'hotel').customerMode, 'net_markup');
+  assert.equal(travelPricingRule('viator', 'activity').markupRate, 0.07);
+  assert.equal(travelPricingRule('kiwi', 'flight').markupRate, 0);
+
+  // Extra customer shape checks for reference/points/perks.
+  assert.equal(buildCustomerHotelOffer({ ...cashOffer(), priceKind: 'points' }, 'directrate', NIGHTS, ROOMS), null);
+  assert.equal(buildCustomerHotelOffer({ ...cashOffer(), priceKind: 'reference_text' }, 'ctrip', NIGHTS, ROOMS), null);
+  assert.equal(buildCustomerHotelOffer({ ...cashOffer(), isSandbox: true }, 'liteapi', NIGHTS, ROOMS), null);
+  assert.deepEqual(buildCustomerHotelOffer({ ...cashOffer(), payment: 'private note' }, 'trivago', NIGHTS, ROOMS), trivagoCustomer, 'extra non-whitelisted supplier fields are dropped');
+}
+
+// ---------------------------------------------------------------------------
+// 2. Hotel identity: one result is not proof; property type must match.
+// ---------------------------------------------------------------------------
+{
+  assert.equal(hotelNameMatchScore('广州瑰丽府邸', '广州瑰丽酒店'), 0, 'residence vs hotel must never match');
+  assert.equal(hotelNameMatchScore('广州瑰丽酒店', '广州瑰丽府邸'), 0);
+  assert.ok(hotelNameMatchScore('广州瑰丽酒店', '广州瑰丽酒店') >= 0.99);
+  const lite = makeMcpServer({
+    url: 'https://mcp.connect.nuitee.com/api/mcp',
+    handlers: {
+      post_hotels_rates: () => ({
+        hotels: [{ id: 'lp1', name: '广州瑰丽酒店' }],
+        data: [{
+          hotelId: 'lp1', city: '广州',
+          roomTypes: [{
+            offerRetailRate: { amount: 1100, currency: 'CNY' },
+            rates: [{ name: 'Deluxe Room', commission: [{ amount: 100, currency: 'CNY' }], retailRate: { total: [{ amount: 1100, currency: 'CNY' }], taxesAndFees: [] } }],
+          }],
+        }],
+      }),
+    },
+  });
+  const wrong = await queryLiteApiHotel({
+    hotelName: '广州瑰丽府邸', city: '广州', checkIn: DATE_IN, checkOut: DATE_OUT,
+    adults: 2, rooms: 1, currency: 'CNY',
+  }, { apiKey: 'lite_test_key', fetchImpl: lite.fetchImpl });
+  assert.equal(wrong.status, 'not_found', 'LiteAPI single result with the wrong hotel identity must be rejected');
+  assert.equal(wrong.offers.length, 0);
+
+  const liteRight = await queryLiteApiHotel({
+    hotelName: '广州瑰丽酒店', city: '广州', checkIn: DATE_IN, checkOut: DATE_OUT,
+    adults: 2, rooms: 1, currency: 'CNY',
+  }, { apiKey: 'lite_test_key', fetchImpl: lite.fetchImpl });
+  assert.equal(liteRight.status, 'ok');
+  assert.equal(liteRight.offers[0].netKnown, true);
+  assert.equal(liteRight.offers[0].totalPrice, 1000);
+
+  // Ambiguous candidates must require manual confirmation.
+  const ambiguousServer = makeMcpServer({
+    url: 'https://mcp.connect.nuitee.com/api/mcp',
+    handlers: {
+      post_hotels_rates: () => ({
+        hotels: [{ id: 'a', name: '广州瑰丽酒店' }, { id: 'b', name: '广州瑰丽酒店' }],
+        data: [
+          { hotelId: 'a', city: '广州', roomTypes: [{ offerRetailRate: { amount: 1000, currency: 'CNY' }, rates: [{ name: 'R', commission: [], retailRate: { total: [{ amount: 1000, currency: 'CNY' }], taxesAndFees: [] } }] }] },
+          { hotelId: 'b', city: '广州', roomTypes: [{ offerRetailRate: { amount: 1000, currency: 'CNY' }, rates: [{ name: 'R', commission: [], retailRate: { total: [{ amount: 1000, currency: 'CNY' }], taxesAndFees: [] } }] }] },
+        ],
+      }),
+    },
+  });
+  const ambiguous = await queryLiteApiHotel({
+    hotelName: '广州瑰丽酒店', city: '广州', checkIn: DATE_IN, checkOut: DATE_OUT,
+    adults: 2, rooms: 1, currency: 'CNY',
+  }, { apiKey: 'lite_test_key', fetchImpl: ambiguousServer.fetchImpl });
+  assert.equal(ambiguous.status, 'needs_input', 'multiple indistinguishable candidates require manual confirmation');
+}
+
+// ---------------------------------------------------------------------------
+// 3. Same LiteAPI query through internal vs customer comparison.
+// ---------------------------------------------------------------------------
+{
+  const lite = makeMcpServer({
+    url: 'https://mcp.connect.nuitee.com/api/mcp',
+    handlers: {
+      post_hotels_rates: () => ({
+        hotels: [{ id: 'lp1', name: 'Hotel Example' }],
+        data: [{
+          hotelId: 'lp1', city: 'New York',
+          roomTypes: [{
+            offerRetailRate: { amount: 1100, currency: 'USD' },
+            rates: [{
+              name: 'Deluxe King Room',
+              commission: [{ amount: 100, currency: 'USD' }],
+              retailRate: { total: [{ amount: 1100, currency: 'USD' }], taxesAndFees: [{ included: true, amount: 50, currency: 'USD' }] },
+            }],
+          }],
+        }],
+      }),
+    },
+  });
+  const input = {
+    hotelName: 'Hotel Example', city: 'New York', checkIn: DATE_IN, checkOut: DATE_OUT,
+    adults: 2, rooms: 1, children: 0, childAges: [], currency: 'USD', channels: ['liteapi'],
+  };
+  const contextBase = {
+    env: env({ LITEAPI_API_KEY: 'lite_test_key', TRAVEL_CHANNEL_TRIVAGO_ENABLED: 'false', TRAVEL_CHANNEL_SKIPLAGGED_ENABLED: 'false' }),
+    rows: [{ channel_id: 'liteapi', enabled: true, is_default: true }],
+    fetchImpl: lite.fetchImpl,
+  };
+  const internal = await runTravelHotelComparison(input, contextBase);
+  assert.equal(internal.customer_pricing, false);
+  assert.equal(internal.rows[0].channel_id, 'liteapi');
+  assert.equal(internal.rows[0].offers[0].gross_total, 1100);
+  assert.equal(internal.rows[0].offers[0].commission_amount, 100);
+  assert.equal(internal.rows[0].offers[0].net_total, 1000);
+  assert.equal(internal.rows[0].offers[0].price_basis, 'net_estimate');
+  assert.equal(internal.customer_quotes.length, 1);
+  assert.equal(internal.customer_quotes[0].customer_total_price, 1070);
+  assert.equal('commission_amount' in internal.customer_quotes[0], false, 'customer quote payload must not include commission');
+  assert.equal(JSON.stringify(internal.customer_quotes).includes('channel_id'), false);
+
+  const customer = await runTravelHotelComparison(input, { ...contextBase, customerTravelView: true });
+  assert.equal(customer.customer_pricing, true);
+  assert.equal(customer.customer_sanitized, true);
+  assert.equal('channel_id' in customer.rows[0], false, 'customer result rows must not expose internal channel ids');
+  assert.equal('latency_ms' in customer.rows[0], false);
+  assert.equal('commission_amount' in customer.rows[0].offers[0], false);
+  assert.equal('gross_total' in customer.rows[0].offers[0], false);
+  assert.equal(customer.rows[0].offers[0].total_price, 1070);
+  assert.equal(customer.rows[0].offers[0].price_per_night, 356.67);
+  assert.equal('customer_quotes' in customer, false);
+  assert.equal(JSON.stringify(customer).includes('commission'), false, 'customer response must not include commission fields or text');
+  assert.equal(JSON.stringify(customer).includes('LiteAPI'), false, 'customer response must not expose upstream brand text');
+  assert.equal(JSON.stringify(customer).includes('liteapi'), false, 'customer response must not expose internal channel ids');
+  assert.equal(customer.rows[0].offers[0].total_price, internal.customer_quotes[0].customer_total_price, 'employee customer quote uses the same server result as the customer view');
+}
+
+// ---------------------------------------------------------------------------
+// 4. Sandbox: only an explicit admin test may see it, always marked.
+// ---------------------------------------------------------------------------
+{
+  const sandboxServer = makeMcpServer({
+    url: 'https://mcp.connect.nuitee.com/api/mcp',
+    handlers: {
+      post_hotels_rates: () => ({
+        sandbox: true,
+        hotels: [{ id: 'lp1', name: 'Hotel Example' }],
+        data: [{
+          hotelId: 'lp1', city: 'New York',
+          roomTypes: [{
+            offerRetailRate: { amount: 429.01, currency: 'USD' },
+            rates: [{
+              name: 'Deluxe King Room',
+              commission: [{ amount: 24.27, currency: 'USD' }],
+              retailRate: { total: [{ amount: 429.01, currency: 'USD' }], taxesAndFees: [{ included: true, amount: 41.09, currency: 'USD' }] },
+            }],
+          }],
+        }],
+      }),
+    },
+  });
+  const input = {
+    hotelName: 'Hotel Example', city: 'New York', checkIn: DATE_IN, checkOut: DATE_OUT,
+    adults: 2, rooms: 2, children: 1, childAges: [8], currency: 'USD', channels: ['liteapi'],
+  };
+  const context = {
+    env: env({ LITEAPI_API_KEY: 'sand_test_key' }),
+    rows: [{ channel_id: 'liteapi', enabled: true, is_default: true }],
+    fetchImpl: sandboxServer.fetchImpl,
+  };
+  const daily = await runTravelHotelComparison(input, context);
+  const dailyJson = JSON.stringify(daily);
+  assert.equal(daily.rows[0].status, 'unavailable');
+  assert.equal(daily.rows[0].offers.length, 0, 'daily internal queries must not show sandbox prices');
+  for (const forbidden of ['429.01', '24.27', '404.74', '433.07']) {
+    assert.equal(dailyJson.includes(forbidden), false, `daily query must not contain sandbox test price ${forbidden}`);
+  }
+  assert.equal(daily.customer_quotes.length, 0, 'sandbox prices cannot become customer quotes');
+
+  const customer = await runTravelHotelComparison(input, { ...context, customerTravelView: true });
+  const customerJson = JSON.stringify(customer);
+  assert.equal(customer.rows[0].offers.length, 0);
+  for (const forbidden of ['429.01', '24.27', '404.74', '433.07']) {
+    assert.equal(customerJson.includes(forbidden), false, `customer query must not contain sandbox test price ${forbidden}`);
+  }
+  assert.equal(customerJson.includes('sandbox'), false);
+
+  const adminTest = await runTravelHotelComparison(input, { ...context, allowSandboxTest: true });
+  assert.equal(adminTest.rows[0].status, 'ok');
+  assert.equal(adminTest.rows[0].offers[0].is_sandbox, true, 'admin test must explicitly mark sandbox offers');
+  assert.equal(adminTest.rows[0].offers[0].gross_total, 429.01);
+  assert.equal(adminTest.rows[0].offers[0].commission_amount, 24.27);
+  assert.equal(adminTest.rows[0].offers[0].net_total, 404.74);
+  assert.match(adminTest.rows[0].message, /沙盒|测试/);
+  assert.equal(JSON.stringify(adminTest).includes('433.07'), false, 'the test key price must not be multiplied for customers anywhere');
+  assert.equal(adminTest.customer_quotes.length, 0, 'sandbox prices cannot become customer quotes');
+  assert.equal(adminTest.comparable_groups.length, 0, 'sandbox offers never enter a lowest-price group');
+
+  // A sandbox/test key is blocked even when the supplier payload has no sandbox flag.
+  const unflagged = makeMcpServer({
+    url: 'https://mcp.connect.nuitee.com/api/mcp',
+    handlers: {
+      post_hotels_rates: () => ({
+        hotels: [{ id: 'lp1', name: 'Hotel Example' }],
+        data: [{
+          hotelId: 'lp1', city: 'New York',
+          roomTypes: [{
+            offerRetailRate: { amount: 429.01, currency: 'USD' },
+            rates: [{ name: 'Deluxe King Room', commission: [{ amount: 24.27, currency: 'USD' }], retailRate: { total: [{ amount: 429.01, currency: 'USD' }], taxesAndFees: [] } }],
+          }],
+        }],
+      }),
+    },
+  });
+  const keyed = await queryLiteApiHotel({
+    hotelName: 'Hotel Example', city: 'New York', checkIn: DATE_IN, checkOut: DATE_OUT,
+    adults: 2, rooms: 2, childAges: [8], children: 1, currency: 'USD',
+  }, { apiKey: 'sand_test_key', fetchImpl: unflagged.fetchImpl });
+  assert.equal(keyed.offers[0].isSandbox, true, 'sand_ test key must mark offers as sandbox even without a payload flag');
+  assert.equal(keyed.metadata.sandbox, true);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Missing commission / partial tax fields must stay unknown.
+// ---------------------------------------------------------------------------
+{
+  const missingCommission = makeMcpServer({
+    url: 'https://mcp.connect.nuitee.com/api/mcp',
+    handlers: {
+      post_hotels_rates: () => ({
+        hotels: [{ id: 'lp1', name: 'Hotel Example' }],
+        data: [{
+          hotelId: 'lp1', city: 'New York',
+          roomTypes: [{
+            offerRetailRate: { amount: 1100, currency: 'USD' },
+            rates: [{ name: 'Deluxe King Room', retailRate: { total: [{ amount: 1100, currency: 'USD' }], taxesAndFees: [] } }],
+          }],
+        }],
+      }),
+    },
+  });
+  const input = {
+    hotelName: 'Hotel Example', city: 'New York', checkIn: DATE_IN, checkOut: DATE_OUT,
+    adults: 2, rooms: 1, children: 0, childAges: [], currency: 'USD', channels: ['liteapi'],
+  };
+  const context = {
+    env: env({ LITEAPI_API_KEY: 'lite_test_key' }),
+    rows: [{ channel_id: 'liteapi', enabled: true, is_default: true }],
+    fetchImpl: missingCommission.fetchImpl,
+  };
+  const internal = await runTravelHotelComparison(input, context);
+  assert.equal(internal.rows[0].offers[0].commission_known, false);
+  assert.equal(internal.rows[0].offers[0].net_known, false);
+  assert.equal(internal.rows[0].offers[0].total_price, undefined, 'net price must not be guessed when commission is unknown');
+  assert.equal(internal.customer_quotes.length, 0);
+  const customer = await runTravelHotelComparison(input, { ...context, customerTravelView: true });
+  assert.equal(customer.rows[0].offers.length, 0, 'customer view must show pending price, not a guessed one');
+  assert.equal(customer.rows[0].status, 'unavailable');
+  for (const forbidden of ['1070', '1177', '1,070', '1,177']) {
+    assert.equal(JSON.stringify(customer).includes(forbidden), false);
+  }
+
+  const partialTax = makeMcpServer({
+    url: 'https://mcp.connect.nuitee.com/api/mcp',
+    handlers: {
+      post_hotels_rates: () => ({
+        hotels: [{ id: 'lp1', name: 'Hotel Example' }],
+        data: [{
+          hotelId: 'lp1', city: 'New York',
+          roomTypes: [{
+            offerRetailRate: { amount: 1100, currency: 'USD' },
+            rates: [
+              { name: 'Room A', commission: [{ amount: 50, currency: 'USD' }], retailRate: { total: [{ amount: 550, currency: 'USD' }], taxesAndFees: [{ included: true, amount: 10, currency: 'USD' }] } },
+              { name: 'Room B', commission: [{ amount: 50, currency: 'USD' }], retailRate: { total: [{ amount: 550, currency: 'USD' }] } },
+            ],
+          }],
+        }],
+      }),
+    },
+  });
+  const taxed = await queryLiteApiHotel({
+    hotelName: 'Hotel Example', city: 'New York', checkIn: DATE_IN, checkOut: DATE_OUT,
+    adults: 2, rooms: 1, currency: 'USD',
+  }, { apiKey: 'lite_test_key', fetchImpl: partialTax.fetchImpl });
+  assert.equal(taxed.offers[0].taxIncluded, null, 'one room missing taxesAndFees makes the whole offer tax basis unknown');
+}
+
+// ---------------------------------------------------------------------------
+// 6. FlyBest: structured commission only, perks never absorb commission text.
+// ---------------------------------------------------------------------------
+{
+  const mytour = makeMcpServer({
+    url: 'https://mytour.travel/mcp',
+    handlers: { find_hotel: () => ({ count: 1, candidates: [{ aid: 'AI-1', name: 'Rosewood Guangzhou', city: 'Guangzhou', gds: { sabre: 'RW 324222' } }] }) },
+  });
+  const flybestServer = makeMcpServer({
+    url: 'https://ai.flybest.org/mcp',
+    handlers: {
+      sabre_hotel_rates_coded: () => ({
+        rates: [{
+          room_name: 'Deluxe Room', rate_name: 'Virtuoso', total_price: '¥3,000', currency: 'CNY',
+          breakfast_included: true, refundable: true, cancellation_policy: '不可取消；佣金 300',
+          commission: { amount: 300, currency: 'CNY', rate: 10, basis: 'room_total' },
+          perks: ['每日早餐', 'USD 100 酒店消费额度', '佣金 300'],
+        }],
+      }),
+    },
+  });
+  const result = await queryFlyBestHotel({
+    hotelName: 'Rosewood Guangzhou', city: 'Guangzhou', checkIn: '2027-01-17', checkOut: '2027-01-19', adults: 2, currency: 'CNY',
+  }, { accessToken: 'fly_test_token', fetchImpl: routerFetch([mytour, flybestServer]) });
+  assert.equal(result.status, 'ok');
+  const raw = result.offers[0];
+  assert.equal(raw.commissionKnown, true);
+  assert.equal(raw.commissionAmount, 300);
+  assert.equal(raw.commissionCurrency, 'CNY');
+  assert.equal(raw.commissionRatePercent, 10);
+  assert.equal(raw.commissionBasis, 'room_total');
+  assert.deepEqual(raw.perks, ['每日早餐', 'USD 100 酒店消费额度'], 'commission text must not be included in perks');
+  assert.equal(raw.cancellationPolicy, undefined, 'supplier cancellation text containing commission is not forwarded');
+  const internal = buildInternalHotelOffer(raw, 'flybest', 2, 1, '权益渠道');
+  assert.equal(internal.commission_amount, 300);
+  assert.deepEqual(internal.perks, ['每日早餐', 'USD 100 酒店消费额度']);
+  assert.equal(internal.cancel_policy, undefined);
+  const customer = buildCustomerHotelOffer(raw, 'flybest', 2, 1);
+  assert.equal(customer.total_price, 3000);
+  assert.equal('commission_amount' in customer, false);
+  assert.equal('commission_known' in customer, false);
+  assert.deepEqual(customer.perks, ['每日早餐', 'USD 100 酒店消费额度']);
+  assertCustomerWhitelist(customer);
+  assert.equal(JSON.stringify(customer).includes('佣金'), false);
+  assert.equal(JSON.stringify(customer).includes('commission'), false);
+
+  // Commission as free text is not parsed and stays unknown.
+  const textCommission = makeMcpServer({
+    url: 'https://ai.flybest.org/mcp',
+    handlers: {
+      sabre_hotel_rates_coded: () => ({
+        rates: [{ room_name: 'Deluxe Room', total_price: '¥3,000', currency: 'CNY', commission: '佣金约 10%', perks: ['每日早餐'] }],
+      }),
+    },
+  });
+  const textResult = await queryFlyBestHotel({
+    hotelName: 'Rosewood Guangzhou', city: 'Guangzhou', checkIn: '2027-01-17', checkOut: '2027-01-19', adults: 2, currency: 'CNY',
+  }, { accessToken: 'fly_test_token', fetchImpl: routerFetch([mytour, textCommission]) });
+  assert.equal(textResult.offers[0].commissionKnown, false, 'commission in natural language must not be guessed');
+}
+
+console.log('Round 7 rework pricing rules, total-authoritative amounts, hotel identity, customer whitelist, sandbox isolation and FlyBest commission tests passed');

@@ -20,7 +20,7 @@ functionSource = functionSource
   .replace('const rules: string[] = [];', 'const rules = [];');
 
 const buildChatPrompt = new Function(
-  "const travelSearchEnabled = true; const travelChannelQueryEnabled = true; const travelPromptRules = ['TRAVEL_RULE_1', 'TRAVEL_RULE_2']; const travelCustomerPromptRules = ['CUSTOMER_TRAVEL_RULE_1', 'CUSTOMER_TRAVEL_RULE_2']; const travelComparisonBaseRules = ['COMPARE_RULE_1']; const travelComparisonBookingRule = 'COMPARE_BOOKING_RULE'; const travelComparisonCustomerRule = 'COMPARE_CUSTOMER_RULE';\n"
+  "const travelSearchEnabled = true; const travelChannelQueryEnabled = true; const travelPromptRules = ['TRAVEL_RULE_1', 'TRAVEL_RULE_2']; const travelCustomerPromptRules = ['CUSTOMER_TRAVEL_RULE_1', 'CUSTOMER_TRAVEL_RULE_2']; const travelComparisonBaseRules = ['COMPARE_RULE_1']; const travelComparisonCustomerBaseRules = ['COMPARE_CUSTOMER_RULE_1']; const travelComparisonBookingRule = 'COMPARE_BOOKING_RULE'; const travelComparisonCustomerRule = 'COMPARE_CUSTOMER_RULE';\n"
   + `${functionSource}\nreturn chatPrompt;`,
 )();
 
@@ -102,6 +102,8 @@ const customerPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequ
   assert.match(prompt, /CUSTOMER_TRAVEL_RULE_1/, 'customer travel prompts must use the customer rule set');
   assert.doesNotMatch(prompt, /\bTRAVEL_RULE_1\b/, 'customer travel prompts must not reuse the raw booking rule');
   assert.match(prompt, /COMPARE_CUSTOMER_RULE/, 'customer comparison prompts must carry the customer price boundary');
+  assert.match(prompt, /COMPARE_CUSTOMER_RULE_1/, 'customer comparison prompts must use customer-only base rules');
+  assert.doesNotMatch(prompt, /COMPARE_RULE_1/, 'customer prompts must not reuse internal comparison rules');
   assert.doesNotMatch(prompt, /COMPARE_BOOKING_RULE/, 'customer prompts must not use the raw comparison rule');
 }
 

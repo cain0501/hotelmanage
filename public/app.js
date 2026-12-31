@@ -475,7 +475,11 @@ function renderAssistantBusinessContext(){
 }
 function assistantModelContext(){
   const conversation=assistantConversations.find(item=>item.id===assistantConversationId);
-  const visibleHistory=assistantMessages.filter(message=>!assistantMessageHiddenFromTravelPricing(message));
+  // Travel prices (internal raw prices, commission and customer quotes) are
+  // never fed back into the model as free-form history. They may be re-queried
+  // under the current server permission instead; this also keeps a later
+  // conversation summary from memorising internal prices across a downgrade.
+  const visibleHistory=assistantMessages.filter(message=>!assistantMessageHiddenFromTravelPricing(message)&&!assistantMessageMetadata(message).travel_results);
   const hidLegacyTravel=visibleHistory.length!==assistantMessages.length;
   return {context_state:assistantContext,business_context:currentBusinessContext(),conversation_summary:hidLegacyTravel?'':conversation?.summary||'',message_count:visibleHistory.length,history:visibleHistory.slice(-8).map(message=>({role:message.role,content:message.content}))};
 }
@@ -2452,6 +2456,7 @@ function travelChannelStateLabel(state){
 }
 function travelRateComparisonHtml(result,rates){
   const list=Array.isArray(rates)?rates:[];
+  if(result?.customer_pricing===true)return '';
   if(!list.length)return '';
   const nights=travelNightCount(result),rooms=Number(result.rooms)||1;
   const accountId=typeof currentUser!=='undefined'?currentUser?.id||'':'';
@@ -2501,6 +2506,7 @@ function travelRateComparisonHtml(result,rates){
     const selected=typeof travelCompareSelection!=='undefined'&&travelCompareSelection.has(key);
     const comparePayload=JSON.stringify({rate_plan_id:rate.rate_plan_id||rateKey,room_name:rate.room_name||'',
       average_price:rate.average_price??null,currency:rate.currency||'',meal_plan:rate.meal_plan||'',cancel_policy:rate.cancel_policy||'',
+      customer_total_price:rate.customer_total_price??null,customer_average_price:rate.customer_average_price??null,
       price_nature:rate.price_nature||'',cost_basis_available:rate.cost_basis_available===true,
       inventory_status:rate.inventory_status||'unknown',inventory_remaining:Number.isInteger(rate.inventory_remaining)?rate.inventory_remaining:null,
       is_on_request:typeof rate.is_on_request==='boolean'?rate.is_on_request:null,
@@ -2574,7 +2580,7 @@ function currentTravelQuoteView(){
   const plan=travelQuote.plan;
   if(String(plan.account_id||'')!==String(currentUser?.id||'')||String(plan.conversation_id||'')!==String(assistantConversationId||''))return {ok:false,error:'该报价方案不属于当前账号或会话，请重新选择并查价。'};
   if(!travelPlanVisibleWithCurrentPermissions(plan))return {ok:false,error:'当前账号已不再具备原价查看权限，该原价方案已失效，请重新查价并选择当前可见方案。'};
-  const price=Number(travelQuote.price);
+  const price=travelQuote.priceLocked?Number(plan.customer_total_price):Number(travelQuote.price);
   if(!Number.isFinite(price)||price<=0)return {ok:false,error:'请填写大于 0 的对客总价'};
   const currency=travelQuoteCurrency(travelQuote.currency);
   if(!currency)return {ok:false,error:'请明确选择报价币种，不会自动按人民币处理。'};
@@ -2666,10 +2672,22 @@ function showTravelQuotePicker(candidates){
 function startTravelQuote(entry){
   if(!entry||entry.account_id!==currentUser?.id||String(entry.conversation_id||'')!==String(assistantConversationId||'')){const status=byId('aiAccountingStatus');if(status){status.textContent='该方案不属于当前账号或会话，请重新选择。';status.className='ai-status error';}return;}
   if(!travelPlanVisibleWithCurrentPermissions(entry)){const status=byId('aiAccountingStatus');if(status){status.textContent='当前账号已不再具备原价查看权限，该原价方案已失效；客户可见报价仍可查看，但不能当作原价成本。';status.className='ai-status error';}return;}
+  const serverPriced=entry.price_locked===true||travelPlanRequiresRawPermission(entry);
+  let lockedPrice=null;
+  if(serverPriced){
+    const total=Number(entry.customer_total_price);
+    if(!Number.isFinite(total)||total<=0){
+      const status=byId('aiAccountingStatus');if(status){status.textContent='该方案缺少服务端对客总价，不能生成客户报价；请重新查价。';status.className='ai-status error';}
+      return;
+    }
+    lockedPrice=Math.round(total*100)/100;
+  }
   const currency=travelQuoteCurrency(entry.currency)||'';
-  travelQuote={plan:{...entry},price:null,currency,validUntil:travelQuoteDefaultValidUntil(),note:''};
+  travelQuote={plan:{...entry},price:lockedPrice,currency,validUntil:travelQuoteDefaultValidUntil(),note:'',priceLocked:serverPriced};
   ensureTravelQuoteCurrencyOption(currency);
-  byId('travelQuotePrice').value='';
+  const priceInput=byId('travelQuotePrice');
+  priceInput.value=serverPriced?String(lockedPrice):'';
+  priceInput.disabled=serverPriced;priceInput.readOnly=serverPriced;
   byId('travelQuoteCurrency').value=currency;
   byId('travelQuoteValidUntil').value=travelQuote.validUntil;
   byId('travelQuoteNote').value='';
@@ -2688,8 +2706,10 @@ function openTravelQuoteDialog(){
 }
 function syncTravelQuoteFromForm(){
   if(!travelQuote)return;
-  const raw=byId('travelQuotePrice').value;
-  travelQuote.price=raw===''?null:Number(raw);
+  if(!travelQuote.priceLocked){
+    const raw=byId('travelQuotePrice').value;
+    travelQuote.price=raw===''?null:Number(raw);
+  }
   travelQuote.currency=travelQuoteCurrency(byId('travelQuoteCurrency').value);
   travelQuote.validUntil=byId('travelQuoteValidUntil').value||'';
   travelQuote.note=byId('travelQuoteNote').value||'';

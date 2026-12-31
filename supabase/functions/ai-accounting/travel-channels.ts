@@ -55,6 +55,10 @@ export interface TravelChannelStatus {
   kind: TravelChannelKind;
   state: TravelChannelState;
   enabled: boolean;
+  /** Server fallback when no admin preference row exists. Paid/unclear channels are false. */
+  defaultEnabled: boolean;
+  /** The admin connection test may consume supplier quota/credits. */
+  testMayCharge: boolean;
   requirement: string;
   reason: string;
   adapterImplemented: boolean;
@@ -102,6 +106,8 @@ interface TravelChannelDefinition {
   isHelper: boolean;
   /** Whether a configured, available channel participates by default in its own service comparison. */
   defaultParticipating: boolean;
+  defaultEnabled: boolean;
+  testMayCharge: boolean;
   blockers: string[];
   paused?: boolean;
 }
@@ -125,6 +131,8 @@ const definitions: TravelChannelDefinition[] = [
     setupUrl: 'https://docs.rollinggo.store/zh/guides/redirect-mode',
     isHelper: false,
     defaultParticipating: true,
+    defaultEnabled: true,
+    testMayCharge: false,
     blockers: ['credentials'],
   },
   {
@@ -145,6 +153,8 @@ const definitions: TravelChannelDefinition[] = [
     setupUrl: 'https://mcp.trivago.com/mcp',
     isHelper: false,
     defaultParticipating: true,
+    defaultEnabled: true,
+    testMayCharge: false,
     blockers: [],
   },
   {
@@ -165,6 +175,8 @@ const definitions: TravelChannelDefinition[] = [
     setupUrl: 'https://mcp.skiplagged.com/mcp',
     isHelper: false,
     defaultParticipating: true,
+    defaultEnabled: true,
+    testMayCharge: false,
     blockers: [],
   },
   {
@@ -185,6 +197,8 @@ const definitions: TravelChannelDefinition[] = [
     setupUrl: 'https://mytour.travel/mcp',
     isHelper: true,
     defaultParticipating: false,
+    defaultEnabled: true,
+    testMayCharge: false,
     blockers: [],
   },
   {
@@ -204,7 +218,9 @@ const definitions: TravelChannelDefinition[] = [
     docsUrl: 'https://ai.flybest.org/mcp',
     setupUrl: 'https://ai.flybest.org/mcp',
     isHelper: false,
-    defaultParticipating: true,
+    defaultParticipating: false,
+    defaultEnabled: false,
+    testMayCharge: false,
     blockers: ['authorization'],
   },
   {
@@ -224,7 +240,9 @@ const definitions: TravelChannelDefinition[] = [
     docsUrl: 'https://docs.liteapi.travel/reference/mcp-for-ai-agents',
     setupUrl: 'https://docs.liteapi.travel/reference/mcp-for-ai-agents',
     isHelper: false,
-    defaultParticipating: true,
+    defaultParticipating: false,
+    defaultEnabled: false,
+    testMayCharge: false,
     blockers: ['credentials'],
   },
   {
@@ -244,7 +262,9 @@ const definitions: TravelChannelDefinition[] = [
     docsUrl: 'https://directrate.dev/docs/mcp',
     setupUrl: 'https://directrate.dev/dashboard/keys',
     isHelper: false,
-    defaultParticipating: true,
+    defaultParticipating: false,
+    defaultEnabled: false,
+    testMayCharge: false,
     blockers: ['credentials'],
   },
   {
@@ -264,7 +284,9 @@ const definitions: TravelChannelDefinition[] = [
     docsUrl: 'https://wendao-skill-prod.ctrip.com/skill/query',
     setupUrl: 'https://ctrip.com/wendao/openclaw',
     isHelper: false,
-    defaultParticipating: true,
+    defaultParticipating: false,
+    defaultEnabled: false,
+    testMayCharge: true,
     blockers: ['credentials'],
   },
   {
@@ -285,6 +307,8 @@ const definitions: TravelChannelDefinition[] = [
     setupUrl: 'https://ext-agent-api.trip.com/mcp',
     isHelper: false,
     defaultParticipating: false,
+    defaultEnabled: false,
+    testMayCharge: false,
     blockers: ['interface', 'tool_unconfirmed', 'paused'],
     paused: true,
   },
@@ -306,6 +330,8 @@ const definitions: TravelChannelDefinition[] = [
     setupUrl: 'https://mcp.kiwi.com',
     isHelper: false,
     defaultParticipating: true,
+    defaultEnabled: true,
+    testMayCharge: false,
     blockers: [],
   },
   {
@@ -326,6 +352,8 @@ const definitions: TravelChannelDefinition[] = [
     setupUrl: 'https://www.viator.com/',
     isHelper: false,
     defaultParticipating: true,
+    defaultEnabled: true,
+    testMayCharge: false,
     blockers: [],
   },
 ];
@@ -360,6 +388,8 @@ export function travelChannelStatuses(
         ? 'available'
         : 'missing_authorization',
     enabled: rollinggoConfigured,
+    defaultEnabled: true,
+    testMayCharge: false,
     requirement: 'TRAVEL_PROVIDER=rollinggo 与服务端 ROLLINGGO_API_KEY；仅只读参考价',
     reason: rollinggoDisabled
       ? '实时旅行查询已被配置关闭。'
@@ -418,6 +448,8 @@ export function travelChannelStatuses(
       kind: definition.kind,
       state,
       enabled: ready,
+      defaultEnabled: definition.defaultEnabled,
+      testMayCharge: definition.testMayCharge,
       requirement: definition.requirement,
       reason,
       commissionRule: '',

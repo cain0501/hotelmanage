@@ -64,6 +64,7 @@ function channel(overrides) {
     capabilities: ['hotel_public_price'], pricingNature: 'public_price',
     credentialKind: 'none', credentialEnvNames: [], docsUrl: '', setupUrl: '',
     isHelper: false, state: 'available', enabled: true, isDefault: true,
+    defaultEnabled: true, testMayCharge: false,
     requirement: '', reason: '', adapterImplemented: true, interfaceConfirmed: true,
     credentialsConfigured: true, blockers: [], commissionRule: '',
     available: true, manageable: true, connection: 'configured_untested',
@@ -148,6 +149,7 @@ function makeChannels() {
       capabilities: ['hotel_nl_reference'], pricingNature: 'natural_language_reference', credentialKind: 'token', credentialEnvNames: ['CTRIP_WENDAO_TOKEN'],
       docsUrl: 'https://wendao-skill-prod.ctrip.com/skill/query', setupUrl: 'https://ctrip.com/wendao/openclaw',
       connection: 'configured_untested', authExpiresAt: '2027-12-29T00:00:00.000Z',
+      testMayCharge: true,
       authExpiry: { status: 'valid', daysRemaining: 363, message: '授权有效期剩余 363 天' },
       requirement: '携程问道 Bearer Token，配置名 CTRIP_WENDAO_TOKEN；返回自然语言摘要',
       reason: '问道只读适配器已实现；结果是自然语言摘要，不是结构化房型报价，精确条件需到携程页面核对。',
@@ -272,6 +274,13 @@ function comparisonSamples() {
         channel_id: 'tripdeals', channel_label: '独立授权渠道二', status: 'unavailable', message: '该渠道当前服务暂停。', retrieved_at: '2026-12-31T02:55:26.000Z', latency_ms: 0, offers: [],
       },
     ],
+    customer_quotes: [{
+      hotel_name: 'Rosewood Guangzhou', room_name: '豪华大床房', check_in: '2027-03-15', check_out: '2027-03-17',
+      nights: 2, rooms: 1, currency: 'CNY', average_price: 5600, customer_total_price: 11200, customer_average_price: 5600,
+      meal_plan: '含早餐', cancel_policy: '入住前 1 天可免费取消', retrieved_at: '2026-12-31T02:55:21.000Z',
+      inventory_status: 'unknown', inventory_remaining: null, is_on_request: null,
+      price_nature: 'customer_reference', cost_basis_available: false, price_locked: true, channel_label: '公开住宿价渠道一',
+    }],
   };
   const flight = {
     kind: 'flight_channel_comparison',
@@ -417,6 +426,10 @@ assert.match(panelText, /缺服务端密钥|未授权|服务暂停/);
 assert.match(panelText, /最近查询/);
 assert.match(panelText, /最近成功查询/);
 assert.match(panelText, /授权有效期/);
+const trivagoCardText = await page.locator('[data-channel-card="trivago"]').innerText();
+for (const label of ['已配置', '测试结果', '启用', '默认参与']) {
+  assert.equal(trivagoCardText.includes(label), true, `the admin card must show the independent state: ${label}`);
+}
 assert.equal(panelText.includes('fake-admin-token'), false, 'the browser must not expose the Supabase session token');
 assert.equal(panelText.includes('fly_test_token'), false);
 
@@ -450,6 +463,14 @@ assert.equal(saveCall.body.changes.every(change => typeof change.enabled === 'bo
 assert.match(await page.locator('[data-channel-card="trivago"]').innerText(), /已停用/);
 
 // A real test button round-trip must refresh last test/quota metadata.
+const chargeWarningBefore = apiCalls.filter(call => call.action === 'test').length;
+page.once('dialog', async dialog => {
+  assert.match(dialog.message(), /额度|费用/, 'a live-query test must warn about possible quota/cost');
+  await dialog.dismiss();
+});
+await page.locator('[data-channel-action="test"][data-channel-id="ctrip"]').click();
+await page.waitForTimeout(60);
+assert.equal(apiCalls.filter(call => call.action === 'test').length, chargeWarningBefore, 'dismissing the cost warning must not send the live test');
 const testCallsBefore = apiCalls.filter(call => call.action === 'test').length;
 await page.locator('[data-channel-action="test"][data-channel-id="directrate"]').click();
 await page.waitForFunction(() => document.querySelector('#travelChannelStatus')?.textContent?.includes('Directrate：连接成功'));
@@ -500,6 +521,7 @@ const supabaseClient={auth:{getSession:async()=>({data:{session:{access_token:'u
 function isSessionCurrent(userId,epoch){return epoch===sessionEpoch&&currentUser?.id===userId;}
 function showView(view){activeView=view;}
 function applyFeatureVisibility(){}
+function canFeature(){return true;}
 function renderAssistantTravelResults(results){return Array.isArray(results)&&results.length?'<div class="legacy-stub">legacy</div>':'';}
 window.open=function(){return null;};
 `;
@@ -519,12 +541,40 @@ window.open=function(){return null;};
   assert.match(rendered, /自然语言摘要/);
   assert.match(rendered, /该渠道当前服务暂停/);
   assert.match(rendered, /预计佣金/);
+  assert.match(rendered, /生成客户报价（按普通用户规则）/);
+  assert.match(rendered, /data-travel-price-quote=/);
   assert.match(rendered, /多源机票参考价/);
   assert.match(rendered, /多源活动参考价/);
   assert.match(rendered, /只读参考：不锁价、不预订、不支付/);
   assert.doesNotMatch(rendered, /Trivago|Skiplagged|LiteAPI|FlyBest|Directrate|携程问道|RollingGo|道旅|Viator|Kiwi/);
   assert.equal(/https?:\/\//.test(rendered), false, 'travel comparison cards must not expose booking URLs');
   assert.equal(rendered.includes('booking_url'), false);
+  const customerHotel = {
+    kind: 'hotel_channel_comparison',
+    query: {
+      hotel_name: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN', check_in: '2027-03-15', check_out: '2027-03-17',
+      nights: 2, rooms: 1, adults_per_room: 2, children: 0, child_ages: [], currency: 'CNY', room_keyword: null,
+    },
+    retrieved_at: '2026-12-31T02:55:30.000Z', customer_pricing: true, customer_sanitized: true, read_only: true,
+    notes: ['只读参考价：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。'],
+    comparable_groups: [],
+    rows: [{
+      channel_label: '公开住宿价渠道一', status: 'ok', message: '', retrieved_at: '2026-12-31T02:55:21.000Z',
+      offers: [{
+        price_kind: 'cash', currency: 'CNY', price_per_night: 1000, total_price: 2000,
+        price_per_room_per_night: 1000, price_all_rooms_per_night: 1000, tax_included: true,
+        room_name: '豪华大床房', bed_type: '1 张特大床', meal_plan: '含双早', cancel_policy: '入住前 1 天可免费取消',
+        refundable: true, perks: ['每日早餐'], inventory_status: 'known', inventory_remaining: 2, is_on_request: false,
+        hotel_name: 'Rosewood Guangzhou', price_note: '对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。', is_customer_price: true,
+      }],
+    }],
+  };
+  const customerRendered = await viewer.evaluate(customer => window.renderAssistantTravelResults([customer]), customerHotel);
+  assert.match(customerRendered, /对客参考/);
+  assert.match(customerRendered, /双早/);
+  for (const forbidden of ['预计佣金', 'channel_id', 'data-travel-price-quote', '积分房', '自然语言摘要', '沙盒', '净价渠道', 'RollingGo', 'Trivago', 'latency_ms']) {
+    assert.equal(customerRendered.includes(forbidden), false, `customer comparison card must not expose internal field/text: ${forbidden}`);
+  }
   const text = await viewer.locator('#assistantHost').innerText();
   assert.match(text, /Rosewood Guangzhou/);
   assert.match(text, /2027-03-15 → 2027-03-17/);

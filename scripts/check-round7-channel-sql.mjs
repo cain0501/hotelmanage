@@ -13,7 +13,65 @@ try {
   await db.exec('create role anon;');
   await db.exec('create role authenticated;');
   await db.exec('create or replace function public.is_current_user_admin() returns boolean language sql stable as $$ select false $$;');
+  await db.exec(`
+    create table if not exists public.assistant_conversations (
+      id uuid primary key,
+      summary text not null default ''
+    );
+    create table if not exists public.assistant_messages (
+      id uuid primary key,
+      conversation_id uuid,
+      role text not null default 'assistant',
+      content text not null default '',
+      metadata jsonb not null default '{}'::jsonb
+    );
+    create table if not exists public.assistant_tool_calls (
+      id uuid primary key,
+      conversation_id uuid,
+      tool_name text not null,
+      result jsonb not null default '{}'::jsonb,
+      error_message text not null default ''
+    );
+    insert into public.assistant_conversations (id, summary)
+    values ('11111111-1111-4111-8111-111111111111', '旧摘要：内部价 1000，佣金 300');
+    insert into public.assistant_messages (id, conversation_id, role, content, metadata)
+    values (
+      '22222222-2222-4222-8222-222222222222',
+      '11111111-1111-4111-8111-111111111111',
+      'assistant',
+      '旧内部旅行回答：采购价 1000，佣金 300，测试凭据 sand_legacy_secret',
+      '{"travel_results":[{"kind":"hotel_channel_comparison","customer_pricing":false,"rows":[{"channel_id":"liteapi","offers":[{"commission_amount":300,"gross_total":1100,"net_total":1000}]}]}]}'::jsonb
+    );
+    insert into public.assistant_tool_calls (id, conversation_id, tool_name, result, error_message)
+    values (
+      '33333333-3333-4333-8333-333333333333',
+      '11111111-1111-4111-8111-111111111111',
+      'compare_travel_hotels',
+      '{"travel_reference":{"kind":"hotel_channel_comparison","rows":[{"channel_id":"liteapi","offers":[{"commission_amount":300,"total_price":1000}]}]}}'::jsonb,
+      'Bearer sand_legacy_secret refresh_legacy_secret'
+    );
+  `);
   await db.exec(sql);
+
+  // Legacy rows rewritten by the migration.
+  const legacyMessage = await db.query(`
+    select content, metadata
+    from public.assistant_messages
+    where id = '22222222-2222-4222-8222-222222222222'
+  `);
+  assert.equal(legacyMessage.rows[0].metadata.travel_history_redacted, true, 'the migration must rewrite legacy internal travel history');
+  assert.equal(legacyMessage.rows[0].metadata.travel_results[0].redacted, true);
+  assert.equal(JSON.stringify(legacyMessage.rows[0]).includes('commission_amount'), false);
+  assert.equal(JSON.stringify(legacyMessage.rows[0]).includes('sand_legacy_secret'), false);
+  assert.match(legacyMessage.rows[0].content, /已隐藏/);
+  const legacyTool = await db.query(`
+    select result, error_message from public.assistant_tool_calls where id = '33333333-3333-4333-8333-333333333333'
+  `);
+  assert.equal(legacyTool.rows[0].result.travel_reference.redacted, true);
+  assert.equal(legacyTool.rows[0].error_message, '');
+  assert.equal(JSON.stringify(legacyTool.rows[0]).includes('sand_legacy_secret'), false);
+  const legacySummary = await db.query(`select summary from public.assistant_conversations where id = '11111111-1111-4111-8111-111111111111'`);
+  assert.equal(legacySummary.rows[0].summary, '', 'old travel conversation summary must be cleared');
 
   const tables = await db.query(`
     select tablename, rowsecurity
@@ -50,11 +108,12 @@ try {
     select column_name, column_default
     from information_schema.columns
     where table_name = 'travel_channel_settings'
-      and column_name in ('is_default', 'last_query_success_at', 'last_query_latency_ms', 'last_test_status', 'auth_expires_at')
+      and column_name in ('enabled', 'is_default', 'last_query_success_at', 'last_query_latency_ms', 'last_test_status', 'auth_expires_at')
     order by column_name
   `);
   const defaults = Object.fromEntries(prefs.rows.map(row => [row.column_name, row.column_default]));
-  assert.equal(defaults.is_default, 'true', 'a new channel row participates by default');
+  assert.equal(defaults.enabled, 'false', 'a new channel row must default disabled');
+  assert.equal(defaults.is_default, 'false', 'a new channel row must not participate by default');
   assert.equal(Object.hasOwn(defaults, 'last_query_success_at'), true);
   assert.equal(Object.hasOwn(defaults, 'last_query_latency_ms'), true);
   assert.equal(Object.hasOwn(defaults, 'last_test_status'), true);
@@ -65,6 +124,10 @@ try {
   assert.equal(inserted.rows[0].enabled, false);
   assert.equal(inserted.rows[0].last_test_status, 'never');
   assert.equal(inserted.rows[0].last_query_status, 'never');
+  await db.exec(`insert into public.travel_channel_settings (channel_id) values ('kiwi');`);
+  const defaulted = await db.query(`select enabled, is_default from public.travel_channel_settings where channel_id='kiwi'`);
+  assert.equal(defaulted.rows[0].enabled, false, 'telemetry/test-created row defaults to disabled');
+  assert.equal(defaulted.rows[0].is_default, false);
   await assert.rejects(
     () => db.exec(`insert into public.travel_channel_settings (channel_id, enabled, is_default) values ('tripdeals', false, true);`),
     /travel_channel_default_requires_enabled/,
@@ -77,12 +140,70 @@ try {
   assert.equal(updated.rows[0].last_query_latency_ms, 12);
   assert.equal(updated.rows[0].has_success, true);
   await db.exec(`insert into public.travel_channel_oauth_tokens (channel_id, access_token, refresh_token) values ('flybest', 'synthetic-token', 'synthetic-refresh');`);
-  const token = await db.query(`select channel_id, access_token is not null as has_access, updated_at is not null as has_updated from public.travel_channel_oauth_tokens where channel_id='flybest'`);
+  const token = await db.query(`select channel_id, access_token is not null as has_access, updated_at is not null as has_updated, auth_version from public.travel_channel_oauth_tokens where channel_id='flybest'`);
   assert.equal(token.rows[0].channel_id, 'flybest');
   assert.equal(token.rows[0].has_access, true);
   assert.equal(token.rows[0].has_updated, true);
+  assert.equal(token.rows[0].auth_version, 0, 'OAuth token row starts at epoch 0 until a callback saves the grant');
+  const versionColumns = await db.query(`
+    select table_name, column_name, column_default
+    from information_schema.columns
+    where column_name = 'auth_version' and table_name in ('travel_channel_oauth_states', 'travel_channel_oauth_tokens')
+    order by table_name
+  `);
+  assert.deepEqual(versionColumns.rows.map(row => row.table_name), ['travel_channel_oauth_states', 'travel_channel_oauth_tokens']);
 
-  console.log('Round 7 travel channel SQL behavior passed on isolated PGlite schema (RLS, no client OAuth policies, preference constraint, query telemetry and defaults)');
+  // New history writes: internal and marked-unsafe customer rows are redacted.
+  await db.exec(`
+    insert into public.assistant_conversations (id, summary) values ('44444444-4444-4444-8444-444444444444', '内部摘要 1000');
+    insert into public.assistant_messages (id, conversation_id, role, content, metadata)
+    values (
+      '55555555-5555-4555-8555-555555555555', '44444444-4444-4444-8444-444444444444', 'assistant',
+      '内部佣金 300 与采购价 1000',
+      '{"travel_results":[{"kind":"hotel_channel_comparison","customer_pricing":false,"rows":[{"channel_id":"liteapi","offers":[{"commission_amount":300,"net_total":1000}]}]}]}'::jsonb
+    );
+    insert into public.assistant_messages (id, conversation_id, role, content, metadata)
+    values (
+      '66666666-6666-4666-8666-666666666666', '44444444-4444-4444-8444-444444444444', 'assistant',
+      '客户报价 1000', '{"travel_results":[{"kind":"hotel_channel_comparison","customer_pricing":true,"customer_sanitized":true,"rows":[{"channel_label":"公开住宿价渠道一","offers":[{"price_kind":"cash","currency":"CNY","price_per_night":1000,"total_price":2000}]}]}]}'::jsonb
+    );
+    insert into public.assistant_messages (id, conversation_id, role, content, metadata)
+    values (
+      '77777777-7777-4777-8777-777777777777', '44444444-4444-4444-8444-444444444444', 'assistant',
+      '带佣金的对客结果', '{"travel_results":[{"kind":"hotel_channel_comparison","customer_pricing":true,"customer_sanitized":true,"rows":[{"offers":[{"commission_amount":300}]}]}]}'::jsonb
+    );
+    insert into public.assistant_messages (id, conversation_id, role, content, metadata)
+    values (
+      '88888888-8888-4888-8888-888888888888', '44444444-4444-4444-8444-444444444444', 'assistant',
+      '未标记的对客结果', '{"travel_results":[{"kind":"hotel_channel_comparison","customer_pricing":true,"rows":[{"offers":[{"price_kind":"cash","total_price":2000}]}]}]}'::jsonb
+    );
+    insert into public.assistant_tool_calls (id, conversation_id, tool_name, result, error_message)
+    values (
+      '99999999-9999-4999-8999-999999999999', '44444444-4444-4444-8444-444444444444', 'search_travel_hotels',
+      '{"travel_reference":{"kind":"hotel_reference_search","query":{"destination":"广州"},"next_page_token":"page-2","hotels":[{"hotel_id":"h1","reference_price":{"amount":1000,"message":"sand_new_secret"}}]}}'::jsonb,
+      'Bearer sand_new_secret'
+    );
+  `);
+  const newInternal = await db.query(`select content, metadata from public.assistant_messages where id = '55555555-5555-4555-8555-555555555555'`);
+  assert.equal(newInternal.rows[0].metadata.travel_history_redacted, true);
+  assert.match(newInternal.rows[0].content, /已隐藏/);
+  assert.equal(JSON.stringify(newInternal.rows[0]).includes('commission_amount'), false);
+  const safeCustomer = await db.query(`select content, metadata from public.assistant_messages where id = '66666666-6666-4666-8666-666666666666'`);
+  assert.equal(safeCustomer.rows[0].content, '客户报价 1000', 'server-rebuilt customer results remain replayable');
+  assert.equal(safeCustomer.rows[0].metadata.travel_history_redacted, undefined);
+  const unsafeCustomer = await db.query(`select metadata from public.assistant_messages where id = '77777777-7777-4777-8777-777777777777'`);
+  assert.equal(unsafeCustomer.rows[0].metadata.travel_history_redacted, true, 'customer flag without sanitization or with forbidden keys must be redacted');
+  const unmarkedCustomer = await db.query(`select metadata from public.assistant_messages where id = '88888888-8888-4888-8888-888888888888'`);
+  assert.equal(unmarkedCustomer.rows[0].metadata.travel_history_redacted, true);
+  const newTool = await db.query(`select result, error_message from public.assistant_tool_calls where id = '99999999-9999-4999-8999-999999999999'`);
+  assert.equal(newTool.rows[0].result.travel_reference.redacted, true);
+  assert.equal(newTool.rows[0].result.travel_reference.query.destination, '广州', 'pagination query state may be kept');
+  assert.equal(newTool.rows[0].result.travel_reference.next_page_token, 'page-2', 'pagination token may be kept');
+  assert.equal(JSON.stringify(newTool.rows[0]).includes('sand_new_secret'), false);
+  assert.equal(JSON.stringify(newTool.rows[0]).includes('hotels'), false);
+  assert.equal(newTool.rows[0].error_message, '');
+
+  console.log('Round 7 travel channel SQL behavior passed on isolated PGlite schema (RLS, no client OAuth policies, OAuth version columns, false-by-default preferences, query telemetry, history redaction and legacy rewrite)');
 } finally {
   await db.close();
 }

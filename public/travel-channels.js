@@ -245,6 +245,7 @@
     const defaultDisabled=!canToggle||!enabled||channel.isHelper;
     const testRunning=state.testing.has(channel.id);
     const test=testSummary(channel);
+    const testLabel=channel.lastTest?.status==='success'?'通过':channel.lastTest?.status==='failed'?'失败':'尚未测试';
     const querySummaryValue=querySummary(channel);
     const quota=quotaSummary(channel);
     const expiry=expirySummary(channel);
@@ -276,16 +277,24 @@
       <div><dt>最近成功查询</dt><dd class="${channel.lastQuery?.successAt?'ok':''}">${esc(channel.lastQuery?.successAt?formatTime(channel.lastQuery.successAt):'—')}</dd></div>
       <div><dt>剩余额度</dt><dd class="${esc(quota.className)}" title="${esc(quota.text)}">${esc(quota.text)}</dd></div>
       <div><dt>授权有效期</dt><dd class="${expiry.className}">${esc(expiry.text)}</dd></div>
+      ${channel.testMayCharge===true?'<div><dt>测试费用</dt><dd class="warn">连接测试会发真实只读查询，可能计入供应商额度/费用</dd></div>':''}
     </dl>`;
     const notes=channel.lastTest?.checkedAt
       ? `<p class="ai-channel-test-note ${testNoteClass}">${esc(testNote||(testNoteClass==='ok'?'只读握手成功。':'最近一次连接测试未返回详细信息。'))}</p>`
       : '';
+    const stateGrid=`<dl class="ai-channel-detail-grid ai-channel-state-grid">
+      <div><dt>已配置</dt><dd class="${channel.available?'ok':''}">${channel.available?'已配置':'未配置'}</dd></div>
+      <div><dt>测试结果</dt><dd class="${esc(test.className)}">${esc(testLabel)}</dd></div>
+      <div><dt>启用</dt><dd class="${enabled?'ok':''}">${enabled?'已启用':'已停用'}</dd></div>
+      <div><dt>默认参与</dt><dd class="${isDefault?'ok':''}">${isDefault?'默认参与':'不默认参与'}</dd></div>
+    </dl>`;
     return `<article class="ai-channel-card" data-channel-card="${esc(channel.id)}" data-connection="${esc(connection)}">
       <div class="ai-channel-card-head">
         <div class="ai-channel-card-title"><h3>${esc(channel.serviceName||channel.label)}</h3>${kindAndTags(channel)}</div>
         <span class="ai-channel-connection ${esc(connection)}">${esc(CONNECTION_LABELS[connection]||connection)}</span>
       </div>
       <p class="ai-channel-reason">${esc(channel.reason||'')}</p>
+      ${stateGrid}
       ${metaTable}
       ${notes}
       <div class="ai-channel-controls">
@@ -405,6 +414,7 @@
   async function testChannel(id){
     if(!adminNow()||state.testing.has(id))return;
     const channel=channelById(id);if(!channel)return;
+    if(channel.testMayCharge===true&&!window.confirm('该渠道的“测试连接”会发送一次真实只读查询，可能计入供应商额度或费用。是否继续？'))return;
     state.testing.add(id);render();
     const label=channel.serviceName||channel.label||id;
     setStatus(`正在测试「${label}」… 这一步会实际请求服务端只读接口。`);
@@ -543,6 +553,21 @@
   }
   function handleChannelClick(event){
     const target=event.target instanceof Element?event.target:null;if(!target)return;
+    const priceQuote=target.closest('[data-travel-price-quote]');
+    if(priceQuote){
+      event.preventDefault();
+      let quote=null;
+      try{quote=JSON.parse(priceQuote.dataset.travelPriceQuote||'{}');}catch{}
+      const conversationId=typeof assistantConversationId!=='undefined'?assistantConversationId:'';
+      if(!quote||!currentUser||!conversationId||typeof travelCompareSelection==='undefined'||typeof startTravelQuote!=='function')return;
+      const entry={...quote,account_id:currentUser.id,conversation_id:conversationId,selectedAt:new Date().toISOString(),price_locked:true};
+      const key=`server-quote:${currentUser.id}:${conversationId}:${quote.channel_label||''}:${quote.room_name||''}:${quote.customer_total_price||''}:${quote.check_in||''}`;
+      travelCompareSelection.set(key,entry);
+      startTravelQuote(entry);
+      const dialog=byId('travelQuoteDialog');
+      if(dialog&&!dialog.open)dialog.showModal();
+      return;
+    }
     const action=target.closest('[data-channel-action]');
     if(action){
       const kind=action.dataset.channelAction||'';
@@ -609,7 +634,9 @@
       return `<span class="travel-compare-price points">${esc(formatNumber(offer.points_per_night))} 分<small>每晚${offer.award_type?` · ${esc(offer.award_type)}`:''}</small></span>`;
     }
     if(offer.price_kind==='reference_text')return '<span class="travel-compare-sub">见下方摘要</span>';
-    return `<span class="travel-compare-price">${esc(formatMoney(offer.price_per_night,offer.currency))}<small>${esc(taxLabel(offer))}</small></span>`;
+    const amount=offer.price_per_room_per_night??offer.price_per_night;
+    if(!Number.isFinite(Number(amount))||Number(amount)<=0)return '<span class="travel-compare-sub">待核价</span>';
+    return `<span class="travel-compare-price">${esc(formatMoney(amount,offer.currency))}<small>${esc(taxLabel(offer))}</small></span>`;
   }
   function offerPriceTotal(offer){
     if(offer.price_kind==='points'){
@@ -617,25 +644,60 @@
       return `<span class="travel-compare-price points">${esc(formatNumber(offer.points_total))} 分${esc(copay)}<small>全程积分</small></span>`;
     }
     if(offer.price_kind==='reference_text')return '<span class="travel-compare-sub">—</span>';
-    return `<span class="travel-compare-price">${esc(formatMoney(offer.total_price,offer.currency))}<small>全程预估</small></span>`;
+    if(!(Number(offer.total_price)>0))return '<span class="travel-compare-sub">全程待核价</span>';
+    return `<span class="travel-compare-price">${esc(formatMoney(offer.total_price,offer.currency))}<small>全程总价</small></span>`;
   }
   function offerMeal(offer){
     if(offer.price_kind==='points')return offer.award_type?`积分房 · ${offer.award_type}`:'积分房';
     if(offer.price_kind==='reference_text')return '自然语言摘要';
-    if(offer.price_kind==='perks')return [offer.meal_plan,'权益价'].filter(Boolean).join(' · ')||'权益价';
+    if(offer.price_kind==='perks'){
+      const perks=Array.isArray(offer.perks)?offer.perks:[];
+      return [offer.meal_plan,...perks].filter(Boolean).join(' · ')||'权益房';
+    }
     return offer.meal_plan||'未返回';
+  }
+  function commissionMoney(amount,currency){
+    if(!Number.isFinite(Number(amount)))return '佣金未提供';
+    return currency?formatMoney(amount,currency):`${formatNumber(amount)}（币种未提供）`;
+  }
+  function offerPricingNote(offer){
+    const parts=[];
+    if(offer.price_basis==='channel_reference')parts.push('渠道参考价');
+    else if(offer.price_basis==='public_price')parts.push('公开价');
+    else if(offer.price_basis==='net_estimate'){
+      if(typeof offer.gross_total==='number')parts.push(`含佣总价 ${formatMoney(offer.gross_total,offer.currency)}`);
+      parts.push(offer.commission_known===false?'佣金未提供':typeof offer.commission_amount==='number'?`佣金 ${commissionMoney(offer.commission_amount,offer.commission_currency)}`:'佣金未提供');
+      if(typeof offer.gross_total==='number')parts.push(offer.net_known===true&&typeof offer.net_total==='number'?`估算净价 ${formatMoney(offer.net_total,offer.currency)}`:'净价待核，未推算对客价');
+    }else if(offer.price_basis==='perks_rate'){
+      parts.push(offer.commission_known===false?'佣金未提供':typeof offer.commission_amount==='number'?`佣金 ${commissionMoney(offer.commission_amount,offer.commission_currency)}`:typeof offer.commission_rate_percent==='number'?`佣金比例 ${offer.commission_rate_percent}%${offer.commission_basis?`（基数：${offer.commission_basis}）`:''}`:'佣金未提供');
+      parts.push('权益价');
+    }else if(offer.price_basis==='points_award')parts.push('积分估值，仅内部参考');
+    else if(offer.price_basis==='natural_language_reference')parts.push('自然语言参考摘要');
+    return parts.join(' · ');
+  }
+  function commissionCell(row,offer){
+    if(row.channel_id==='flybest'||row.channel_id==='liteapi'){
+      if(offer.commission_known===false)return '佣金未提供';
+      if(offer.commission_known===true&&typeof offer.commission_amount==='number')return commissionMoney(offer.commission_amount,offer.commission_currency);
+      if(typeof offer.commission_rate_percent==='number')return `比例 ${offer.commission_rate_percent}%${offer.commission_basis?`（${offer.commission_basis}）`:''}`;
+      return '佣金未提供';
+    }
+    return '未知（未配置规则）';
   }
   function offerOptionHtml(offer){
     const price=offer.price_kind==='points'
       ? `${formatNumber(offer.points_per_night)} 分/晚`
       : offer.price_kind==='reference_text'
         ? '自然语言摘要'
-        : `${formatMoney(offer.price_per_night,offer.currency)}/晚`;
+        : (offer.price_per_room_per_night??offer.price_per_night)
+          ? `${formatMoney(offer.price_per_room_per_night??offer.price_per_night,offer.currency)}/晚`
+          : '待核价';
     const lines=[
       offer.room_name||'方案',
       offer.bed_type?`床型 ${offer.bed_type}`:'',
       offer.meal_plan||'',
       offer.cancel_policy||'',
+      Number(offer.total_price)>0?`全程 ${formatMoney(offer.total_price,offer.currency)}`:'',
     ].filter(Boolean);
     return `<div class="travel-compare-option"><b>${esc(price)} · ${esc(offer.room_name||'方案')}</b><span>${esc(lines.join(' · '))}</span>${offer.price_note?`<em>${esc(shortText(offer.price_note,180))}</em>`:''}</div>`;
   }
@@ -656,6 +718,7 @@
     const query=result.query||{};
     const rows=Array.isArray(result.rows)?result.rows:[];
     const groups=Array.isArray(result.comparable_groups)?result.comparable_groups:[];
+    const customerView=result.customer_pricing===true;
     const title='多源酒店参考价';
     const subtitle=[
       query.hotel_name,
@@ -668,7 +731,7 @@
       `<span>酒店：<b>${esc(query.hotel_name||'')}</b>${query.city?` · ${esc(query.city)}`:''}</span>`,
       `<span>入住：<b>${esc(query.check_in||'')}</b> ｜ 离店：<b>${esc(query.check_out||'')}</b></span>`,
       `<span>房型条件：<b>${esc(query.rooms||1)} 间</b> · <b>${esc(query.nights||1)} 晚</b> · 每间 <b>${esc(query.adults_per_room||2)}</b> 成人${query.children?` · <b>${esc(query.children)}</b> 儿童`:''}</span>`,
-      `<span>渠道范围：<b>${esc(channelModeLabel(query.channels_mode))}</b> · 币种 <b>${esc(query.currency||'')}</b></span>`,
+      `<span>渠道范围：<b>${esc(query.channels_mode?channelModeLabel(query.channels_mode):'对客参考')}</b> · 币种 <b>${esc(query.currency||'')}</b></span>`,
     ].join('');
     const rule=groups.length
       ? `已找到 ${groups.length} 组房型、床型、餐食、取消、税费和币种完全一致的报价；只在组内比较最低价。其他渠道仅并列展示各自条件，不纳入最低价结论。`
@@ -677,13 +740,15 @@
     const references=[];
     for(const row of rows){
       const offers=Array.isArray(row.offers)?row.offers:[];
-      if(!offers.length){tableRows.push(emptyCompareRow(row,6));continue;}
+      if(!offers.length){tableRows.push(emptyCompareRow(row,customerView?5:6));continue;}
       const primary=offers[0];
       if(primary.reference_text)references.push({label:row.channel_label,text:primary.reference_text});
       const extras=offers.slice(1);
       const details=extras.length?`<details class="travel-compare-details"><summary>查看其余 ${extras.length} 个方案</summary><div class="travel-compare-options">${extras.map(offerOptionHtml).join('')}</div></details>`:'';
       const sandbox=primary.is_sandbox?'沙盒价格，不承诺真实可订':'';
-      const notes=[primary.bed_type?`床型 ${primary.bed_type}`:'',sandbox,primary.price_note?shortText(primary.price_note,180):''].filter(Boolean).join(' · ');
+      const pricingNote=customerView?'':offerPricingNote(primary);
+      const allRoomsNote=!customerView&&Number(query.rooms||1)>1&&typeof primary.price_all_rooms_night_price==='number'?`全部房间每晚 ${formatMoney(primary.price_all_rooms_night_price,primary.currency)}`:'';
+      const notes=[primary.bed_type?`床型 ${primary.bed_type}`:'',pricingNote,allRoomsNote,sandbox,primary.price_note?shortText(primary.price_note,180):''].filter(Boolean).join(' · ');
       tableRows.push(`<tr class="is-primary">
         <td data-label="渠道">${compareChannelCell(row)}</td>
         <td data-label="房型 / 方案" class="travel-compare-room"><b>${esc(primary.room_name||'房型未返回')}</b>${notes?`<small>${esc(notes)}</small>`:''}${details}</td>
@@ -691,16 +756,19 @@
         <td data-label="均价 / 晚" class="travel-compare-price-cell">${offerPriceMain(primary)}</td>
         <td data-label="全程预估" class="travel-compare-total-cell">${offerPriceTotal(primary)}</td>
         <td data-label="取消规则">${esc(refundLabel(primary))}</td>
-        <td data-label="预计佣金">未知（未配置规则）</td>
+        ${customerView?'':`<td data-label="预计佣金">${esc(commissionCell(row,primary))}</td>`}
       </tr>`);
     }
-    const table=tableRows.length?`<div class="travel-compare-table-box"><table class="travel-compare-table"><thead><tr><th>渠道</th><th>房型 / 方案</th><th>餐食 / 权益</th><th>均价 / 晚</th><th>全程预估</th><th>取消规则</th><th>预计佣金</th></tr></thead><tbody>${tableRows.join('')}</tbody></table></div>`:'';
+    const table=tableRows.length?`<div class="travel-compare-table-box"><table class="travel-compare-table"><thead><tr><th>渠道</th><th>房型 / 方案</th><th>餐食 / 权益</th><th>均价 / 晚</th><th>全程预估</th><th>取消规则</th>${customerView?'':'<th>预计佣金</th>'}</tr></thead><tbody>${tableRows.join('')}</tbody></table></div>`:'';
     const groupHtml=groups.length?`<div class="travel-compare-groups"><strong>可直接比较的条件组</strong>${groups.map(group=>{
       const offers=Array.isArray(group.offers)?group.offers:[];
       return `<div class="travel-compare-group"><div class="travel-compare-group-head"><b>组内最低 ${esc(formatMoney(group.lowest_price_per_night,group.currency))}/晚</b><span>${esc(offers.length)} 个条件一致报价</span></div><p>${offers.map(offer=>`${esc(offer.channel_label||offer.channel_id)}：${esc(formatMoney(offer.price_per_night,group.currency))}/晚 · ${esc(offer.room_name||'')} · ${esc(offer.meal_plan||'')}`).join('<br>')}</p><small>${esc(group.basis||'')}</small></div>`;
     }).join('')}</div>`:'';
     const referenceHtml=references.length?references.map(item=>`<div class="travel-compare-reference"><b>${esc(item.label)} · 自然语言摘要</b>${esc(item.text)}</div>`).join(''):'';
-    const empty=rows.length?'':`<div class="travel-compare-empty">当前没有可用且启用的默认渠道。请在“设置 → AI 渠道管理”中启用渠道，或在提问时明确指定渠道。</div>`;
+    const quotes=!customerView&&Array.isArray(result.customer_quotes)?result.customer_quotes.filter(quote=>quote&&quote.price_locked===true&&Number(quote.customer_total_price)>0):[];
+    const canQuote=quotes.length>0&&typeof canFeature==='function'&&canFeature('travel.raw_price')&&canFeature('orders.view');
+    const quoteHtml=canQuote?`<div class="travel-compare-quotes"><strong>生成客户报价（按普通用户规则）</strong><p>客户报价只使用服务端生成的对客总价，不包含佣金、内部渠道或原价。</p><div class="travel-compare-quote-actions">${quotes.slice(0,8).map(quote=>`<button type="button" class="travel-compare-btn" data-travel-price-quote="${esc(JSON.stringify(quote))}">${esc(quote.channel_label||'渠道')} · ${esc(quote.room_name||'房型')} · ${esc(formatMoney(quote.customer_total_price,quote.currency))}</button>`).join('')}</div></div>`:'';
+    const empty=rows.length?'':`<div class="travel-compare-empty">${customerView?'当前没有可用的对客酒店报价渠道。':'当前没有可用且启用的默认渠道。请在“设置 → AI 渠道管理”中启用渠道，或在提问时明确指定渠道。'}</div>`;
     return `<section class="travel-compare-board" aria-label="多源酒店参考价">
       ${compareBoardHead(title,subtitle,result)}
       <div class="travel-compare-meta">${meta}</div>
@@ -709,8 +777,9 @@
       ${table}
       ${groupHtml}
       ${referenceHtml}
+      ${quoteHtml}
       ${notesHtml(result.notes)}
-      <p class="travel-compare-foot"><span>只读参考：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。</span><span>预计佣金未知时不填零。</span></p>
+      <p class="travel-compare-foot"><span>只读参考：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。</span>${customerView?'':'<span>预计佣金未知时不填零。</span>'}</p>
     </section>`;
   }
   function formatDurationSeconds(seconds){
@@ -756,7 +825,7 @@
       `<span>航线：<b>${esc(query.origin||'')} → ${esc(query.destination||'')}</b></span>`,
       `<span>日期：<b>${esc(query.departure_date||'')}</b>${query.return_date?` ｜ 返程 <b>${esc(query.return_date)}</b>`:''}</span>`,
       `<span>乘客：<b>${esc(query.adults||1)}</b> 成人${query.children?` · <b>${esc(query.children)}</b> 儿童`:''}${query.infants?` · <b>${esc(query.infants)}</b> 婴儿`:''}</span>`,
-      `<span>舱位：<b>${esc(query.cabin_class||'economy')}</b> · 币种 <b>${esc(query.currency||'')}</b> · 渠道范围：<b>${esc(channelModeLabel(query.channels_mode))}</b></span>`,
+      `<span>舱位：<b>${esc(query.cabin_class||'economy')}</b> · 币种 <b>${esc(query.currency||'')}</b> · 渠道范围：<b>${esc(query.channels_mode?channelModeLabel(query.channels_mode):'对客参考')}</b></span>`,
     ].join('');
     const tableRows=[];
     let truncated=false;
@@ -806,7 +875,7 @@
     const meta=[
       `<span>活动：<b>${esc(query.search_term||'')}</b></span>`,
       `<span>日期：<b>${esc(query.start_date||'')}</b>${query.end_date&&query.end_date!==query.start_date?` → <b>${esc(query.end_date)}</b>`:''}</span>`,
-      `<span>币种：<b>${esc(query.currency||'')}</b> · 内容语言：<b>${esc(query.locale||'')}</b> · 渠道范围：<b>${esc(channelModeLabel(query.channels_mode))}</b></span>`,
+      `<span>币种：<b>${esc(query.currency||'')}</b> · 内容语言：<b>${esc(query.locale||'')}</b> · 渠道范围：<b>${esc(query.channels_mode?channelModeLabel(query.channels_mode):'对客参考')}</b></span>`,
     ].join('');
     const tableRows=[];
     let truncated=false;

@@ -5,6 +5,7 @@
  * MCP "tools/call" request. The API key is supplied through the normal
  * Authorization header and is never logged or included in error messages.
  */
+import { TravelProviderError } from './travel-errors.ts';
 
 export type McpToolCallResult = {
   content?: Array<Record<string, unknown>>;
@@ -54,19 +55,15 @@ export type McpHttpClientOptions = {
   allowRedirects?: boolean;
 };
 
-export class McpHttpError extends Error {
+export class McpHttpError extends TravelProviderError {
   status: number;
-  bodyPreview: string;
 
-  constructor(message: string, status: number, bodyPreview = '') {
-    super(message);
+  constructor(status: number, code?: string) {
+    super(code || `HTTP_${status}`, `旅行服务返回 HTTP ${status}`, status);
     this.name = 'McpHttpError';
     this.status = status;
-    this.bodyPreview = bodyPreview;
   }
 }
-
-const safePreview = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 240);
 
 /** Parse one or more JSON-RPC messages out of a text/event-stream body. */
 export function parseSseMessages(text: string): unknown[] {
@@ -152,12 +149,12 @@ export class McpHttpClient {
       });
     } catch (error) {
       if (controller.signal.aborted) {
-        throw new Error(`奢隐酒店查询 请求超时（${this.timeoutMs}ms）`);
+        throw new TravelProviderError('TIMEOUT', '旅行服务查询超时');
       }
       if (!this.allowRedirects && error instanceof TypeError) {
-        throw new Error('奢隐查询服务返回了重定向，已阻止请求以防凭据被转发到其他地址');
+        throw new TravelProviderError('REDIRECT_BLOCKED', '旅行服务返回了不安全的跳转，已阻止请求');
       }
-      throw error;
+      throw new TravelProviderError('NETWORK', '旅行服务暂时无法连接');
     } finally {
       clearTimeout(timer);
     }
@@ -169,24 +166,24 @@ export class McpHttpClient {
       const text = await response.text();
       const messages = parseSseMessages(text);
       const message = pickRpcMessage(messages, expectedId);
-      if (!message) throw new Error('奢隐酒店查询 没有返回可识别的响应');
+      if (!message) throw new TravelProviderError('INVALID_RESPONSE', '旅行服务没有返回可识别的响应');
       return message;
     }
 
     const raw = await response.text();
-    if (!raw.trim()) throw new Error('奢隐酒店查询 返回空响应');
+    if (!raw.trim()) throw new TravelProviderError('INVALID_RESPONSE', '旅行服务返回空响应');
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch {
-      throw new Error(`奢隐酒店查询 返回了无法解析的内容：${safePreview(raw)}`);
+      throw new TravelProviderError('INVALID_RESPONSE', '旅行服务返回了无法解析的内容');
     }
     if (Array.isArray(parsed)) {
       const message = pickRpcMessage(parsed, expectedId);
-      if (!message) throw new Error('奢隐酒店查询 没有返回可识别的响应');
+      if (!message) throw new TravelProviderError('INVALID_RESPONSE', '旅行服务没有返回可识别的响应');
       return message;
     }
-    if (!parsed || typeof parsed !== 'object') throw new Error('奢隐酒店查询 返回了无效的 JSON');
+    if (!parsed || typeof parsed !== 'object') throw new TravelProviderError('INVALID_RESPONSE', '旅行服务返回了无效的 JSON');
     return parsed as JsonRpcMessage;
   }
 
@@ -202,13 +199,9 @@ export class McpHttpClient {
 
     const response = await this.post(payload, options.withSession, options.withProtocol);
     if (!response.ok) {
-      const raw = await response.text().catch(() => '');
-      const preview = safePreview(raw);
-      throw new McpHttpError(
-        `奢隐酒店查询 ${method} 失败：HTTP ${response.status}${preview ? ` - ${preview}` : ''}`,
-        response.status,
-        preview,
-      );
+      // Drain the body without reading supplier text into any message.
+      await response.text().catch(() => '');
+      throw new McpHttpError(response.status);
     }
 
     if (isNotification) {
@@ -218,8 +211,10 @@ export class McpHttpClient {
 
     const message = await this.readRpcMessage(response, requestId);
     if (message.error) {
-      throw new Error(
-        `奢隐酒店查询 ${method} 返回错误：${message.error.message || '未知错误'}${message.error.code !== undefined ? `（${message.error.code}）` : ''}`,
+      const numeric = Number(message.error.code);
+      throw new TravelProviderError(
+        Number.isFinite(numeric) ? `RPC_${Math.trunc(numeric)}` : 'RPC_ERROR',
+        '旅行服务返回了错误响应',
       );
     }
     return { response, message };
@@ -242,7 +237,7 @@ export class McpHttpClient {
 
     const result = message?.result;
     if (!result || typeof result !== 'object') {
-      throw new Error('奢隐酒店查询 initialize 没有返回有效结果');
+      throw new TravelProviderError('INVALID_RESPONSE', '旅行服务 initialize 没有返回有效结果');
     }
     const protocolVersion = (result as { protocolVersion?: unknown }).protocolVersion;
     this.negotiatedProtocolVersion = typeof protocolVersion === 'string' ? protocolVersion : this.defaultProtocolVersion;
@@ -257,7 +252,7 @@ export class McpHttpClient {
       await this.ensureInitialized();
       const { message } = await this.rpc('tools/call', { name, arguments: args }, { withSession: true, withProtocol: true });
       if (!message?.result || typeof message.result !== 'object') {
-        throw new Error(`奢隐酒店查询 工具 ${name} 没有返回有效结果`);
+        throw new TravelProviderError('INVALID_RESPONSE', '旅行服务工具没有返回有效结果');
       }
       return message.result as McpToolCallResult;
     };
@@ -284,7 +279,7 @@ export class McpHttpClient {
       const params = cursor ? { cursor } : {};
       const { message } = await this.rpc('tools/list', params, { withSession: true, withProtocol: true });
       if (!message?.result || typeof message.result !== 'object') {
-        throw new Error('奢隐查询服务 tools/list 没有返回有效结果');
+        throw new TravelProviderError('INVALID_RESPONSE', '旅行服务 tools/list 没有返回有效结果');
       }
       return message.result as McpToolsListResult;
     };

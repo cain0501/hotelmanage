@@ -136,13 +136,13 @@ export async function loadTravelChannelSettings(
       .select('channel_id,enabled,is_default,last_test_status,last_test_message,last_test_latency_ms,last_test_at,last_success_at,last_query_status,last_query_message,last_query_latency_ms,last_query_at,last_query_success_at,quota_remaining,quota_total,quota_unit,quota_note,auth_expires_at,updated_by,created_at,updated_at');
     if (error) {
       if (isMissingRelationError(error)) {
-        return { rows: [], schemaReady: false, error: '尚未应用旅行渠道迁移，当前只使用服务端配置判定。' };
+        return { rows: [], schemaReady: false, error: '尚未应用旅行渠道迁移，已暂停自动旅行查询。' };
       }
-      return { rows: [], schemaReady: false, error: '渠道配置读取失败，当前只使用服务端配置判定。' };
+      return { rows: [], schemaReady: false, error: '渠道配置读取失败，已暂停自动旅行查询。' };
     }
     return { rows: normalizeTravelChannelRows(data), schemaReady: true };
   } catch {
-    return { rows: [], schemaReady: false, error: '渠道配置读取失败，当前只使用服务端配置判定。' };
+    return { rows: [], schemaReady: false, error: '渠道配置读取失败，已暂停自动旅行查询。' };
   }
 }
 
@@ -167,7 +167,10 @@ export function mergeTravelChannelSettings(
   return statuses.map((status) => {
     const row = byId.get(status.id);
     const baseAvailable = status.state === 'available' && status.enabled;
-    const enabled = baseAvailable ? (row?.enabled ?? true) : false;
+    // Absent preference is NOT consent for paid or billing-unclear channels.
+    // Only channels explicitly marked free/default-on in the catalogue inherit
+    // enabled=true when no admin row exists.
+    const enabled = baseAvailable ? (row?.enabled ?? status.defaultEnabled) : false;
     const disabledByAdmin = baseAvailable && row?.enabled === false;
     const state = baseAvailable
       ? (enabled ? 'available' : 'disabled')
@@ -315,6 +318,11 @@ export type TravelChannelObservation = {
   message?: string;
 };
 
+function safeObservationMessage(value: unknown): string {
+  const text = String(value || '').trim();
+  return /^[A-Z0-9_:-]{2,40}$/.test(text) ? text : '';
+}
+
 /**
  * Best-effort per-query telemetry for the admin diagnostics view. It only
  * updates query metadata columns; admin preferences and test metadata remain
@@ -331,7 +339,7 @@ export async function recordTravelChannelObservations(
     .map(item => ({
       channel_id: item.channelId,
       last_query_status: item.status,
-      last_query_message: String(item.message || '').slice(0, 500),
+      last_query_message: safeObservationMessage(item.message),
       last_query_latency_ms: Math.max(0, Math.round(Number(item.latencyMs) || 0)),
       last_query_at: item.checkedAt,
       ...(item.status === 'success' ? { last_query_success_at: item.checkedAt } : {}),

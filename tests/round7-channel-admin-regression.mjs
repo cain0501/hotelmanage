@@ -42,6 +42,12 @@ const now = new Date('2026-12-31T03:00:00.000Z');
   assert.equal(map.get('viator').kind, 'activity');
   assert.equal(map.get('mytour').isHelper, true);
   assert.equal(map.get('mytour').isDefault, false);
+  assert.equal(map.get('liteapi').isDefault, false, 'a paid net-rate channel must not participate by default without admin opt-in');
+  assert.equal(map.get('directrate').isDefault, false, 'a credits channel must not participate by default without admin opt-in');
+  assert.equal(map.get('ctrip').isDefault, false, 'a token/quota channel must not participate by default without admin opt-in');
+  assert.equal(map.get('flybest').isDefault, false, 'an OAuth perks channel must not participate by default without admin opt-in');
+  assert.equal(map.get('trivago').isDefault, true, 'a free keyless channel remains a default comparison candidate');
+  assert.equal(map.get('ctrip').testMayCharge, true, 'the Ctrip connection test must warn that it sends a live query');
   assert.equal(map.get('tripdeals').state, 'unavailable');
   assert.equal(map.get('tripdeals').adapterImplemented, false);
   assert.ok(map.get('flybest').credentialEnvNames.includes('FLYBEST_ACCESS_TOKEN'));
@@ -114,6 +120,19 @@ const now = new Date('2026-12-31T03:00:00.000Z');
   const noRows = mergeTravelChannelSettings(travelChannelStatuses(env({})), [], now);
   assert.equal(noRows.find(channel => channel.id === 'trivago').enabled, true);
   assert.equal(noRows.find(channel => channel.id === 'trivago').isDefault, true);
+  const paidNoRows = mergeTravelChannelSettings(
+    travelChannelStatuses(env({
+      LITEAPI_API_KEY: 'sand_synthetic', DIRECTRATE_API_KEY: 'dr_synthetic',
+      CTRIP_WENDAO_TOKEN: 'ctrip_synthetic', TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'rollinggo_synthetic',
+    }), { authorized: { flybest: true } }),
+    [],
+    now,
+  );
+  assert.equal(paidNoRows.find(channel => channel.id === 'liteapi').enabled, false, 'missing preference must default a paid channel off');
+  assert.equal(paidNoRows.find(channel => channel.id === 'directrate').enabled, false);
+  assert.equal(paidNoRows.find(channel => channel.id === 'ctrip').enabled, false);
+  assert.equal(paidNoRows.find(channel => channel.id === 'flybest').enabled, false);
+  assert.equal(paidNoRows.find(channel => channel.id === 'rollinggo').enabled, true, 'existing RollingGo configuration is preserved');
 }
 
 // Persist-safe test/query metadata helpers.
@@ -335,7 +354,11 @@ const now = new Date('2026-12-31T03:00:00.000Z');
   assert.equal(token.accessToken, 'access-1');
   assert.equal(isOAuthTokenExpired(token.expiresAt, new Date(Date.parse(token.expiresAt) - 60000)), true);
   assert.equal(isOAuthTokenExpired(token.expiresAt, new Date(Date.parse(token.expiresAt) - 200000)), false);
-  assert.throws(() => oauthTokenFromResponse({ error: 'invalid_request', error_description: 'bad code' }), /bad code/);
+  assert.throws(
+    () => oauthTokenFromResponse({ error: 'invalid_request', error_description: 'bad code refresh-secret-1234567890' }),
+    (error) => /授权服务返回错误/.test(String(error?.message)) && !String(error?.message).includes('bad code') && !String(error?.message).includes('refresh-secret'),
+    'OAuth error_description must never be echoed',
+  );
 }
 
 {
