@@ -10,19 +10,19 @@ import {
   validateHotelComparisonQueryInput,
 } from '../supabase/functions/ai-accounting/travel-comparison.ts';
 
-const ALL = ['rollinggo', 'trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'kiwi', 'viator'];
+const ALL = ['rollinggo', 'trivago', 'mytour', 'flybest', 'directrate', 'ctrip', 'kiwi', 'viator'];
 const env = values => name => values[name];
 const baseEnv = env({
   TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'rollinggo_synthetic_key',
-  LITEAPI_API_KEY: 'lite_synthetic_key', DIRECTRATE_API_KEY: 'directrate_synthetic_key',
+  DIRECTRATE_API_KEY: 'directrate_synthetic_key',
   CTRIP_WENDAO_TOKEN: 'ctrip_synthetic_token', FLYBEST_ACCESS_TOKEN: 'flybest_synthetic_token',
 });
 const row = (id, enabled, isDefault = false) => ({ channel_id: id, preference_configured: true, enabled, is_default: isDefault });
 const makeViews = rows => mergeTravelChannelSettings(travelChannelStatuses(baseEnv), rows, new Date('2027-01-01T00:00:00Z'));
 const withDefaultCash = (overrides = {}) => {
   const enabled = [
-    ['rollinggo', true, true], ['trivago', true, true], ['skiplagged', true, true],
-    ['mytour', true, false], ['flybest', true, true], ['liteapi', false, false],
+    ['rollinggo', true, true], ['trivago', true, true],
+    ['mytour', true, false], ['flybest', true, true],
     ['directrate', true, true], ['ctrip', true, false], ['kiwi', false, false], ['viator', false, false],
   ];
   const map = new Map(enabled.map(([id, on, def]) => [id, row(id, on, def)]));
@@ -54,18 +54,17 @@ const stRegis = {
 // A01: general cash + eligible benefits; points/flight/activity/Ctrip untouched.
 {
   const internal = planFor(withDefaultCash(), rosewood);
-  assert.deepEqual(selectedIds(internal), ['flybest', 'rollinggo', 'skiplagged', 'trivago']);
+  assert.deepEqual(selectedIds(internal), ['flybest', 'rollinggo', 'trivago']);
   assert.equal(internal.selected.find(item => item.view.id === 'flybest').selection, 'eligible_benefits');
   assert.equal(skipped(internal, 'directrate').reason_code, 'eligibility_not_applicable');
   assert.equal(skipped(internal, 'ctrip').reason_code, 'not_requested');
-  assert.equal(skipped(internal, 'liteapi').reason_code, 'disabled');
   assert.equal(skipped(internal, 'mytour').reason_code, 'helper_not_needed');
   assert.equal(internal.helpers.length, 0, 'verified Sabre codes avoid MyTour');
   assert.equal(internal.eligibility.points, 'not_applicable');
   assert.equal(internal.eligibility.benefits, 'confirmed');
 
   const customer = planFor(withDefaultCash(), rosewood, {}, true);
-  assert.deepEqual(selectedIds(customer), ['flybest', 'rollinggo', 'skiplagged', 'trivago']);
+  assert.deepEqual(selectedIds(customer), ['flybest', 'rollinggo', 'trivago']);
   assert.equal(selectedIds(customer).includes('directrate'), false);
   assert.equal(customer.helpers.length, 0);
   assert.equal(skipped(customer, 'directrate').reason_code, 'customer_hidden');
@@ -76,7 +75,7 @@ const stRegis = {
 // participation adds Directrate internally; customers never receive it.
 {
   const internal = planFor(withDefaultCash(), stRegis, { hotelName: 'The St. Regis Guangzhou' });
-  assert.deepEqual(selectedIds(internal), ['directrate', 'flybest', 'rollinggo', 'skiplagged', 'trivago']);
+  assert.deepEqual(selectedIds(internal), ['directrate', 'flybest', 'rollinggo', 'trivago']);
   assert.equal(internal.selected.find(item => item.view.id === 'directrate').selection, 'eligible_points');
   const customer = planFor(withDefaultCash(), stRegis, { hotelName: 'The St. Regis Guangzhou' }, true);
   assert.equal(selectedIds(customer).includes('directrate'), false);
@@ -90,7 +89,7 @@ const stRegis = {
     flybest: { enabled: true, isDefault: false },
     directrate: { enabled: true, isDefault: false },
   }), stRegis, { hotelName: 'The St. Regis Guangzhou' });
-  assert.deepEqual(selectedIds(nonDefault), ['rollinggo', 'skiplagged', 'trivago']);
+  assert.deepEqual(selectedIds(nonDefault), ['rollinggo', 'trivago']);
   assert.equal(skipped(nonDefault, 'flybest').reason_code, 'not_default');
   assert.equal(skipped(nonDefault, 'directrate').reason_code, 'not_default');
 }
@@ -106,7 +105,7 @@ const stRegis = {
     flybest: { enabled: true, isDefault: true },
     directrate: { enabled: true, isDefault: true },
   }), undefined);
-  assert.deepEqual(selectedIds(unknown), ['flybest', 'rollinggo', 'skiplagged', 'trivago'], 'internal admin view may query FlyBest without a pre-saved eligibility flag');
+  assert.deepEqual(selectedIds(unknown), ['flybest', 'rollinggo', 'trivago'], 'internal admin view may query FlyBest without a pre-saved eligibility flag');
   assert.equal(skipped(unknown, 'flybest')?.reason_code, undefined);
   assert.equal(skipped(unknown, 'directrate').reason_code, 'missing_points_chain');
   assert.equal(skipped(unknown, 'ctrip').reason_code, 'not_requested');
@@ -200,7 +199,7 @@ const stRegis = {
     pointsEligibility: 'not_applicable', perksEligibility: 'confirmed',
   };
   const plan = planFor(withDefaultCash(), unverified);
-  assert.deepEqual(selectedIds(plan), ['flybest', 'rollinggo', 'skiplagged', 'trivago']);
+  assert.deepEqual(selectedIds(plan), ['flybest', 'rollinggo', 'trivago']);
   assert.deepEqual(plan.helpers.map(view => view.id), ['mytour']);
   assert.equal(skipped(plan, 'mytour')?.reason_code, undefined);
 
@@ -218,7 +217,7 @@ const stRegis = {
   const plan = planFor(withDefaultCash({ flybest: { enabled: true, isDefault: true } }), rosewood, {
     rooms: 2, children: 2, childAges: [8, 10],
   });
-  assert.deepEqual(selectedIds(plan), ['rollinggo', 'skiplagged', 'trivago']);
+  assert.deepEqual(selectedIds(plan), ['rollinggo', 'trivago']);
   assert.equal(skipped(plan, 'flybest').reason_code, 'unsupported_conditions');
 }
 

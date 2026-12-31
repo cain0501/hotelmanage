@@ -117,7 +117,7 @@ const travelComparisonBaseRules = travelChannelQueryEnabled
     'FlyBest 查价必须区分顾问权益价与公开价：只有计划名含 Virtuoso、STARS、Privé、PenClub、Destined、Elite，或供应商明确标注 NEGOTIATED partner rate 的才是权益价；仅有公开价/会员价时如实写“无权益价/仅公开价”，不得把公开价包装成权益价。SVAMI/MyTour 查不到酒店代码、或 FlyBest 未返回可订价格时如实说明查不到，不猜代码。FlyBest 返回的供应商佣金字段属于顾问，不引用；内部预计佣金只使用系统按税前基础房费算出的预估值。',
     '每个渠道返回行都必须保留：查不到、缺日期、缺酒店集团/代码、缺授权、服务暂停或明确停用的行，要如实说明不能查询及原因，不能静默省略、补造价格或拿别的酒店/日期代替。沙盒价格不承诺真实可订；没有库存字段或库存未确认时必须标注。',
     '日期必须使用用户明确给出的入住/离店或出发/返程日期；不要自行改日期或人数。用户只给酒店名但没有可检索日期时，先用一句话追问日期和入住人数；用户明确没有日期时才可以说明默认口径，但多渠道稳定比价必须有日期。酒店名不确定时不要编造酒店代码。',
-    '回答保持简洁：优先给条件对齐后的简短结论和需要补充的信息，不要逐项复述所有卡片，不要输出原始 URL、域名、Markdown 链接、内部渠道 id、工具名、执行过程或密钥。管理员/内部视图必须使用真实渠道名：道旅 RollingGo、Trivago、Skiplagged、LiteAPI / Nuitée、FlyBest、Directrate、携程问道；不要用“奢隐主渠道”“公开住宿价渠道一/二”“权益价渠道二”“净价渠道”等内部选路代号替代渠道名。普通用户和客户报价才使用返回的对客渠道名称。旅行报价查询结果不是订单，也不能用于经营统计。',
+    '回答保持简洁：优先给条件对齐后的简短结论和需要补充的信息，不要逐项复述所有卡片，不要输出原始 URL、域名、Markdown 链接、内部渠道 id、工具名、执行过程或密钥。管理员/内部视图必须使用真实渠道名：道旅 RollingGo、Trivago、FlyBest、Directrate、携程问道；不要用“奢隐主渠道”“公开住宿价渠道一”“权益价渠道二”等内部选路代号替代渠道名。普通用户和客户报价才使用返回的对客渠道名称。旅行报价查询结果不是订单，也不能用于经营统计。',
   ]
   : [];
 
@@ -564,8 +564,8 @@ if (travelChannelQueryEnabled) {
           currency: { type: 'string', description: '对比币种，默认 CNY' },
           channels: {
             type: 'array',
-            items: { type: 'string', enum: ['rollinggo', 'trivago', 'skiplagged', 'liteapi', 'flybest', 'directrate', 'ctrip', 'mytour', 'all'] },
-            description: '仅当用户明确指定渠道时传入，只能包含用户点名的渠道；不能排除渠道时不要传。用户说全部渠道可传 ["all"]。用户若用中文渠道名，按此内部映射：主渠道/奢隐主渠道=rollinggo，公开住宿价渠道一=trivago，公开住宿价渠道二=skiplagged，净价渠道=liteapi，权益价渠道二=flybest，积分渠道=directrate，独立授权渠道一=ctrip，权益价渠道一=mytour（仅身份解析）。这些 ID 只用于选路，不要输出内部 ID；对客视图使用对客名称，管理员内部视图使用真实渠道名。',
+            items: { type: 'string', enum: ['rollinggo', 'trivago', 'flybest', 'directrate', 'ctrip', 'mytour', 'all'] },
+            description: '仅当用户明确指定渠道时传入，只能包含用户点名的渠道；不能排除渠道时不要传。用户说全部渠道可传 ["all"]。用户若用中文渠道名，按此内部映射：主渠道/奢隐主渠道=rollinggo，公开住宿价渠道一=trivago，权益价渠道二=flybest，积分渠道=directrate，独立授权渠道一=ctrip，权益价渠道一=mytour（仅身份解析）。这些 ID 只用于选路，不要输出内部 ID；对客视图使用对客名称，管理员内部视图使用真实渠道名。',
           },
           room_keyword: { type: 'string', description: '用户明确指定房型特征时传入，如「双卧」「套房」「海景」「大床」；仅用于筛选展示，不会把不同房型当作同条件。' },
           directrate_chain: {
@@ -600,8 +600,8 @@ if (travelChannelQueryEnabled) {
           limit: { type: 'integer', description: '每渠道返回的行程数，1-20，默认 10' },
           channels: {
             type: 'array',
-            items: { type: 'string', enum: ['skiplagged', 'kiwi', 'all'] },
-            description: '仅当用户明确点名机票渠道时传入；默认使用管理员设置的默认参与渠道。内部映射：机票渠道=kiwi，公开住宿价渠道二=skiplagged（也查机票）。这些 ID 和服务品牌映射只供内部选路，不要向用户展示。',
+            items: { type: 'string', enum: ['kiwi', 'all'] },
+            description: '仅当用户明确点名机票渠道时传入；默认使用管理员设置的默认参与渠道。内部映射：机票渠道=kiwi。这些 ID 和服务品牌映射只供内部选路，不要向用户展示。',
           },
         },
       },
@@ -2071,7 +2071,7 @@ function channelHasPriceCapability(view: { capabilities?: unknown }, kind: 'hote
   const capabilities = Array.isArray(view.capabilities) ? view.capabilities.map(String) : [];
   if (kind === 'hotel') {
     return capabilities.some(capability => [
-      'hotel_rates', 'hotel_public_price', 'hotel_net_rate', 'hotel_award', 'hotel_perks', 'hotel_nl_reference',
+      'hotel_rates', 'hotel_public_price', 'hotel_award', 'hotel_perks', 'hotel_nl_reference',
     ].includes(capability));
   }
   if (kind === 'flight') return capabilities.includes('flight_search');
@@ -2195,15 +2195,16 @@ function customerTravelToolDefinition(tool: any): any {
 const CUSTOMER_TRAVEL_REQUEST_LABELS: Record<string, string> = {
   rollinggo: '奢隐', dida: '奢隐', '\u9053\u65c5': '奢隐', '主渠道': '奢隐', '奢隐主渠道': '奢隐', 'rollinggo\u9053\u65c5': '奢隐', '奢隐': '奢隐',
   trivago: '海外公开价', '公开住宿价渠道一': '海外公开价', '海外公开价': '海外公开价',
-  skiplagged: '公开住宿价渠道二', '公开住宿价渠道二': '公开住宿价渠道二',
-  liteapi: '海外优惠价', '净价渠道': '海外优惠价', 'liteapi/nuitee': '海外优惠价', nuitee: '海外优惠价', 'nuitée': '海外优惠价', '海外优惠价': '海外优惠价',
   flybest: '高端权益价', '权益价渠道二': '高端权益价', '高端权益价': '高端权益价',
   ctrip: '携程问道', '独立授权渠道一': '携程问道', wendao: '携程问道', 'ctrip-wendao': '携程问道', '携程': '携程问道', '携程问道': '携程问道', '问道': '携程问道',
   kiwi: '机票渠道', '机票渠道': '机票渠道',
   viator: '活动渠道', '活动渠道': '活动渠道',
 };
+// Removed channel names are kept only in this deny-list so old messages or a
+// hallucinated request cannot bring them back into customer-facing output.
 const CUSTOMER_HIDDEN_TRAVEL_CHANNEL_VALUES = new Set([
   'directrate', '积分渠道', 'mytour', 'svami', '权益价渠道一', 'mytour/svami', 'svami/mytour',
+  'skiplagged', '公开住宿价渠道二', 'liteapi', 'liteapi/nuitee', 'nuitee', 'nuitée', '净价渠道', '海外优惠价',
   'tripdeals', 'trip-deals', 'trip', 'trip deals', '独立授权渠道二',
 ]);
 function customerTravelToolArguments(toolName: string, args: Record<string, unknown>): Record<string, unknown> {

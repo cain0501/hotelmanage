@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { runTravelHotelComparison } from '../supabase/functions/ai-accounting/travel-comparison.ts';
-import { queryLiteApiHotel } from '../supabase/functions/ai-accounting/travel-keyed-providers.ts';
 import { customerTravelChannelLabel } from '../supabase/functions/ai-accounting/travel-pricing.ts';
 import { makeMcpServer, routerFetch } from './support/mcp-fake.mjs';
 
@@ -14,17 +13,15 @@ const NIGHTS = 1;
 // ---------------------------------------------------------------------------
 {
   assert.equal(customerTravelChannelLabel('rollinggo'), '奢隐');
-  assert.equal(customerTravelChannelLabel('liteapi'), '海外优惠价');
   assert.equal(customerTravelChannelLabel('trivago'), '海外公开价');
   assert.equal(customerTravelChannelLabel('flybest'), '高端权益价');
   assert.equal(customerTravelChannelLabel('ctrip'), '携程问道');
   assert.equal(customerTravelChannelLabel('directrate'), null, 'Directrate is completely hidden from customers');
-  assert.equal(customerTravelChannelLabel('skiplagged'), '公开住宿价渠道二', 'unmentioned channels keep their prior neutral labels');
   assert.equal(customerTravelChannelLabel('kiwi'), '机票渠道');
   assert.equal(customerTravelChannelLabel('viator'), '活动渠道');
   assert.equal(customerTravelChannelLabel('unknown-channel', '外部回退'), '外部回退');
   assert.equal(customerTravelChannelLabel('unknown-channel'), null);
-  for (const label of ['奢隐', '海外优惠价', '海外公开价', '高端权益价', '携程问道']) {
+  for (const label of ['奢隐', '海外公开价', '高端权益价', '携程问道']) {
     assert.equal(/RollingGo|LiteAPI|Nuitée|Trivago|FlyBest|Directrate|携程问道\/|（|\(/.test(label), false, `${label} must be shown verbatim without supplier names or notes`);
   }
 }
@@ -69,27 +66,6 @@ const trivagoServer = makeMcpServer({
     }),
   },
 });
-const liteapiServer = makeMcpServer({
-  url: 'https://mcp.connect.nuitee.com/api/mcp',
-  handlers: {
-    post_hotels_rates: () => ({
-      hotels: [{ id: 'lp1', name: 'Rosewood Guangzhou' }],
-      data: [{
-        hotelId: 'lp1', city: 'Guangzhou',
-        roomTypes: [{
-          offerRetailRate: { amount: 1100, currency: 'CNY' },
-          netTotal: { amount: 1000, currency: 'CNY' },
-          rates: [{
-            name: 'Deluxe King Room',
-            netPrice: { amount: 1000, currency: 'CNY' },
-            commission: [{ amount: 100, currency: 'CNY' }],
-            retailRate: { total: [{ amount: 1100, currency: 'CNY' }], taxesAndFees: [{ included: true, amount: 50, currency: 'CNY' }] },
-          }],
-        }],
-      }],
-    }),
-  },
-});
 const mytourServer = makeMcpServer({
   url: 'https://mytour.travel/mcp',
   handlers: {
@@ -128,11 +104,10 @@ const directrateServer = makeMcpServer({
   },
 });
 
-const baseFetch = routerFetch([rollinggoServer, trivagoServer, liteapiServer, mytourServer, flybestServer, directrateServer]);
+const baseFetch = routerFetch([rollinggoServer, trivagoServer, mytourServer, flybestServer, directrateServer]);
 const mcpNames = new Map([
   [rollinggoServer.url, 'rollinggo'],
   [trivagoServer.url, 'trivago'],
-  [liteapiServer.url, 'liteapi'],
   [mytourServer.url, 'mytour'],
   [flybestServer.url, 'flybest'],
   [directrateServer.url, 'directrate'],
@@ -153,17 +128,14 @@ const anyCalls = () => Object.values(counters).some(value => value > 0);
 const baseEnv = env({
   TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'rollinggo_synthetic_key', ROLLINGGO_MCP_URL: rollinggoServer.url,
   TRAVEL_SEARCH_ENABLED: 'true',
-  LITEAPI_API_KEY: 'lite_synthetic_key',
   DIRECTRATE_API_KEY: 'dr_synthetic_key',
   CTRIP_WENDAO_TOKEN: 'ctrip_synthetic_token',
 });
 const explicitRows = [
   { channel_id: 'rollinggo', preference_configured: true, enabled: true, is_default: true },
   { channel_id: 'trivago', preference_configured: true, enabled: true, is_default: true },
-  { channel_id: 'skiplagged', preference_configured: true, enabled: false, is_default: false },
   { channel_id: 'mytour', preference_configured: true, enabled: true, is_default: false },
   { channel_id: 'flybest', preference_configured: true, enabled: true, is_default: true },
-  { channel_id: 'liteapi', preference_configured: true, enabled: true, is_default: true },
   { channel_id: 'directrate', preference_configured: true, enabled: true, is_default: true },
   { channel_id: 'ctrip', preference_configured: true, enabled: true, is_default: true },
   { channel_id: 'tripdeals', preference_configured: true, enabled: false, is_default: false },
@@ -187,8 +159,8 @@ const context = {
   }],
 };
 const byLabel = rows => new Map(rows.map(row => [row.channel_label, row]));
-const PUBLIC_LABELS = ['奢隐', '海外公开价', '海外优惠价', '高端权益价'];
-const INTERNAL_LABELS = { rollinggo: '奢隐主渠道', trivago: '公开住宿价渠道一', flybest: '权益价渠道二', liteapi: '净价渠道', directrate: '积分渠道', ctrip: '独立授权渠道一' };
+const PUBLIC_LABELS = ['奢隐', '海外公开价', '高端权益价'];
+const INTERNAL_LABELS = { rollinggo: '奢隐主渠道', trivago: '公开住宿价渠道一', flybest: '权益价渠道二', directrate: '积分渠道', ctrip: '独立授权渠道一' };
 const INTERNAL_IDS = ['rollinggo', 'trivago', 'skiplagged', 'liteapi', 'flybest', 'directrate', 'ctrip', 'mytour', 'tripdeals'];
 const INTERNAL_LABEL_TEXTS = ['奢隐主渠道', '公开住宿价渠道一', '公开住宿价渠道二', '净价渠道', '权益价渠道二', '积分渠道', '独立授权渠道一', '独立授权渠道二'];
 const SUPPLIER_BRANDS = ['RollingGo', '道旅', 'Trivago', 'LiteAPI', 'Nuitée', 'Nuitee', 'FlyBest', 'Directrate', '携程问道', '携程', 'Trip.com'];
@@ -215,7 +187,6 @@ function assertNoInternal(value, message) {
   assert.equal(labels.get('奢隐').offers[0].price_per_night, 1070);
   assert.equal(labels.get('奢隐').offers[0].tax_included, null, 'RollingGo returns no tax-basis field; an unknown tax basis must not be shown as included');
   assert.equal(labels.get('海外公开价').offers[0].total_price, 1000, 'Trivago public price has no markup');
-  assert.equal(labels.get('海外优惠价').offers[0].total_price, 1070, 'LiteAPI supplier net total 1000 +7% = 1070; supplier commission fields are ignored');
   assert.equal(labels.get('高端权益价').offers[0].total_price, 3000, 'FlyBest room price has no markup and no commission deduction');
   assert.equal(labels.get('高端权益价').offers[0].room_name, '房型信息待核实');
   assert.equal(JSON.stringify(customer).includes('commission'), false);
@@ -224,8 +195,9 @@ function assertNoInternal(value, message) {
   assert.equal(JSON.stringify(customer).includes('积分'), false);
   assert.equal(counters.directrate, 0, 'Directrate must never be called for a customer default query');
   assert.equal(counters.ctrip, 0, 'Ctrip reference text must never be fetched for customers');
-  assert.equal(counters.skiplagged, 0, 'admin-disabled Skiplagged must not be called');
-  for (const name of ['rollinggo', 'trivago', 'liteapi', 'flybest', 'mytour']) {
+  assert.equal(counters.skiplagged, 0, 'removed Skiplagged must not be called');
+  assert.equal(counters.liteapi, 0, 'removed LiteAPI must not be called');
+  for (const name of ['rollinggo', 'trivago', 'flybest', 'mytour']) {
     assert.equal(counters[name] > 0, true, `${name} should have been queried for the default customer comparison`);
   }
   assert.equal(counters.other, 0);
@@ -239,7 +211,7 @@ function assertNoInternal(value, message) {
   resetCalls();
   const internal = await runTravelHotelComparison(baseInput, context);
   assert.equal(internal.customer_pricing, false);
-  assert.equal(internal.rows.length, 6, 'internal view keeps the Directrate points row and the Ctrip reference row as well');
+  assert.equal(internal.rows.length, 5, 'internal view keeps the Directrate points row and the Ctrip reference row as well');
   const byId = new Map(internal.rows.map(row => [row.channel_id, row]));
   for (const [id, label] of Object.entries(INTERNAL_LABELS)) {
     if (!byId.has(id)) continue;
@@ -249,11 +221,6 @@ function assertNoInternal(value, message) {
   assert.equal(byId.get('rollinggo').offers[0].total_price, 1000, 'internal RollingGo keeps the channel reference price');
   assert.equal(byId.get('rollinggo').offers[0].tax_included, null, 'RollingGo internal offers also keep the unknown tax basis');
   assert.equal(byId.get('trivago').offers[0].total_price, 1000);
-  assert.equal('gross_total' in byId.get('liteapi').offers[0], false);
-  assert.equal('commission_amount' in byId.get('liteapi').offers[0], false);
-  assert.equal('commission_known' in byId.get('liteapi').offers[0], false);
-  assert.equal(byId.get('liteapi').offers[0].net_total, 1000);
-  assert.equal(byId.get('liteapi').offers[0].total_price, 1000);
   assert.equal('commission_amount' in byId.get('flybest').offers[0], false, 'advisor/supplier commission must be ignored even when FlyBest returns it');
   assert.equal('commission_rate_percent' in byId.get('flybest').offers[0], false, 'advisor/supplier commission rate must be ignored');
   assert.equal(byId.get('flybest').offers[0].commission_estimate_percent, 8, 'internal view uses the system 8% estimate instead');
@@ -271,11 +238,10 @@ function assertNoInternal(value, message) {
   // Employee-generated customer quotes for both roles use public names and
   // customer prices; only the internal rows carry cost or FlyBest commission.
   const quotes = new Map(internal.customer_quotes.map(quote => [quote.channel_label, quote]));
-  assert.equal(internal.customer_quotes.length, 4);
+  assert.equal(internal.customer_quotes.length, 3);
   for (const label of PUBLIC_LABELS) assert.equal(quotes.has(label), true, `employee customer quote for ${label} is missing`);
   assert.equal(quotes.get('奢隐').customer_total_price, 1070);
   assert.equal(quotes.get('海外公开价').customer_total_price, 1000);
-  assert.equal(quotes.get('海外优惠价').customer_total_price, 1070);
   assert.equal(quotes.get('高端权益价').customer_total_price, 3000);
   assert.equal(quotes.get('高端权益价').room_name, '房型信息待核实');
   assert.deepEqual(quotes.get('高端权益价').perks, ['每日早餐', 'USD 100 酒店消费额度']);
@@ -295,7 +261,6 @@ function assertNoInternal(value, message) {
   // the same source row stay identical.
   const again = await runTravelHotelComparison(baseInput, { ...context, customerTravelView: true });
   assert.equal(again.rows.find(row => row.channel_label === '奢隐').offers[0].total_price, 1070, 'reopening the same quote must not apply +7% twice');
-  assert.equal(again.rows.find(row => row.channel_label === '海外优惠价').offers[0].total_price, 1070, 'reopening the same LiteAPI quote must not apply the 7% markup twice');
 }
 
 // ---------------------------------------------------------------------------
@@ -303,12 +268,12 @@ function assertNoInternal(value, message) {
 // ---------------------------------------------------------------------------
 {
   resetCalls();
-  const named = await runTravelHotelComparison({ ...baseInput, channels: ['奢隐', '海外优惠价'] }, { ...context, customerTravelView: true });
-  assert.deepEqual(named.rows.map(row => row.channel_label).sort(), ['奢隐', '海外优惠价'].sort(), 'public channel names must resolve on the server');
+  const named = await runTravelHotelComparison({ ...baseInput, channels: ['奢隐', '海外公开价'] }, { ...context, customerTravelView: true });
+  assert.deepEqual(named.rows.map(row => row.channel_label).sort(), ['奢隐', '海外公开价'].sort(), 'public channel names must resolve on the server');
   assert.equal(counters.directrate, 0);
-  assert.equal(counters.trivago, 0);
+  assert.equal(counters.trivago > 0, true);
   assert.equal(counters.flybest, 0);
-  assert.equal(counters.liteapi > 0, true);
+  assert.equal(counters.liteapi, 0, 'removed LiteAPI must not be called');
   assert.equal(counters.rollinggo > 0, true);
   assertNoInternal(named, 'customer named query');
 
@@ -370,9 +335,7 @@ function assertNoInternal(value, message) {
     rows: [
       { channel_id: 'directrate', preference_configured: true, enabled: true, is_default: true },
       { channel_id: 'trivago', preference_configured: true, enabled: false, is_default: false },
-      { channel_id: 'skiplagged', preference_configured: true, enabled: false, is_default: false },
       { channel_id: 'rollinggo', preference_configured: true, enabled: false, is_default: false },
-      { channel_id: 'liteapi', preference_configured: true, enabled: false, is_default: false },
       { channel_id: 'flybest', preference_configured: true, enabled: false, is_default: false },
       { channel_id: 'ctrip', preference_configured: true, enabled: false, is_default: false },
       { channel_id: 'mytour', preference_configured: true, enabled: true, is_default: false },
@@ -386,85 +349,4 @@ function assertNoInternal(value, message) {
   assert.equal(JSON.stringify(onlyDirectrate).includes('积分'), false);
 }
 
-// ---------------------------------------------------------------------------
-// 8. LiteAPI supplier net price is the purchase cost: commission fields are
-//    ignored and the single +7% customer rule applies to the net cost.
-// ---------------------------------------------------------------------------
-{
-  const explicitNetServer = makeMcpServer({
-    url: 'https://mcp.connect.nuitee.com/api/mcp',
-    handlers: {
-      post_hotels_rates: () => ({
-        hotels: [{ id: 'lp1', name: 'Rosewood Guangzhou' }],
-        data: [{
-          hotelId: 'lp1', city: 'Guangzhou',
-          roomTypes: [{
-            offerRetailRate: { amount: 1100, currency: 'CNY' },
-            rates: [{
-              name: 'Deluxe King Room',
-              netPrice: { amount: 1000, currency: 'CNY' },
-              commission: [{ amount: 100, currency: 'CNY' }],
-              retailRate: { total: [{ amount: 1100, currency: 'CNY' }], taxesAndFees: [{ included: true, amount: 50, currency: 'CNY' }] },
-            }],
-          }],
-        }],
-      }),
-    },
-  });
-  const input = {
-    hotelName: 'Rosewood Guangzhou', city: 'Guangzhou', checkIn: CHECK_IN, checkOut: CHECK_OUT,
-    adults: 2, rooms: 1, children: 0, childAges: [], currency: 'CNY',
-  };
-  const raw = await queryLiteApiHotel(input, { apiKey: 'lite_synthetic_key', fetchImpl: explicitNetServer.fetchImpl });
-  assert.equal(raw.status, 'ok');
-  const liteRateCall = explicitNetServer.calls.find(call => call.name === 'post_hotels_rates');
-  assert.equal(liteRateCall.args.maxRatesPerHotel, 100, 'LiteAPI must not cap at five rates before local matching');
-  assert.equal(raw.offers[0].totalPrice, 1000, 'the supplier-stated net is used directly');
-  assert.equal(raw.offers[0].netKnown, true);
-  assert.equal('commissionKnown' in raw.offers[0], false, 'LiteAPI net-price procurement does not calculate commission');
-  assert.equal('commissionAmount' in raw.offers[0], false);
-  assert.equal(JSON.stringify(raw.offers[0]).includes('佣金'), false);
-
-  const comparison = await runTravelHotelComparison({ ...input, channels: ['liteapi'] }, {
-    env: env({ LITEAPI_API_KEY: 'lite_synthetic_key' }),
-    rows: [{ channel_id: 'liteapi', preference_configured: true, enabled: true, is_default: true }],
-    fetchImpl: explicitNetServer.fetchImpl,
-  });
-  assert.equal(comparison.rows[0].offers[0].net_total, 1000, 'internal net stays 1000');
-  assert.equal(comparison.rows[0].offers[0].total_price, 1000);
-  assert.equal('commission_amount' in comparison.rows[0].offers[0], false, 'LiteAPI never exposes a commission amount');
-  assert.equal('commission_known' in comparison.rows[0].offers[0], false);
-  assert.equal(comparison.customer_quotes[0].channel_label, '海外优惠价');
-  assert.equal(comparison.customer_quotes[0].customer_total_price, 1070, 'existing net 1000 + 7% = 1070, never 963');
-
-  const lowerNetServer = makeMcpServer({
-    url: 'https://mcp.connect.nuitee.com/api/mcp',
-    handlers: {
-      post_hotels_rates: () => ({
-        hotels: [{ id: 'lp1', name: 'Rosewood Guangzhou' }],
-        data: [{
-          hotelId: 'lp1', city: 'Guangzhou',
-          roomTypes: [{
-            offerRetailRate: { amount: 1100, currency: 'CNY' },
-            rates: [{
-              name: 'Deluxe King Room',
-              netPrice: { amount: 950, currency: 'CNY' },
-              commission: [{ amount: 100, currency: 'CNY' }],
-              retailRate: { total: [{ amount: 1100, currency: 'CNY' }], taxesAndFees: [{ included: true, amount: 50, currency: 'CNY' }] },
-            }],
-          }],
-        }],
-      }),
-    },
-  });
-  const lower = await runTravelHotelComparison({ ...input, channels: ['liteapi'] }, {
-    env: env({ LITEAPI_API_KEY: 'lite_synthetic_key' }),
-    rows: [{ channel_id: 'liteapi', preference_configured: true, enabled: true, is_default: true }],
-    fetchImpl: lowerNetServer.fetchImpl,
-    customerTravelView: true,
-  });
-  assert.equal(lower.rows[0].channel_label, '海外优惠价');
-  assert.equal(lower.rows[0].offers[0].total_price, 1016.5, 'explicit net 950 +7% = 1016.5, not gross-minus-commission or a second deduction');
-}
-
-console.log('Round 7 rework 02/03 customer channel names and net-cost prices passed: default/named/all/no-result queries, employee/admin internal views, employee/admin customer quotes, Directrate hidden for customers while internal points remain, LiteAPI supplier net cost +7% with no commission calculation');
+console.log('Round 7 customer channel names and prices passed: default/named/all/no-result queries, employee/admin internal views, employee/admin customer quotes, Directrate hidden for customers while internal points remain, removed channels absent');

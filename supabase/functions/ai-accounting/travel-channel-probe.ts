@@ -56,10 +56,8 @@ const CTRIP_WENDAO_URL = 'https://wendao-skill-prod.ctrip.com/skill/query';
 const REQUIRED_TOOLS: Record<string, string[]> = {
   rollinggo: ['getHotelSearchTags', 'searchHotels', 'getHotelStaticInfo', 'getHotelDetail'],
   trivago: ['trivago-accommodation-search'],
-  skiplagged: ['sk_hotels_search', 'sk_hotel_details', 'sk_flights_search'],
   mytour: ['find_hotel'],
-  flybest: ['sabre_hotel_search', 'sabre_hotel_rates_coded'],
-  liteapi: ['post_hotels_rates', 'get_data_hotels'],
+  flybest: ['sabre_hotel_rates_coded'],
   directrate: ['shop', 'award', 'hotels', 'usage'],
   kiwi: ['search-flight'],
   viator: ['search_experiences', 'get_experience_details'],
@@ -68,10 +66,8 @@ const REQUIRED_TOOLS: Record<string, string[]> = {
 const MCP_URLS: Record<string, string> = {
   rollinggo: 'https://mcp.rollinggo.cn/mcp',
   trivago: 'https://mcp.trivago.com/mcp',
-  skiplagged: 'https://mcp.skiplagged.com/mcp',
   mytour: 'https://mytour.travel/mcp',
   flybest: 'https://ai.flybest.org/mcp',
-  liteapi: 'https://mcp.connect.nuitee.com/api/mcp',
   directrate: DIRECTRATE_MCP_URL,
   kiwi: 'https://mcp.kiwi.com',
   viator: 'https://exp-app-mcp.prod.ep.viator.com/mcp',
@@ -183,7 +179,6 @@ function baseResult(channel: TravelChannelStatus, startedAt: number, checkedAt: 
 
 function authHeaders(channel: TravelChannelStatus, apiKey: string): Record<string, string> {
   if (channel.id === 'rollinggo' || channel.id === 'flybest') return { Authorization: `Bearer ${apiKey}` };
-  if (channel.id === 'liteapi') return { 'X-API-Key': apiKey };
   if (channel.id === 'directrate') return { 'x-api-key': apiKey };
   return {};
 }
@@ -192,7 +187,6 @@ function credentialFor(channelId: string, env: (name: string) => string | undefi
   if (overrideToken) return overrideToken.trim();
   if (channelId === 'rollinggo') return String(env('ROLLINGGO_API_KEY') || '').trim();
   if (channelId === 'flybest') return String(env('FLYBEST_ACCESS_TOKEN') || '').trim();
-  if (channelId === 'liteapi') return String(env('LITEAPI_API_KEY') || '').trim();
   if (channelId === 'directrate') return String(env('DIRECTRATE_API_KEY') || '').trim();
   if (channelId === 'ctrip') return String(env('CTRIP_WENDAO_TOKEN') || '').trim();
   return '';

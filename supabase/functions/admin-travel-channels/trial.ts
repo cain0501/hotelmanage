@@ -4,8 +4,8 @@ import {
 import type { TravelComparisonContext } from '../ai-accounting/travel-comparison.ts';
 
 const samples: Record<string, string> = {
-  rollinggo: '广州瑰丽酒店', liteapi: 'Rosewood Guangzhou', flybest: 'Rosewood Guangzhou',
-  trivago: 'Rosewood Guangzhou', skiplagged: 'Bellagio', directrate: 'Grand Hyatt Guangzhou',
+  rollinggo: '广州瑰丽酒店', flybest: 'Rosewood Guangzhou',
+  trivago: 'Rosewood Guangzhou', directrate: 'Grand Hyatt Guangzhou',
   ctrip: '广州瑰丽酒店', kiwi: 'LHR → JFK', viator: 'Paris',
 };
 
@@ -64,10 +64,9 @@ export async function runTrial(id: string, sample: NonNullable<ReturnType<typeof
       currency:'USD', channels, limit:2 }, context)).rows;
     return { status:row.status, offers:row.experiences.map(o => ({ from:numeric(o.from_price), currency:currency(o.currency) })) };
   }
-  const vegas = id === 'skiplagged';
-  const [row] = (await runTravelHotelComparison({ hotelName:name, city:vegas ? 'Las Vegas' : 'Guangzhou',
-    country:vegas ? 'US' : 'CN', checkIn:start, checkOut:end, adults:2, rooms:1, children:0,
-    childAges:[], currency:vegas ? 'USD' : 'CNY', channels,
+  const [row] = (await runTravelHotelComparison({ hotelName:name, city:'Guangzhou',
+    country:'CN', checkIn:start, checkOut:end, adults:2, rooms:1, children:0,
+    childAges:[], currency:'CNY', channels,
     ...(id === 'directrate' ? { directrateChain:'hyatt' } : {}) }, context)).rows;
   return { status:row.status, commissionMentioned, commissionField, rateToolCalled,
     errorCode:row.error_code && /^[A-Z_]{2,40}$/.test(row.error_code) ? row.error_code : undefined,

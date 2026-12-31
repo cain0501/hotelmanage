@@ -5,7 +5,7 @@ import {
   extractMcpJson,
 } from '../supabase/functions/ai-accounting/travel-adapter-common.ts';
 import { queryTrivagoHotel } from '../supabase/functions/ai-accounting/travel-keyless-providers.ts';
-import { queryCtripWendao, queryLiteApiHotel } from '../supabase/functions/ai-accounting/travel-keyed-providers.ts';
+import { queryCtripWendao } from '../supabase/functions/ai-accounting/travel-keyed-providers.ts';
 import { probeTravelChannel } from '../supabase/functions/ai-accounting/travel-channel-probe.ts';
 import { runTravelHotelComparison } from '../supabase/functions/ai-accounting/travel-comparison.ts';
 import { makeMcpServer } from './support/mcp-fake.mjs';
@@ -119,7 +119,7 @@ function assertNoSecrets(label, text) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Probe / Ctrip / LiteAPI error paths are credential-free.
+// 2. Probe / Ctrip error paths are credential-free.
 // ---------------------------------------------------------------------------
 {
   const fetchImpl = async (_input, init = {}) => {
@@ -172,20 +172,6 @@ function assertNoSecrets(label, text) {
   assertNoSecrets('Ctrip business error', JSON.stringify(ctripBody));
 }
 
-{
-  const server = makeMcpServer({
-    url: 'https://mcp.connect.nuitee.com/api/mcp',
-    handlers: {
-      post_hotels_rates: () => ({ success: false, message: SECRET_TEXT }),
-    },
-  });
-  const result = await queryLiteApiHotel({
-    hotelName: 'Hotel Example', city: 'New York', checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, rooms: 1, currency: 'USD',
-  }, { apiKey: 'lite_synthetic_key', fetchImpl: server.fetchImpl });
-  assert.equal(result.status, 'error');
-  assertNoSecrets('LiteAPI error result', JSON.stringify(result));
-}
-
 // ---------------------------------------------------------------------------
 // 3. Query telemetry and comparison rows never store supplier error text.
 // ---------------------------------------------------------------------------
@@ -203,7 +189,6 @@ function assertNoSecrets(label, text) {
   }, {
     env: env({
       TRAVEL_CHANNEL_TRIVAGO_ENABLED: 'true',
-      TRAVEL_CHANNEL_SKIPLAGGED_ENABLED: 'false',
       TRAVEL_CHANNEL_KIWI_ENABLED: 'false',
       TRAVEL_CHANNEL_VIATOR_ENABLED: 'false',
       TRAVEL_CHANNEL_MYTOUR_ENABLED: 'false',
@@ -313,4 +298,4 @@ function assertNoSecrets(label, text) {
   assert.deepEqual(notSelected.rows.map(row => row.channel_id), ['trivago']);
 }
 
-console.log('Round 7 rework credential-safe adapter, MCP, probe, Ctrip, LiteAPI, comparison and telemetry error tests passed');
+console.log('Round 7 rework credential-safe adapter, MCP, probe, Ctrip, comparison and telemetry error tests passed');

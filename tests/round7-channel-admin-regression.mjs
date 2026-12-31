@@ -27,22 +27,21 @@ const now = new Date('2026-12-31T03:00:00.000Z');
 {
   const keyed = travelChannelStatuses(env({
     TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'rollinggo-synthetic',
-    LITEAPI_API_KEY: 'sand_synthetic', DIRECTRATE_API_KEY: 'dr-synthetic', CTRIP_WENDAO_TOKEN: 'ctrip-synthetic',
+    DIRECTRATE_API_KEY: 'dr-synthetic', CTRIP_WENDAO_TOKEN: 'ctrip-synthetic',
   }), { authorized: { flybest: true } });
   const map = new Map(keyed.map(channel => [channel.id, channel]));
-  assert.equal(keyed.length, 10);
-  for (const id of ['rollinggo', 'trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'kiwi', 'viator']) {
+  assert.equal(keyed.length, 8);
+  for (const id of ['rollinggo', 'trivago', 'mytour', 'flybest', 'directrate', 'ctrip', 'kiwi', 'viator']) {
     assert.equal(map.get(id).adapterImplemented, true, `${id} must advertise its real adapter`);
     assert.equal(map.get(id).state, 'available', `${id} must be available with the test configuration`);
   }
-  assert.equal(map.get('liteapi').sandbox, true, 'sandbox must be disclosed as a boolean, never via the key value');
-  assert.equal(map.get('liteapi').serviceName.includes('LiteAPI'), true);
+  assert.equal(map.has('skiplagged'), false, 'Skiplagged has been removed');
+  assert.equal(map.has('liteapi'), false, 'LiteAPI/Nuitée has been removed');
   assert.equal(map.get('trivago').credentialKind, 'none');
   assert.equal(map.get('kiwi').kind, 'flight');
   assert.equal(map.get('viator').kind, 'activity');
   assert.equal(map.get('mytour').isHelper, true);
   assert.equal(map.get('mytour').isDefault, false);
-  assert.equal(map.get('liteapi').isDefault, false, 'a paid net-rate channel must not participate by default without admin opt-in');
   assert.equal(map.get('directrate').isDefault, false, 'a credits channel must not participate by default without admin opt-in');
   assert.equal(map.get('ctrip').isDefault, false, 'a token/quota channel must not participate by default without admin opt-in');
   assert.equal(map.get('flybest').isDefault, false, 'an OAuth perks channel must not participate by default without admin opt-in');
@@ -57,7 +56,6 @@ const now = new Date('2026-12-31T03:00:00.000Z');
     assert.doesNotMatch(fly.reason, /尚未完成/);
   }
   const missing = travelChannelStatuses(env({}));
-  assert.equal(missing.find(channel => channel.id === 'liteapi').state, 'missing_credentials');
   assert.equal(missing.find(channel => channel.id === 'flybest').state, 'missing_authorization');
   assert.equal(missing.find(channel => channel.id === 'rollinggo').state, 'missing_authorization');
   assert.equal(missing.find(channel => channel.id === 'trivago').state, 'available');
@@ -71,11 +69,10 @@ const now = new Date('2026-12-31T03:00:00.000Z');
 // Admin preference merge: preference can never make a missing adapter/key available.
 {
   const statuses = travelChannelStatuses(env({
-    TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'x', LITEAPI_API_KEY: 'sand_x', DIRECTRATE_API_KEY: 'dr_x', CTRIP_WENDAO_TOKEN: 'ct_x',
+    TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'x', DIRECTRATE_API_KEY: 'dr_x', CTRIP_WENDAO_TOKEN: 'ct_x',
   }), { authorized: { flybest: true } });
   const rows = [
     { channel_id: 'trivago', preference_configured: true, enabled: false, is_default: false, updated_at: '2026-12-30T00:00:00Z' },
-    { channel_id: 'liteapi', preference_configured: true, enabled: true, is_default: false },
     { channel_id: 'directrate', preference_configured: true, enabled: true, is_default: true, last_test_status: 'success', last_test_message: 'ok', last_test_latency_ms: 321, last_test_at: '2026-12-30T01:00:00Z', last_success_at: '2026-12-30T01:00:00Z', last_query_status: 'failed', last_query_message: 'quota', last_query_latency_ms: 45, last_query_at: '2026-12-30T02:00:00Z' },
     { channel_id: 'mytour', preference_configured: true, enabled: true, is_default: true },
     { channel_id: 'flybest', preference_configured: true, enabled: true, is_default: true, auth_expires_at: '2027-01-10T00:00:00Z' },
@@ -87,9 +84,6 @@ const now = new Date('2026-12-31T03:00:00.000Z');
   assert.equal(byId.get('trivago').state, 'disabled');
   assert.equal(byId.get('trivago').connection, 'disabled');
   assert.equal(byId.get('trivago').manageable, true);
-  assert.equal(byId.get('liteapi').state, 'available');
-  assert.equal(byId.get('liteapi').isDefault, false);
-  assert.equal(byId.get('liteapi').connection, 'configured_untested');
   assert.equal(byId.get('directrate').connection, 'connected');
   assert.equal(byId.get('directrate').lastTest.latencyMs, 321);
   assert.equal(byId.get('directrate').lastQuery.status, 'failed');
@@ -105,17 +99,15 @@ const now = new Date('2026-12-31T03:00:00.000Z');
 
   const validated = validatePreferenceChanges([
     { id: 'trivago', enabled: false, isDefault: false },
-    { id: 'liteapi', enabled: true, isDefault: false },
   ], views);
   assert.equal(validated.ok, true);
   if (validated.ok) {
     assert.deepEqual(validated.changes, [
       { id: 'trivago', enabled: false, isDefault: false },
-      { id: 'liteapi', enabled: true, isDefault: false },
     ]);
   }
-  const disabledLite = validatePreferenceChanges([{ id: 'liteapi', enabled: true, isDefault: false }], mergeTravelChannelSettings(travelChannelStatuses(env({})), [], now));
-  assert.equal(disabledLite.ok, false, 'a missing key must not be enableable from the UI');
+  const removedChannel = validatePreferenceChanges([{ id: 'skiplagged', enabled: true, isDefault: true }], views);
+  assert.equal(removedChannel.ok, false, 'a removed channel must not be enableable from the UI');
   const helperDefault = validatePreferenceChanges([{ id: 'mytour', enabled: true, isDefault: true }], views);
   assert.equal(helperDefault.ok, false);
   const defaultWithoutEnable = validatePreferenceChanges([{ id: 'trivago', enabled: false, isDefault: true }], views);
@@ -125,13 +117,12 @@ const now = new Date('2026-12-31T03:00:00.000Z');
   assert.equal(noRows.find(channel => channel.id === 'trivago').isDefault, true);
   const paidNoRows = mergeTravelChannelSettings(
     travelChannelStatuses(env({
-      LITEAPI_API_KEY: 'sand_synthetic', DIRECTRATE_API_KEY: 'dr_synthetic',
+      DIRECTRATE_API_KEY: 'dr_synthetic',
       CTRIP_WENDAO_TOKEN: 'ctrip_synthetic', TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'rollinggo_synthetic',
     }), { authorized: { flybest: true } }),
     [],
     now,
   );
-  assert.equal(paidNoRows.find(channel => channel.id === 'liteapi').enabled, false, 'missing preference must default a paid channel off');
   assert.equal(paidNoRows.find(channel => channel.id === 'directrate').enabled, false);
   assert.equal(paidNoRows.find(channel => channel.id === 'ctrip').enabled, false);
   assert.equal(paidNoRows.find(channel => channel.id === 'flybest').enabled, false);
@@ -194,18 +185,6 @@ const now = new Date('2026-12-31T03:00:00.000Z');
 
 {
   const server = makeMcpServer({
-    url: 'https://mcp.connect.nuitee.com/api/mcp',
-    tools: [{ name: 'post_hotels_rates' }, { name: 'get_data_hotels' }],
-    requiredHeaders: { 'x-api-key': 'sand_probe_key' },
-  });
-  const result = await probeTravelChannel({ channelId: 'liteapi', env: env({ LITEAPI_API_KEY: 'sand_probe_key' }), fetchImpl: server.fetchImpl });
-  assert.equal(result.ok, true);
-  assert.equal(JSON.stringify(result).includes('sand_probe_key'), false, 'probe result must never contain the key');
-  assert.equal(server.calls.every(call => call.headers.get('x-api-key') === 'sand_probe_key'), true);
-}
-
-{
-  const server = makeMcpServer({
     url: 'https://api.directrate.dev/mcp',
     tools: [{ name: 'shop' }, { name: 'award' }, { name: 'hotels' }, { name: 'usage' }],
     handlers: {
@@ -223,16 +202,6 @@ const now = new Date('2026-12-31T03:00:00.000Z');
   assert.equal(result.quota.used, 1);
   assert.ok(server.calls.some(call => call.method === 'tools/call' && call.name === 'usage'), 'usage must use the supplied free usage tool');
   assert.equal(server.calls.some(call => call.method === 'tools/call' && ['award', 'shop'].includes(call.name)), false, 'connection test must not spend rate credits');
-}
-
-{
-  const server = makeMcpServer({
-    url: 'https://mcp.skiplagged.com/mcp',
-    tools: [{ name: 'sk_hotels_search' }],
-  });
-  const result = await probeTravelChannel({ channelId: 'skiplagged', env: env({}), fetchImpl: server.fetchImpl });
-  assert.equal(result.ok, false);
-  assert.deepEqual(result.missingTools, ['sk_hotel_details', 'sk_flights_search']);
 }
 
 {

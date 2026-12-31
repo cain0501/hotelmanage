@@ -10,8 +10,8 @@ export type TravelRatePriceNature = 'channel_cost_reference' | 'customer_referen
  * Legacy single-channel RollingGo helpers, retained for the four old hotel
  * tools and Round 6 compatibility. They are NOT a general channel markup:
  * every new multi-source result uses the per-channel policy in
- * `travel-pricing.ts` (Trivago/Skiplagged/FlyBest/flights zero markup, LiteAPI
- * supplier net cost +7%, Viator +7%, Directrate/Ctrip excluded from customer view).
+ * `travel-pricing.ts` (Trivago/FlyBest/flights zero markup, RollingGo +7%,
+ * Viator +7%, Directrate/Ctrip excluded from customer view).
  */
 export function customerTravelAmount(amount: number): number {
   if (typeof amount !== 'number' || !Number.isFinite(amount)) return amount;

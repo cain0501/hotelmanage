@@ -9,12 +9,10 @@ import {
   runTravelHotelComparison,
 } from '../supabase/functions/ai-accounting/travel-comparison.ts';
 import {
-  querySkiplaggedHotel,
   queryTrivagoHotel,
 } from '../supabase/functions/ai-accounting/travel-keyless-providers.ts';
 import {
   queryFlyBestHotel,
-  queryLiteApiHotel,
 } from '../supabase/functions/ai-accounting/travel-keyed-providers.ts';
 import { travelBreakfastCount } from '../supabase/functions/ai-accounting/travel-room-match.ts';
 import { makeMcpServer, routerFetch, textPayload } from './support/mcp-fake.mjs';
@@ -142,7 +140,7 @@ const rosewoodExact = {
   assert.equal(result.rows[0].offers[0].price_per_night, 1000);
 }
 
-// Trivago and Skiplagged accept explicit aliases too (used when a call is constructed directly).
+// Trivago accepts explicit aliases too (used when a call is constructed directly).
 {
   const trivago = makeMcpServer({
     url: 'https://mcp.trivago.com/mcp',
@@ -160,67 +158,6 @@ const rosewoodExact = {
   assert.equal(trivagoResult.status, 'ok');
   assert.equal(trivagoResult.metadata.selected_hotel_name, 'Rosewood Guangzhou');
 
-  const skiplagged = makeMcpServer({
-    url: 'https://mcp.skiplagged.com/mcp',
-    sse: true,
-    handlers: {
-      sk_hotels_search: () => ({
-        searchUrl: 'https://skiplagged.com/hotels',
-        results: [{
-          type: 'HotelCard', id: 'hotel-abc', name: 'Rosewood Guangzhou',
-          price: { amount: 800, currency: 'CNY' }, rating: { stars: 5, text: '5 stars' },
-          chain: 'Rosewood', location: 'Guangzhou', amenities: [],
-          deepLink: 'https://skiplagged.com/hotel/abc',
-        }],
-        pagination: { totalAvailable: 1, currentlyShowing: 1, offset: 0, limit: 100, hasMoreResults: false },
-      }),
-    },
-  });
-  const skiplaggedResult = await querySkiplaggedHotel({
-    hotelName: '广州瑰丽酒店', hotelNameAliases: ['Rosewood Guangzhou'], city: 'Guangzhou',
-    checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, rooms: 1, currency: 'CNY',
-  }, { fetchImpl: skiplagged.fetchImpl });
-  assert.equal(skiplaggedResult.status, 'ok');
-  assert.equal(skiplaggedResult.offers[0].hotelName, 'Rosewood Guangzhou');
-}
-
-// LiteAPI: search in English, match with aliases, never reuse RollingGo's provider_id.
-{
-  const liteapi = makeMcpServer({
-    url: 'https://mcp.connect.nuitee.com/api/mcp',
-    requiredHeaders: { 'x-api-key': 'sand_test_key' },
-    handlers: {
-      post_hotels_rates: (args) => {
-        assert.equal(args.hotelName, 'Rosewood Guangzhou');
-        assert.equal(args.cityName, 'Guangzhou');
-        return {
-          sandbox: true,
-          data: [{
-            hotelId: 'lp-rosewood',
-            roomTypes: [{
-              offerId: 'offer-1',
-              offerRetailRate: { amount: 1100, currency: 'CNY' },
-              netTotal: { amount: 1000, currency: 'CNY' },
-              rates: [{
-                rateId: 'rate-1', occupancyNumber: 1, name: 'Deluxe King Room', boardName: 'Room Only', boardType: 'RO',
-                retailRate: { total: [{ amount: 1100, currency: 'CNY' }], taxesAndFees: [] },
-                cancellationPolicies: { refundableTag: 'NRFN', cancelPolicyInfos: [] },
-              }],
-            }],
-          }],
-          hotels: [{ id: 'lp-rosewood', name: 'Rosewood Guangzhou' }],
-        };
-      },
-    },
-  });
-  const result = await queryLiteApiHotel({
-    hotelName: '广州瑰丽酒店', hotelNameAliases: ['Rosewood Guangzhou'], city: 'Guangzhou',
-    checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, rooms: 1, currency: 'CNY',
-  }, { apiKey: 'sand_test_key', fetchImpl: liteapi.fetchImpl });
-  assert.equal(result.status, 'ok');
-  assert.equal(result.metadata.provider_hotel_id, 'lp-rosewood');
-  assert.equal(result.offers[0].hotelName, 'Rosewood Guangzhou');
-  assert.equal(JSON.stringify(result).includes('1085956'), false, 'RollingGo provider id must not leak into LiteAPI identity');
 }
 
 // FlyBest: MyTour identity lookup uses the English alias when given a Chinese query.
@@ -290,4 +227,4 @@ const rosewoodExact = {
   assert.equal(result.rows[0].offers[0].breakfast_count, 2, 'the text summary is counted as double breakfast');
 }
 
-console.log('Round 8 multilingual identity regression passed: duplicate alias profiles collapse, English/Chinese city + name matching, custom provider ids are not reused across suppliers, and Trivago/Skiplagged/LiteAPI/FlyBest accept profile aliases');
+console.log('Round 8 multilingual identity regression passed: duplicate alias profiles collapse, English/Chinese city + name matching, and Trivago/FlyBest accept profile aliases');

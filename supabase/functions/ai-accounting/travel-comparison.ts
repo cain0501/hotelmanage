@@ -69,8 +69,6 @@ import type { TravelQueryCache } from './travel-query-cache.ts';
 import { safeTravelDiagnostic, safeTravelHint, TravelProviderError } from './travel-errors.ts';
 import {
   queryKiwiFlights,
-  querySkiplaggedFlights,
-  querySkiplaggedHotel,
   queryTrivagoHotel,
   queryViatorActivities,
 } from './travel-keyless-providers.ts';
@@ -78,13 +76,11 @@ import {
   queryCtripWendao,
   queryDirectRateAward,
   queryFlyBestHotel,
-  queryLiteApiHotel,
 } from './travel-keyed-providers.ts';
 import type {
   CtripWendaoInput,
   DirectRateAwardInput,
   FlyBestHotelInput,
-  LiteApiHotelInput,
 } from './travel-keyed-providers.ts';
 
 export type TravelComparisonContext = {
@@ -625,8 +621,6 @@ const CHANNEL_ALIASES: Record<string, string> = {
   trivago: 'trivago',
   '公开住宿价渠道一': 'trivago',
   '海外公开价': 'trivago',
-  skiplagged: 'skiplagged',
-  '公开住宿价渠道二': 'skiplagged',
   mytour: 'mytour',
   '权益价渠道一': 'mytour',
   svami: 'mytour',
@@ -635,12 +629,6 @@ const CHANNEL_ALIASES: Record<string, string> = {
   flybest: 'flybest',
   '权益价渠道二': 'flybest',
   '高端权益价': 'flybest',
-  liteapi: 'liteapi',
-  '净价渠道': 'liteapi',
-  '海外优惠价': 'liteapi',
-  'liteapi/nuitee': 'liteapi',
-  nuitee: 'liteapi',
-  'nuitée': 'liteapi',
   directrate: 'directrate',
   '积分渠道': 'directrate',
   ctrip: 'ctrip',
@@ -656,6 +644,8 @@ const CHANNEL_ALIASES: Record<string, string> = {
   '活动渠道': 'viator',
 };
 
+// Legacy supplier names are neutralized in stored/streamed text; they are no
+// longer registered channels or callable adapters.
 const BRAND_PATTERNS: Array<[RegExp, string]> = [
   [/RollingGo/gi, '主渠道'],
   [/道旅/g, '主渠道'],
@@ -695,7 +685,7 @@ function desiredAvailabilityMessage(view: TravelChannelAdminView): string {
 function activePriceCapability(view: TravelChannelAdminView, kind: 'hotel' | 'flight' | 'activity'): boolean {
   if (kind === 'hotel') {
     return view.capabilities.some(capability => [
-      'hotel_rates', 'hotel_public_price', 'hotel_net_rate', 'hotel_award', 'hotel_perks', 'hotel_nl_reference',
+      'hotel_rates', 'hotel_public_price', 'hotel_award', 'hotel_perks', 'hotel_nl_reference',
     ].includes(capability));
   }
   if (kind === 'flight') return view.capabilities.includes('flight_search');
@@ -800,7 +790,7 @@ function hotelChannelRole(view: TravelChannelAdminView): HotelChannelRole | null
   if (view.isHelper || view.capabilities.includes('hotel_identity')) return 'helper';
   if (view.capabilities.includes('hotel_perks')) return 'benefits';
   if (view.capabilities.includes('hotel_award')) return 'points';
-  if (view.capabilities.some(capability => ['hotel_rates', 'hotel_public_price', 'hotel_net_rate', 'hotel_nl_reference'].includes(capability))) return 'cash';
+  if (view.capabilities.some(capability => ['hotel_rates', 'hotel_public_price', 'hotel_nl_reference'].includes(capability))) return 'cash';
   return null;
 }
 
@@ -1426,12 +1416,7 @@ export function buildInternalHotelOffer(
       hotel_name: offer.hotelName,
     };
   }
-  let internalTotal: number | undefined;
-  if (channelId === 'liteapi') {
-    internalTotal = offer.netKnown === true ? offer.netTotalPrice : undefined;
-  } else {
-    internalTotal = offer.totalPrice;
-  }
+  const internalTotal: number | undefined = offer.totalPrice;
   const views = internalTotal !== undefined && Number.isFinite(internalTotal) && internalTotal > 0
     ? stayMoneyViews(internalTotal, nights, rooms)
     : null;
@@ -1466,14 +1451,11 @@ export function buildInternalHotelOffer(
     price_note: neutralizeOfferNote(offer, label),
     ...(offer.netTotalPrice !== undefined ? { net_total: offer.netTotalPrice } : {}),
     ...(offer.netKnown !== undefined ? { net_known: offer.netKnown } : {}),
-    // LiteAPI is net-price procurement: supplier net is the cost and there is
-    // no commission rebate. Never expose commission fields for this channel,
-    // even if a future adapter payload accidentally carries them.
-    ...(channelId !== 'liteapi' && offer.commissionKnown !== undefined ? { commission_known: offer.commissionKnown } : {}),
-    ...(channelId !== 'liteapi' && offer.commissionAmount !== undefined ? { commission_amount: offer.commissionAmount } : {}),
-    ...(channelId !== 'liteapi' && offer.commissionCurrency !== undefined ? { commission_currency: offer.commissionCurrency } : {}),
-    ...(channelId !== 'liteapi' && offer.commissionRatePercent !== undefined ? { commission_rate_percent: offer.commissionRatePercent } : {}),
-    ...(channelId !== 'liteapi' && offer.commissionBasis !== undefined ? { commission_basis: offer.commissionBasis } : {}),
+    ...(offer.commissionKnown !== undefined ? { commission_known: offer.commissionKnown } : {}),
+    ...(offer.commissionAmount !== undefined ? { commission_amount: offer.commissionAmount } : {}),
+    ...(offer.commissionCurrency !== undefined ? { commission_currency: offer.commissionCurrency } : {}),
+    ...(offer.commissionRatePercent !== undefined ? { commission_rate_percent: offer.commissionRatePercent } : {}),
+    ...(offer.commissionBasis !== undefined ? { commission_basis: offer.commissionBasis } : {}),
     hotel_name: offer.hotelName,
   };
 }
@@ -1706,39 +1688,6 @@ async function runHotelAdapter(
         childAges: input.childAges,
         currency: input.currency,
       }, { fetchImpl });
-    case 'skiplagged':
-      return querySkiplaggedHotel({
-        hotelName: input.hotelName,
-        hotelNameAliases,
-        city: input.city,
-        country: input.country,
-        checkIn: input.checkIn,
-        checkOut: input.checkOut,
-        adults,
-        rooms,
-        children: input.children,
-        childAges: input.childAges,
-        currency: input.currency,
-      }, { fetchImpl });
-    case 'liteapi':
-      {
-      return queryLiteApiHotel({
-        hotelName: input.hotelName,
-        hotelNameAliases,
-        city: input.city,
-        country: input.country,
-        checkIn: input.checkIn,
-        checkOut: input.checkOut,
-        adults,
-        rooms,
-        children: input.children,
-        childAges: input.childAges,
-        currency: input.currency,
-      } satisfies LiteApiHotelInput, {
-        apiKey: String(env('LITEAPI_API_KEY') || '').trim(),
-        fetchImpl,
-      });
-      }
     case 'directrate':
       return queryDirectRateAward({
         hotelName: input.hotelName,
@@ -2701,19 +2650,6 @@ async function runFlightAdapter(
   context: TravelComparisonContext,
 ): Promise<AdapterResult<FlightItinerary>> {
   switch (view.id) {
-    case 'skiplagged':
-      return querySkiplaggedFlights({
-        origin: input.origin,
-        destination: input.destination,
-        departureDate: input.departureDate,
-        returnDate: input.returnDate,
-        adults: input.adults,
-        children: input.children,
-        infants: input.infants,
-        cabinClass: input.cabinClass,
-        currency: input.currency,
-        limit: input.limit,
-      }, { fetchImpl: context.fetchImpl });
     case 'kiwi':
       return queryKiwiFlights({
         origin: input.origin,

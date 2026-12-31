@@ -101,7 +101,6 @@ try {
     TRAVEL_PROVIDER: 'rollinggo',
     ROLLINGGO_API_KEY: 'synthetic-rollinggo-key',
     TRAVEL_SEARCH_ENABLED: 'true',
-    LITEAPI_API_KEY: 'sand_synthetic-key',
     DIRECTRATE_API_KEY: 'synthetic-direct-key',
     CTRIP_WENDAO_TOKEN: 'synthetic-ctrip-token',
   }), { authorized: { flybest: true } });
@@ -117,7 +116,7 @@ try {
   assert.equal(initial.get('rollinggo').isDefault, true);
   assert.equal(initial.get('trivago').enabled, true, 'keyless Trivago participates without an explicit row');
   assert.equal(initial.get('trivago').isDefault, true);
-  for (const id of ['liteapi', 'directrate', 'ctrip', 'flybest']) {
+  for (const id of ['directrate', 'directrate', 'ctrip', 'flybest']) {
     assert.equal(initial.get(id).enabled, false, `${id} must stay off without an admin preference`);
     assert.equal(initial.get(id).isDefault, false, `${id} must not join default comparison without an admin preference`);
   }
@@ -128,7 +127,7 @@ try {
   const firstObservation = await recordTravelChannelObservations(client, [
     { channelId: 'rollinggo', status: 'success', latencyMs: 42, checkedAt: '2026-12-31T04:00:00.000Z' },
     { channelId: 'trivago', status: 'success', latencyMs: 17, checkedAt: '2026-12-31T04:00:00.000Z' },
-    { channelId: 'liteapi', status: 'failed', latencyMs: 900, checkedAt: '2026-12-31T04:00:00.000Z', message: 'UPSTREAM_TIMEOUT' },
+    { channelId: 'directrate', status: 'failed', latencyMs: 900, checkedAt: '2026-12-31T04:00:00.000Z', message: 'UPSTREAM_TIMEOUT' },
     { channelId: 'flybest', status: 'success', latencyMs: 120, checkedAt: '2026-12-31T04:00:00.000Z' },
   ]);
   assert.equal(firstObservation, true, 'the real telemetry helper must persist on first insert');
@@ -137,14 +136,14 @@ try {
     from public.travel_channel_settings order by channel_id
   `);
   const firstRows = new Map(afterFirst.rows.map(row => [row.channel_id, row]));
-  for (const id of ['rollinggo', 'trivago', 'liteapi', 'flybest']) {
+  for (const id of ['rollinggo', 'trivago', 'directrate', 'flybest']) {
     assert.equal(firstRows.get(id).preference_configured, false, `${id}: telemetry insert must not claim an admin preference`);
     assert.equal(firstRows.get(id).enabled, false, `${id}: SQL default enabled stays false`);
     assert.equal(firstRows.get(id).is_default, false);
   }
   assert.equal(firstRows.get('rollinggo').last_query_status, 'success');
   assert.equal(firstRows.get('rollinggo').last_query_latency_ms, 42);
-  assert.equal(firstRows.get('liteapi').last_query_status, 'failed');
+  assert.equal(firstRows.get('directrate').last_query_status, 'failed');
 
   const afterFirstLoaded = await loadTravelChannelSettings(client);
   assert.equal(afterFirstLoaded.schemaReady, true);
@@ -155,7 +154,7 @@ try {
   assert.equal(afterFirstMerge.get('rollinggo').isDefault, true);
   assert.equal(afterFirstMerge.get('trivago').enabled, true, 'telemetry row must not disable Trivago');
   assert.equal(afterFirstMerge.get('trivago').isDefault, true);
-  for (const id of ['liteapi', 'flybest']) {
+  for (const id of ['directrate', 'flybest']) {
     assert.equal(afterFirstMerge.get(id).enabled, false, `${id} stays off after telemetry`);
     assert.equal(afterFirstMerge.get(id).isDefault, false);
   }
@@ -235,16 +234,16 @@ try {
 
   // An explicit admin enable of a paid channel also keeps its marker through
   // telemetry writes; it never becomes default without being asked to.
-  const validatedOn = validatePreferenceChanges([{ id: 'liteapi', enabled: true, isDefault: false }], mergeTravelChannelSettings(statuses, (await loadTravelChannelSettings(client)).rows, now));
+  const validatedOn = validatePreferenceChanges([{ id: 'directrate', enabled: true, isDefault: false }], mergeTravelChannelSettings(statuses, (await loadTravelChannelSettings(client)).rows, now));
   assert.equal(validatedOn.ok, true, 'an available paid channel may be explicitly enabled');
   if (validatedOn.ok) {
     const rows = upsertPreferenceRows((await loadTravelChannelSettings(client)).rows, validatedOn.changes, 'aaaaaaaa-0000-4000-8000-000000000001', now.toISOString());
     await client.from('travel_channel_settings').upsert(rows, { onConflict: 'channel_id' });
   }
   await recordTravelChannelObservations(client, [
-    { channelId: 'liteapi', status: 'success', latencyMs: 200, checkedAt: '2026-12-31T06:10:00.000Z' },
+    { channelId: 'directrate', status: 'success', latencyMs: 200, checkedAt: '2026-12-31T06:10:00.000Z' },
   ]);
-  const explicitOnLater = merge((await loadTravelChannelSettings(client)).rows).get('liteapi');
+  const explicitOnLater = merge((await loadTravelChannelSettings(client)).rows).get('directrate');
   assert.equal(explicitOnLater.enabled, true, 'explicit enable survives later telemetry');
   assert.equal(explicitOnLater.isDefault, false, 'explicit enable without default intent stays out of default comparison');
 
@@ -283,15 +282,15 @@ try {
 
   // Telemetry-created paid rows never become enabled/default no matter how
   // many times they are written.
-  await db.exec(`delete from public.travel_channel_settings where channel_id in ('flybest', 'liteapi');`);
+  await db.exec(`delete from public.travel_channel_settings where channel_id in ('flybest', 'directrate');`);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await recordTravelChannelObservations(client, [
       { channelId: 'flybest', status: 'success', latencyMs: 30, checkedAt: `2026-12-31T07:0${attempt}:00.000Z` },
-      { channelId: 'liteapi', status: 'success', latencyMs: 30, checkedAt: `2026-12-31T07:0${attempt}:00.000Z` },
+      { channelId: 'directrate', status: 'success', latencyMs: 30, checkedAt: `2026-12-31T07:0${attempt}:00.000Z` },
     ]);
   }
   const paidMerge = merge((await loadTravelChannelSettings(client)).rows);
-  for (const id of ['flybest', 'liteapi']) {
+  for (const id of ['flybest', 'directrate']) {
     assert.equal(paidMerge.get(id).enabled, false, `${id} must remain off after repeated telemetry-created rows`);
     assert.equal(paidMerge.get(id).isDefault, false);
   }

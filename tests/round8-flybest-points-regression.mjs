@@ -200,12 +200,12 @@ const pointsOffer = {
     ...rawA, pricePerNight: 2125, totalPrice: 4250,
   };
   const internalA = buildInternalHotelOffer(rawA, 'trivago', NIGHTS, ROOMS, '公开住宿价渠道一');
-  const internalB = buildInternalHotelOffer(rawB, 'skiplagged', NIGHTS, ROOMS, '公开住宿价渠道二');
+  const internalB = buildInternalHotelOffer(rawB, 'trivago', NIGHTS, ROOMS, '对比公开价');
   const makeRow = (id, label, offer) => ({
     row_id: `row_${id}`, channel_id: id, channel_label: label, status: 'ok', message: '',
     retrieved_at: '2027-01-01T00:00:00.000Z', offers: [offer],
   });
-  const rows = [makeRow('trivago', '公开住宿价渠道一', internalA), makeRow('skiplagged', '公开住宿价渠道二', internalB)];
+  const rows = [makeRow('trivago', '公开住宿价渠道一', internalA), makeRow('second-public', '对比公开价', internalB)];
   const options = { audience: 'internal', nights: NIGHTS, rooms: ROOMS, hotelName: 'Rosewood Guangzhou', checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, children: 0, childAges: [] };
   const strict = findComparableOfferGroups(rows, options);
   const reference = findReferenceOfferGroups(rows, options);
@@ -222,7 +222,7 @@ const pointsOffer = {
 
   const customerRows = [
     makeRow('public-a', '海外公开价', buildCustomerHotelOffer(rawA, 'trivago', NIGHTS, ROOMS)),
-    makeRow('public-b', '公开住宿价渠道二', buildCustomerHotelOffer(rawB, 'skiplagged', NIGHTS, ROOMS)),
+    makeRow('public-b', '对比公开价', buildCustomerHotelOffer(rawB, 'trivago', NIGHTS, ROOMS)),
   ];
   const customerReference = findReferenceOfferGroups(customerRows, { ...options, audience: 'customer' });
   assert.equal(customerReference.length, 1);
@@ -250,7 +250,7 @@ const pointsOffer = {
   });
   const customerRows = [
     customerRow('row_public_a', '海外公开价', rawA, 'trivago'),
-    customerRow('row_public_b', '公开住宿价渠道二', rawB, 'skiplagged'),
+    customerRow('row_public_b', '对比公开价', rawB, 'trivago'),
   ];
   assert.equal(customerRows.every(row => !('channel_id' in row)), true);
   const customerStrict = findComparableOfferGroups(customerRows, {
@@ -266,13 +266,13 @@ const pointsOffer = {
   // grouping, not an old 0/1/2-only parser.
   const internalRow = (id, label, raw) => ({
     row_id: `row_${id}`, channel_id: id, channel_label: label, status: 'ok', message: '',
-    retrieved_at: '2027-01-01T00:00:00.000Z', offers: [buildInternalHotelOffer(raw, id, NIGHTS, ROOMS, label)],
+    retrieved_at: '2027-01-01T00:00:00.000Z', offers: [buildInternalHotelOffer(raw, 'trivago', NIGHTS, ROOMS, label)],
   });
   const fourA = { ...rawA, mealPlan: 'Breakfast for 4' };
   const fourB = { ...rawB, mealPlan: 'Breakfast for 4' };
   const fourStrict = findComparableOfferGroups([
     internalRow('trivago', '公开住宿价渠道一', fourA),
-    internalRow('skiplagged', '公开住宿价渠道二', fourB),
+    internalRow('second-public', '对比公开价', fourB),
   ], {
     audience: 'internal', nights: NIGHTS, rooms: ROOMS, hotelName: 'Rosewood Guangzhou',
     checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, children: 0, childAges: [],
@@ -286,7 +286,7 @@ const pointsOffer = {
   const onRequestBody = { ...rawB, taxIncluded: null, inventoryStatus: 'unknown', inventoryRemaining: null, isOnRequest: true };
   const onRequestRef = findReferenceOfferGroups([
     internalRow('trivago', '公开住宿价渠道一', onRequestA),
-    internalRow('skiplagged', '公开住宿价渠道二', onRequestBody),
+    internalRow('second-public', '对比公开价', onRequestBody),
   ], {
     audience: 'internal', nights: NIGHTS, rooms: ROOMS, hotelName: 'Rosewood Guangzhou',
     checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, children: 0, childAges: [],
@@ -299,7 +299,7 @@ const pointsOffer = {
   const insufficientB = { ...rawB, inventoryRemaining: 0 };
   const insufficient = findReferenceOfferGroups([
     internalRow('trivago', '公开住宿价渠道一', insufficientA),
-    internalRow('skiplagged', '公开住宿价渠道二', insufficientB),
+    internalRow('second-public', '对比公开价', insufficientB),
   ], {
     audience: 'internal', nights: NIGHTS, rooms: ROOMS, hotelName: 'Rosewood Guangzhou',
     checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, children: 0, childAges: [],

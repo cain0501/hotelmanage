@@ -3,8 +3,6 @@ import { McpHttpClient } from '../supabase/functions/ai-accounting/mcp-http-clie
 import {
   findMyTourHotel,
   queryKiwiFlights,
-  querySkiplaggedFlights,
-  querySkiplaggedHotel,
   queryTrivagoHotel,
   queryViatorActivities,
 } from '../supabase/functions/ai-accounting/travel-keyless-providers.ts';
@@ -12,7 +10,6 @@ import {
   queryCtripWendao,
   queryDirectRateAward,
   queryFlyBestHotel,
-  queryLiteApiHotel,
 } from '../supabase/functions/ai-accounting/travel-keyed-providers.ts';
 import {
   findComparableOfferGroups,
@@ -92,96 +89,6 @@ function trivagoPayload(price = '¥100', options = {}) {
     }).fetchImpl,
   });
   assert.equal(notFound.status, 'not_found');
-}
-
-// ---------- Skiplagged hotel ----------
-{
-  const server = makeMcpServer({
-    url: 'https://mcp.skiplagged.com/mcp',
-    sse: true,
-    handlers: {
-      sk_hotels_search: (args) => {
-        assert.equal(args.city, 'Guangzhou');
-        assert.equal(args.sort, 'ranking');
-        assert.equal(args.limit, 100);
-        assert.equal(args.numAdults, 2);
-        return {
-          searchUrl: 'https://skiplagged.com/hotels',
-          results: [
-            { type: 'HotelCard', id: 'hotel_1', name: 'Cheap Inn', price: { amount: 10, currency: 'CNY' }, rating: { stars: 2, text: '2 stars' }, chain: 'Independent', location: 'Guangzhou', amenities: [], deepLink: 'https://skiplagged.com/hotel/1' },
-            { type: 'HotelCard', id: 'hotel_7507536', name: 'Rosewood Guangzhou', price: { amount: 121.18, currency: 'CNY', text: 'CN¥121/night', usdAmount: 18.07 }, rating: { stars: 5, text: '5 stars' }, chain: 'Rosewood', location: 'Guangzhou', amenities: ['Spa'], deepLink: 'https://skiplagged.com/hotel/7507536' },
-          ],
-          pagination: { totalAvailable: 300, currentlyShowing: 100, offset: 0, limit: 100, hasMoreResults: true },
-          pricing: { currency: 'CNY', requestedCurrency: 'CNY', rate: 6.7, approximate: true },
-        };
-      },
-      sk_hotel_details: (args) => {
-        assert.equal(args.hotelId, 7507536);
-        assert.equal(args.checkin, DATE_IN);
-        assert.equal(args.currency, 'CNY');
-        return {
-          hotelId: '7507536',
-          hotelName: 'Rosewood Guangzhou',
-          priceCurrency: 'USD',
-          rooms: [{
-            id: 'room-offer', title: 'Deluxe King Room', occupancyLimit: 2,
-            pricePerNightInDollars: 18.07, totalPriceInDollars: 36.14, taxesAndFeesInDollars: 2.18,
-            currency: 'USD', refundable: true, freeCancellation: true, bedTypes: ['King'], bookingLink: 'https://skiplagged.com/book/1',
-          }],
-        };
-      },
-    },
-  });
-  const result = await querySkiplaggedHotel({
-    hotelName: 'Rosewood Guangzhou', city: 'Guangzhou', checkIn: DATE_IN, checkOut: DATE_OUT,
-    adults: 2, rooms: 1, currency: 'CNY',
-  }, { fetchImpl: server.fetchImpl });
-  assert.equal(result.status, 'ok');
-  assert.equal(result.metadata.details_used, true);
-  assert.equal(result.offers[0].roomName, 'Deluxe King Room');
-  assert.equal(result.offers[0].currency, 'USD');
-  assert.equal(result.offers[0].pricePerNight, 18.07);
-  assert.equal(result.offers[0].refundable, true);
-  assert.equal(result.offers[0].bedType, 'King');
-  assert.equal(JSON.stringify(result).includes('bookingLink'), false, 'raw supplier links stay out of normalized offers');
-  assert.ok(server.calls.some(call => call.name === 'sk_hotel_details' && call.args.hotelId === 7507536));
-  const noCity = await querySkiplaggedHotel({ hotelName: 'Rosewood Guangzhou', checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, rooms: 1 }, { fetchImpl: server.fetchImpl });
-  assert.equal(noCity.status, 'needs_input');
-}
-
-// ---------- Skiplagged flights ----------
-{
-  const server = makeMcpServer({
-    url: 'https://mcp.skiplagged.com/mcp',
-    sse: true,
-    handlers: {
-      sk_flights_search: (args) => {
-        assert.equal(args.includeHiddenCity, false, 'hidden-city fares must be off by default');
-        assert.equal(args.includeVirtualInterlining, false);
-        assert.equal(args.currency, 'CNY');
-        return {
-          searchUrl: 'https://skiplagged.com/flights',
-          flights: [{
-            type: 'flight', id: 'f1', airlines: 'China Southern', priceBasis: 'oneway',
-            departure: { airport: 'CAN', dateTime: '2027-03-15T08:00:00' },
-            arrival: { airport: 'BKK', dateTime: '2027-03-15T10:00:00' },
-            duration: '2h 55m', layovers: 0, deepLink: 'https://skiplagged.com/flight/f1',
-            price: { amount: 680, currency: 'CNY', usdAmount: 100 }, attributes: ['standard'],
-          }],
-          pagination: { totalAvailable: 1, currentlyShowing: 1, offset: 0, limit: 10, hasMoreResults: false },
-        };
-      },
-    },
-  });
-  const result = await querySkiplaggedFlights({
-    origin: 'CAN', destination: 'BKK', departureDate: DATE_IN, adults: 1, currency: 'CNY',
-  }, { fetchImpl: server.fetchImpl });
-  assert.equal(result.status, 'ok');
-  assert.equal(result.offers[0].price, 680);
-  assert.equal(result.offers[0].origin, 'CAN');
-  assert.equal(result.offers[0].stops, 0);
-  assert.equal(result.offers[0].durationText, '2h 55m');
-  assert.equal(result.offers[0].bookingUrl, 'https://skiplagged.com/flight/f1');
 }
 
 // ---------- Kiwi ----------
@@ -286,66 +193,6 @@ function trivagoPayload(price = '¥100', options = {}) {
   assert.equal(result.offers[0].hotelCode, '324222');
   assert.equal(result.offers[0].sabreCode, 'RW 324222');
   assert.equal(result.offers[0].aid, 'AI-7QGF0X');
-}
-
-// ---------- LiteAPI ----------
-{
-  const server = makeMcpServer({
-    url: 'https://mcp.connect.nuitee.com/api/mcp',
-    requiredHeaders: { 'x-api-key': 'sand_test_key' },
-    handlers: {
-      post_hotels_rates: (args) => {
-        assert.equal(args.hotelName, 'Hotel Example');
-        assert.equal(args.cityName, 'New York');
-        assert.equal(args.checkin, DATE_IN);
-        assert.equal(args.checkout, DATE_OUT);
-        assert.equal(args.rooms, undefined);
-        assert.equal(args.occupancies.length, 2);
-        assert.equal(args.occupancies[0].children.length, 1);
-        assert.equal(args.occupancies[1].children, undefined);
-        assert.equal(args.currency, 'USD');
-        return {
-          sandbox: true,
-          data: [{
-            hotelId: 'lp1',
-            roomTypes: [{
-              offerId: 'offer-1',
-              offerRetailRate: { amount: 429.01, currency: 'USD' },
-              netTotal: { amount: 404.74, currency: 'USD' },
-              rates: [1, 2].map(occupancyNumber => ({
-                rateId: `rate-${occupancyNumber}`, occupancyNumber, name: 'Deluxe King Room', boardName: 'Breakfast Included', boardType: 'BI',
-                commission: [{ amount: 24.27, currency: 'USD' }],
-                retailRate: { total: [{ amount: 429.01, currency: 'USD' }], taxesAndFees: [{ included: true, description: 'Tax', amount: 41.09, currency: 'USD' }] },
-                cancellationPolicies: { refundableTag: 'RFN', cancelPolicyInfos: [{ cancelTime: '2027-03-14 18:00:00', amount: 429.01, currency: 'USD', type: 'amount' }] },
-              })),
-            }],
-          }],
-          hotels: [{ id: 'lp1', name: 'Hotel Example' }],
-        };
-      },
-    },
-  });
-  const result = await queryLiteApiHotel({
-    hotelName: 'Hotel Example', city: 'New York', checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, rooms: 2, children: 1, childAges: [8], currency: 'USD',
-  }, { apiKey: 'sand_test_key', fetchImpl: server.fetchImpl });
-  assert.equal(result.status, 'ok');
-  assert.equal(result.metadata.sandbox, true);
-  assert.equal(result.offers.length, 1);
-  assert.equal(result.offers[0].priceKind, 'cash');
-  assert.equal(result.offers[0].currency, 'USD');
-  assert.equal(result.offers[0].pricePerNight, 101.19, 'supplier net stay total divided by rooms and nights');
-  assert.equal(result.offers[0].totalPrice, 404.74);
-  assert.equal(result.offers[0].mealPlan, 'Breakfast Included');
-  assert.equal(result.offers[0].refundable, true);
-  assert.equal(result.offers[0].isSandbox, true);
-  assert.equal(result.offers[0].taxIncluded, true);
-  assert.match(result.offers[0].priceNote, /全程净价/);
-  assert.equal('commissionKnown' in result.offers[0], false, 'LiteAPI supplier commission fields are ignored');
-  assert.equal('commissionAmount' in result.offers[0], false);
-  assert.equal('grossTotalPrice' in result.offers[0], false);
-  assert.equal(JSON.stringify(result.offers[0]).includes('佣金'), false);
-  assert.equal(JSON.stringify(result.offers[0]).includes('commission'), false);
-  assert.equal(JSON.stringify(result).includes('sand_test_key'), false);
 }
 
 // ---------- Directrate ----------
@@ -504,7 +351,7 @@ function trivagoPayload(price = '¥100', options = {}) {
   };
   const result = await runTravelHotelComparison(baseInput, {
     env: env({}),
-    rows: [{ channel_id: 'skiplagged', preference_configured: true, enabled: false, is_default: false }],
+    rows: [],
     fetchImpl: routerFetch([trivago]),
     observe: async items => observations.push(...items),
   });
@@ -525,18 +372,20 @@ function trivagoPayload(price = '¥100', options = {}) {
   assert.doesNotMatch(JSON.stringify(result), /Trivago|Skiplagged|LiteAPI|FlyBest|Directrate|携程问道|RollingGo|道旅/, 'normal comparison results must keep upstream brands out of display text');
 
   const customer = await runTravelHotelComparison(baseInput, {
-    env: env({}), rows: [{ channel_id: 'skiplagged', preference_configured: true, enabled: false, is_default: false }], fetchImpl: routerFetch([trivago]), customerTravelView: true,
+    env: env({}), rows: [], fetchImpl: routerFetch([trivago]), customerTravelView: true,
   });
   assert.equal(customer.customer_pricing, true);
   assert.equal(customer.rows[0].offers[0].price_per_night, 100, 'Trivago customer view is zero markup');
   assert.equal(customer.rows[0].offers[0].is_customer_price, true);
   assert.equal(customer.rows[0].offers[0].price_note.includes('对客参考价'), true);
 
-  const explicitMissing = await runTravelHotelComparison({ ...baseInput, channels: ['liteapi'] }, {
-    env: env({}), fetchImpl: async () => { throw new Error('missing channels must not trigger fetch'); },
-  });
-  assert.deepEqual(explicitMissing.rows.map(row => row.channel_id), ['liteapi']);
-  assert.equal(explicitMissing.rows[0].status, 'unavailable');
+  await assert.rejects(
+    () => runTravelHotelComparison({ ...baseInput, channels: ['liteapi'] }, {
+      env: env({}), fetchImpl: async () => { throw new Error('removed channels must not trigger fetch'); },
+    }),
+    /未知渠道/,
+    'a removed channel request must fail before any supplier call',
+  );
 
   let unexpectedFetch = 0;
   const explicitOnly = await runTravelHotelComparison({ ...baseInput, channels: ['trivago'] }, {
@@ -610,21 +459,20 @@ function trivagoPayload(price = '¥100', options = {}) {
 // ---------- Channel selection policy ----------
 {
   const views = mergeTravelChannelSettings(travelChannelStatuses(env({})), [
-    { channel_id: 'skiplagged', preference_configured: true, enabled: false, is_default: false },
     { channel_id: 'directrate', preference_configured: true, enabled: true, is_default: true },
     { channel_id: 'mytour', preference_configured: true, enabled: true, is_default: true },
   ]);
   const defaults = selectChannelsForKind(views, 'hotel', undefined);
   assert.equal(defaults.mode, 'default');
   assert.deepEqual(defaults.selected.map(view => view.id), ['trivago'], 'disabled, missing-key, helper and paused channels are not defaults');
-  const retired = selectChannelsForKind(views, 'hotel', ['liteapi', 'tripdeals']);
+  const retired = selectChannelsForKind(views, 'hotel', ['liteapi', 'skiplagged', 'tripdeals']);
   assert.deepEqual(retired.selected, []);
-  const explicit = selectChannelsForKind(views, 'hotel', ['Skiplagged', 'liteapi']);
-  assert.deepEqual(retired.unknown, ['tripdeals']);
+  assert.deepEqual(retired.unknown, ['liteapi', 'skiplagged', 'tripdeals']);
+  const explicit = selectChannelsForKind(views, 'hotel', ['trivago', '公开住宿价渠道一']);
   assert.equal(explicit.mode, 'requested');
-  assert.deepEqual(explicit.selected.map(view => view.id), ['skiplagged', 'liteapi']);
-  const neutralAlias = selectChannelsForKind(views, 'hotel', ['净价渠道', '公开住宿价渠道一']);
-  assert.deepEqual(neutralAlias.selected.map(view => view.id), ['trivago', 'liteapi'], 'neutral Chinese channel labels must map to server ids for explicit selection');
+  assert.deepEqual(explicit.selected.map(view => view.id), ['trivago']);
+  const neutralAlias = selectChannelsForKind(views, 'hotel', ['公开住宿价渠道一']);
+  assert.deepEqual(neutralAlias.selected.map(view => view.id), ['trivago'], 'neutral Chinese channel labels must map to server ids for explicit selection');
   const all = selectChannelsForKind(views, 'hotel', ['all']);
   assert.equal(all.mode, 'all');
   assert.ok(all.selected.every(view => view.enabled && view.state === 'available'));
@@ -686,4 +534,4 @@ function trivagoPayload(price = '¥100', options = {}) {
   assert.equal(fetchCalls.every(init => init.redirect === 'error'), true, 'authenticated MCP clients must block redirects by default');
 }
 
-console.log('Round 7 adapters (Trivago, Skiplagged, Kiwi, Viator, MyTour, LiteAPI, Directrate, Ctrip, FlyBest), aggregation, customer pricing and channel-selection tests passed');
+console.log('Round 7 adapters (Trivago, Kiwi, Viator, MyTour, Directrate, Ctrip, FlyBest), aggregation, customer pricing and channel-selection tests passed');

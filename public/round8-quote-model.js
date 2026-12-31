@@ -23,13 +23,10 @@
   const PROGRAM_LABELS = { marriott: '万豪', ihg: 'IHG', hyatt: '凯悦', hilton: '希尔顿' };
   const ROLE_LABELS = { cash: '现金', benefits: '权益', points: '积分', helper: '辅助核实' };
   const INTERNAL_CHANNEL_DISPLAY = {
-    rollinggo: '道旅 RollingGo', trivago: 'Trivago', skiplagged: 'Skiplagged',
-    liteapi: 'LiteAPI / Nuitée', flybest: 'FlyBest', directrate: 'Directrate',
+    rollinggo: '道旅 RollingGo', trivago: 'Trivago', flybest: 'FlyBest', directrate: 'Directrate',
     ctrip: '携程问道', mytour: 'SVAMI / MyTour', kiwi: 'Kiwi', viator: 'Viator',
     '主渠道': '道旅 RollingGo', '奢隐主渠道': '道旅 RollingGo',
     '公开住宿价渠道一': 'Trivago', '海外公开价': 'Trivago',
-    '公开住宿价渠道二': 'Skiplagged',
-    '净价渠道': 'LiteAPI / Nuitée', '海外优惠价': 'LiteAPI / Nuitée',
     '权益价渠道二': 'FlyBest', '高端权益价': 'FlyBest',
     '权益价渠道一': 'SVAMI / MyTour',
     '积分渠道': 'Directrate', '独立授权渠道一': '携程问道',

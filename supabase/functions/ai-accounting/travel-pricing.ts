@@ -2,10 +2,8 @@
  * One server-side price policy for every travel surface.
  *
  * The table is authoritative for the Round 7 rework:
- * - Trivago / Skiplagged hotels, FlyBest perks, all flights: zero markup.
+ * - Trivago hotels, FlyBest perks, all flights: zero markup.
  * - RollingGo hotel: +7% on the supplier reference total.
- * - LiteAPI hotel: supplier net total (the purchase cost, no commission
- *   rebate) +7%.
  * - Viator activity: temporary +7%.
  * - Directrate / Ctrip Wendao / MyTour: never a customer quote.
  *
@@ -63,7 +61,7 @@ export function estimateFlyBestDraft(draft: Record<string, unknown>, text: strin
   return { ...draft, order:{ ...order, commission_expected:expected, commission_platform:'FlyBest' },
     notes:[...(Array.isArray(draft.notes) ? draft.notes : []), '预计佣金按税前房费 ' + base.amount + ' 元 × ' + ratePercent + '% 估算' + (fullPayment ? '（全款）' : '') + '，待核对。'] };
 }
-export type TravelCustomerPricingMode = 'same' | 'markup' | 'net_markup' | 'excluded';
+export type TravelCustomerPricingMode = 'same' | 'markup' | 'excluded';
 
 export type TravelPricingRule = {
   channelId: string;
@@ -76,13 +74,10 @@ export type TravelPricingRule = {
 const RULES: TravelPricingRule[] = [
   { channelId: 'rollinggo', kind: 'hotel', internalBasis: 'channel_reference', customerMode: 'markup', markupRate: 0.07 },
   { channelId: 'trivago', kind: 'hotel', internalBasis: 'public_price', customerMode: 'same', markupRate: 0 },
-  { channelId: 'skiplagged', kind: 'hotel', internalBasis: 'public_price', customerMode: 'same', markupRate: 0 },
   { channelId: 'flybest', kind: 'hotel', internalBasis: 'perks_rate', customerMode: 'same', markupRate: 0 },
-  { channelId: 'liteapi', kind: 'hotel', internalBasis: 'net_estimate', customerMode: 'net_markup', markupRate: 0.07 },
   { channelId: 'directrate', kind: 'hotel', internalBasis: 'points_award', customerMode: 'excluded', markupRate: 0 },
   { channelId: 'ctrip', kind: 'hotel', internalBasis: 'natural_language_reference', customerMode: 'excluded', markupRate: 0 },
   { channelId: 'mytour', kind: 'hotel', internalBasis: 'identity_only', customerMode: 'excluded', markupRate: 0 },
-  { channelId: 'skiplagged', kind: 'flight', internalBasis: 'public_price', customerMode: 'same', markupRate: 0 },
   { channelId: 'kiwi', kind: 'flight', internalBasis: 'public_price', customerMode: 'same', markupRate: 0 },
   { channelId: 'viator', kind: 'activity', internalBasis: 'public_price', customerMode: 'markup', markupRate: 0.07 },
 ];
@@ -103,12 +98,9 @@ export function travelPricingRule(channelId: string, kind: TravelChannelKind): T
  */
 export const CUSTOMER_TRAVEL_CHANNEL_LABELS: Readonly<Record<string, string>> = {
   rollinggo: '奢隐',
-  liteapi: '海外优惠价',
   trivago: '海外公开价',
   flybest: '高端权益价',
   ctrip: '携程问道',
-  // Channels not mentioned by rework 02 keep their prior neutral labels.
-  skiplagged: '公开住宿价渠道二',
   kiwi: '机票渠道',
   viator: '活动渠道',
 };
@@ -124,6 +116,8 @@ export function customerTravelChannelLabel(channelId: string, fallback?: string)
 
 const CUSTOMER_TEXT_UNSAFE = /commission|佣金|返佣|返利|返点|返现|回扣|返款|抽成|抽佣|扣佣|净价|采购价|底价|结算价|直销价|成本|利润|渠道价|代理价|同行价|批发价|内部价|供应商|内部使用|confidential|internal\s*use|supplier|net\s*rate|net\s*price|agent\s*rate|wholesale|b2b|\bcost\b|\bprofit\b|\bmargin\b|\bmarkup\b/i;
 const CUSTOMER_TEXT_PERCENT = /%|\bpercent\b/i;
+// Removed supplier names remain in this deny-list only to sanitize stored
+// legacy text; they are no longer registered travel channels.
 const CUSTOMER_TEXT_SUPPLIER_BRAND = /RollingGo|道旅|Trivago|Skiplagged|LiteAPI|Nuitée|Nuitee|FlyBest|Directrate|携程问道|Trip\.com|Expedia|Booking\.com|Agoda|Sabre|MyTour|SVAMI|Virtuoso|飞猪|去哪儿|美团|同程|艺龙|马蜂窝|驴妈妈|TripAdvisor|Priceline|Kayak|Skyscanner|Hotelscombined|Hotels\.com/i;
 
 /**
@@ -171,7 +165,7 @@ export function travelChannelInternalBasis(channelId: string, kind: TravelChanne
 /**
  * Price a hotel total for the customer view. `totalPrice` is the channel's
  * internal primary total (public total, perks room total or RollingGo total);
- * LiteAPI must supply its supplier net cost as a total and netKnown=true.
+ * Net-cost callers (legacy compatibility) must supply a total and netKnown=true.
  * Returns null when the channel is not customer-eligible or the basis is
  * incomplete — the caller must show "待核价" instead of guessing.
  */
@@ -181,11 +175,6 @@ export function customerHotelTotal(
 ): number | null {
   const rule = travelPricingRule(channelId, 'hotel');
   if (!rule || rule.customerMode === 'excluded' || !input.currency) return null;
-  if (rule.customerMode === 'net_markup') {
-    if (input.netKnown !== true) return null;
-    if (typeof input.netTotalPrice !== 'number' || !Number.isFinite(input.netTotalPrice) || input.netTotalPrice <= 0) return null;
-    return roundTravelMoney(input.netTotalPrice * (1 + rule.markupRate));
-  }
   if (typeof input.totalPrice !== 'number' || !Number.isFinite(input.totalPrice) || input.totalPrice <= 0) return null;
   if (rule.customerMode === 'same') return roundTravelMoney(input.totalPrice);
   return roundTravelMoney(input.totalPrice * (1 + rule.markupRate));

@@ -41,7 +41,6 @@ function makeEnv(overrides = {}) {
     TRAVEL_FLYBEST_CALLBACK_URL: 'https://example.supabase.test/functions/v1/travel-channel-oauth',
     TRAVEL_PROVIDER: 'rollinggo',
     ROLLINGGO_API_KEY: 'rollinggo_synthetic_key',
-    LITEAPI_API_KEY: 'sand_synthetic_liteapi_key',
     DIRECTRATE_API_KEY: 'direct_synthetic_key',
     CTRIP_WENDAO_TOKEN: 'ctrip_synthetic_token',
     ...overrides,
@@ -122,7 +121,7 @@ function makeFetchRouter(extra = {}) {
       if (tokenMode === 'error') {
         return new Response(JSON.stringify({
           error: 'invalid_grant',
-          error_description: tokenErrorBody || 'Bearer sand_synthetic_liteapi_key refresh_synthetic_token code_verifier_synthetic',
+          error_description: tokenErrorBody || 'Bearer synthetic_secret_probe refresh_synthetic_token code_verifier_synthetic',
         }), { status: 400, headers: { 'content-type': 'application/json' } });
       }
       const form = new URLSearchParams(String(init.body || ''));
@@ -168,13 +167,15 @@ async function callAdmin(backend, env, token, body, fetchImpl) {
   const fetch = makeFetchRouter();
   const adminList = await callAdmin(backend, env, 'admin-token', { action: 'list' }, fetch.fetchImpl);
   assert.equal(adminList.status, 200, 'approved admin may list channels');
-  assert.equal(adminList.json.data.channels.length, 10);
-  assert.equal(adminList.text.includes('sand_synthetic_liteapi_key'), false, 'admin list must never include credential values');
+  assert.equal(adminList.json.data.channels.length, 8);
+  assert.equal(adminList.text.includes('direct_synthetic_key'), false, 'admin list must never include credential values');
   assert.equal(adminList.text.includes('service-role-key'), false);
-  const liteapi = adminList.json.data.channels.find(channel => channel.id === 'liteapi');
-  assert.equal(liteapi.available, true, 'LiteAPI is configured but not implicitly enabled');
-  assert.equal(liteapi.enabled, false, 'paid channel without an admin preference defaults off');
-  assert.equal(liteapi.isDefault, false);
+  assert.equal(adminList.json.data.channels.some(channel => channel.id === 'liteapi'), false, 'LiteAPI/Nuitée has been removed');
+  assert.equal(adminList.json.data.channels.some(channel => channel.id === 'skiplagged'), false, 'Skiplagged has been removed');
+  const directrate = adminList.json.data.channels.find(channel => channel.id === 'directrate');
+  assert.equal(directrate.available, true, 'Directrate is configured but not implicitly enabled');
+  assert.equal(directrate.enabled, false, 'paid channel without an admin preference defaults off');
+  assert.equal(directrate.isDefault, false);
   const trial = { action:'trial', channelId:'trivago' };
   const noNetwork = async () => { throw new Error('no supplier calls expected'); };
   for (const token of ['normal-token','employee-token','pending-admin-token']) {
@@ -212,7 +213,7 @@ async function callAdmin(backend, env, token, body, fetchImpl) {
     for (const action of ['list', 'save', 'test', 'auth_start', 'auth_disconnect']) {
       const denied = await callAdmin(backend, env, token, { action, changes: [{ id: 'trivago', enabled: false, isDefault: false }] }, fetch.fetchImpl);
       assert.equal(denied.status, 403, `${label} must not access admin action ${action}`);
-      assert.equal(denied.text.includes('sand_synthetic_liteapi_key'), false);
+      assert.equal(denied.text.includes('synthetic_secret_probe'), false);
     }
   }
   const missingAuth = await callAdmin(backend, env, '', { action: 'list' }, fetch.fetchImpl);
@@ -232,15 +233,15 @@ async function callAdmin(backend, env, token, body, fetchImpl) {
 
   const adminSave = await callAdmin(backend, env, 'admin-token', {
     action: 'save',
-    changes: [{ id: 'trivago', enabled: true, isDefault: true }, { id: 'liteapi', enabled: true, isDefault: false }],
+    changes: [{ id: 'trivago', enabled: true, isDefault: true }, { id: 'directrate', enabled: true, isDefault: false }],
   }, fetch.fetchImpl);
   assert.equal(adminSave.status, 200);
   const trivagoRow = backend.table('travel_channel_settings').find(row => row.channel_id === 'trivago');
   assert.equal(trivagoRow.enabled, true);
   assert.equal(trivagoRow.is_default, true);
-  const liteapiRow = backend.table('travel_channel_settings').find(row => row.channel_id === 'liteapi');
-  assert.equal(liteapiRow.enabled, true);
-  assert.equal(liteapiRow.is_default, false);
+  const directrateRow = backend.table('travel_channel_settings').find(row => row.channel_id === 'directrate');
+  assert.equal(directrateRow.enabled, true);
+  assert.equal(directrateRow.is_default, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -263,7 +264,7 @@ async function callAdmin(backend, env, token, body, fetchImpl) {
   assert.equal(row.is_default, false, 'a connection test must not add a channel to default comparison');
   assert.equal(row.last_test_status, 'success');
   const auditText = JSON.stringify(backend.table('admin_audit_logs'));
-  for (const secret of ['sand_synthetic_liteapi_key', 'direct_synthetic_key', 'ctrip_synthetic_token', 'rollinggo_synthetic_key']) {
+  for (const secret of ['synthetic_secret_probe', 'direct_synthetic_key', 'ctrip_synthetic_token', 'rollinggo_synthetic_key']) {
     assert.equal(auditText.includes(secret), false, 'admin audit details must not contain credential values');
   }
 
@@ -439,10 +440,10 @@ async function callback(backend, env, state, code, fetchImpl) {
   const backend = makeBackend();
   const fetch = makeFetchRouter();
   const { state } = await startAuth(backend, env, 'admin-token', fetch.fetchImpl);
-  fetch.setTokenError('Bearer sand_synthetic_liteapi_key refresh_synthetic_token code_verifier_synthetic');
+  fetch.setTokenError('Bearer synthetic_secret_probe refresh_synthetic_token code_verifier_synthetic');
   const failed = await callback(backend, env, state, 'code-bad', fetch.fetchImpl);
   assert.equal(failed.status, 400);
-  for (const secret of ['sand_synthetic_liteapi_key', 'refresh_synthetic_token', 'code_verifier_synthetic', 'invalid_grant', 'Bearer']) {
+  for (const secret of ['synthetic_secret_probe', 'refresh_synthetic_token', 'code_verifier_synthetic', 'invalid_grant', 'Bearer']) {
     assert.equal(failed.text.includes(secret), false, `OAuth callback must not echo supplier error data: ${secret}`);
   }
   assert.equal(backend.table('travel_channel_oauth_tokens').length, 0, 'failed token exchange must not save a token');
@@ -450,7 +451,7 @@ async function callback(backend, env, state, code, fetchImpl) {
 
   const url = new URL('https://example.supabase.test/functions/v1/travel-channel-oauth');
   url.searchParams.set('error', 'access_denied');
-  url.searchParams.set('error_description', 'refresh_synthetic_token code_verifier_synthetic sand_synthetic_liteapi_key');
+  url.searchParams.set('error_description', 'refresh_synthetic_token code_verifier_synthetic synthetic_secret_probe');
   const denied = await handleTravelChannelOAuthCallback(new Request(url.toString(), { method: 'GET' }), {
     env: envReader(env),
     adminClient: backend.adminClient,
@@ -458,7 +459,7 @@ async function callback(backend, env, state, code, fetchImpl) {
   });
   const deniedText = await denied.text();
   assert.equal(denied.status, 400);
-  for (const secret of ['refresh_synthetic_token', 'code_verifier_synthetic', 'sand_synthetic_liteapi_key', 'access_denied']) {
+  for (const secret of ['refresh_synthetic_token', 'code_verifier_synthetic', 'synthetic_secret_probe', 'access_denied']) {
     assert.equal(deniedText.includes(secret), false, 'OAuth error callback must not reflect error_description');
   }
 }

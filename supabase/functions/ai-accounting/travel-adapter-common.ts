@@ -41,7 +41,7 @@ export type TravelOffer = {
    * Never a supplier-promised commission.
    */
   flyBestEstimateRate?: number;
-  /** Supplier-stated net cost (LiteAPI net-price procurement; no commission). */
+  /** Supplier-stated net cost (legacy net-price fields; no commission assumption). */
   netTotalPrice?: number;
   netKnown?: boolean;
   /** Safe structured perks only (never commission or cancellation text). */

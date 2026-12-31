@@ -445,7 +445,6 @@
       for(const o of offers){
         const parts=[];
         if(o.sandbox)parts.push('沙盒数据');
-        if(id==='liteapi'&&o.total==null)parts.push('未核实净价');
         if(o.summary)parts.push('返回文字摘要');
         if(o.nightly!=null)parts.push(money(o.nightly,o.currency)+'/晚');
         if(o.total!=null)parts.push((o.estimated?'估算总价 ':'总价 ')+money(o.total,o.currency));
@@ -762,7 +761,6 @@
       :`按税前房费 × ${rate}% 预估，待核税前房费`;
   }
   function commissionCell(row,offer){
-    if(row.channel_id==='liteapi')return '不适用（净价采购）';
     if(row.channel_id==='flybest'){
       if(offer.commission_known===true&&typeof offer.commission_amount==='number')return commissionMoney(offer.commission_amount,offer.commission_currency);
       if(typeof offer.commission_rate_percent==='number')return `比例 ${offer.commission_rate_percent}%`;
@@ -1005,10 +1003,10 @@
 
   const LEGACY_TRAVEL_KINDS=new Set(['hotel_reference_search','hotel_rate_plans','hotel_static_info','hotel_search_tags']);
   const CHANNEL_COMPARE_KINDS=['hotel_channel_comparison','flight_channel_comparison','activity_channel_comparison'];
-  const CUSTOMER_TRAVEL_LABELS={rollinggo:'奢隐',liteapi:'海外优惠价',trivago:'海外公开价',flybest:'高端权益价',ctrip:'携程问道'};
+  const CUSTOMER_TRAVEL_LABELS={rollinggo:'奢隐',trivago:'海外公开价',flybest:'高端权益价',ctrip:'携程问道'};
   const CUSTOMER_LEGACY_LABELS={
     '主渠道':'奢隐','奢隐主渠道':'奢隐','公开住宿价渠道一':'海外公开价','净价渠道':'海外优惠价','权益价渠道二':'高端权益价','独立授权渠道一':'携程问道',
-    'Rolling\u0047o':'奢隐','\u9053\u65c5':'奢隐','Trivago':'海外公开价','LiteAPI':'海外优惠价','Nuit\u00e9e':'海外优惠价','Nuitee':'海外优惠价','Fly\u0042est':'高端权益价','\u643a\u7a0b\u95ee\u9053':'携程问道',
+    'Rolling\u0047o':'奢隐','\u9053\u65c5':'奢隐','Trivago':'海外公开价','Fly\u0042est':'高端权益价','\u643a\u7a0b\u95ee\u9053':'携程问道',
   };
   const CUSTOMER_CARD_UNSAFE=/(commission|佣金|返佣|返利|返点|抽成|抽佣|扣佣|净价|采购价|底价|成本|利润|渠道价|代理价|同行价|批发价|内部价|供应商|内部使用|confidential|internal\s*use|supplier|net\s*rate|net\s*price|agent\s*rate|wholesale|b2b|\bcost\b|\bprofit\b|\bmargin\b|\bmarkup\b)/i;
   const CUSTOMER_CARD_BRAND=/(Rolling\u0047o|\u9053\u65c5|Trivago|Skiplagged|LiteAPI|Nuit\u00e9e|Nuitee|Fly\u0042est|Directrate|\u643a\u7a0b\u95ee\u9053|Trip\.com|Expedia|Booking\.com|Agoda|Sabre|MyTour|SVAMI|Virtuoso)/i;

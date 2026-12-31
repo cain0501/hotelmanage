@@ -28,7 +28,6 @@ export type TravelChannelCapability =
   | 'hotel_tags'
   | 'hotel_rates'
   | 'hotel_public_price'
-  | 'hotel_net_rate'
   | 'hotel_award'
   | 'hotel_perks'
   | 'hotel_identity'
@@ -39,7 +38,6 @@ export type TravelChannelCapability =
 export type TravelChannelPricingNature =
   | 'channel_reference'
   | 'public_price'
-  | 'channel_net'
   | 'points_award'
   | 'perks_rate'
   | 'identity_only'
@@ -158,28 +156,6 @@ const definitions: TravelChannelDefinition[] = [
     blockers: [],
   },
   {
-    id: 'skiplagged',
-    label: '公开住宿价渠道二',
-    serviceName: 'Skiplagged',
-    kind: 'hotel',
-    capabilities: ['hotel_public_price', 'flight_search'],
-    pricingNature: 'public_price',
-    requirement: '免 Key 的官方 MCP 接口；酒店公开价与机票低价',
-    reason: '公开住宿价与机票低价只读适配器已实现；酒店最低价必须按酒店和日期核对。',
-    envSwitch: 'TRAVEL_CHANNEL_SKIPLAGGED_ENABLED',
-    adapterImplemented: true,
-    interfaceConfirmed: true,
-    credentialKind: 'none',
-    credentialEnvNames: [],
-    docsUrl: 'https://mcp.skiplagged.com/mcp',
-    setupUrl: 'https://mcp.skiplagged.com/mcp',
-    isHelper: false,
-    defaultParticipating: true,
-    defaultEnabled: true,
-    testMayCharge: false,
-    blockers: [],
-  },
-  {
     id: 'mytour',
     label: '权益价渠道一',
     serviceName: 'SVAMI / MyTour',
@@ -222,28 +198,6 @@ const definitions: TravelChannelDefinition[] = [
     defaultEnabled: false,
     testMayCharge: false,
     blockers: ['authorization'],
-  },
-  {
-    id: 'liteapi',
-    label: '净价渠道',
-    serviceName: 'LiteAPI / Nuitée',
-    kind: 'hotel',
-    capabilities: ['hotel_net_rate', 'hotel_search'],
-    pricingNature: 'channel_net',
-    requirement: 'LiteAPI 服务端密钥 LITEAPI_API_KEY；沙盒价单独标识',
-    reason: '净价只读适配器已实现；沙盒价不承诺真实可订，需核对环境与取消条款。',
-    envSwitch: 'TRAVEL_CHANNEL_LITEAPI_ENABLED',
-    adapterImplemented: true,
-    interfaceConfirmed: true,
-    credentialKind: 'api_key',
-    credentialEnvNames: ['LITEAPI_API_KEY'],
-    docsUrl: 'https://docs.liteapi.travel/reference/mcp-for-ai-agents',
-    setupUrl: 'https://docs.liteapi.travel/reference/mcp-for-ai-agents',
-    isHelper: false,
-    defaultParticipating: false,
-    defaultEnabled: false,
-    testMayCharge: false,
-    blockers: ['credentials'],
   },
   {
     id: 'directrate',
@@ -418,7 +372,6 @@ export function travelChannelStatuses(
       reason = `${definition.reason} 已检测到开关请求，但没有服务端适配器，仍按关闭处理。`;
     }
     const ready = state === 'available';
-    const liteKey = definition.id === 'liteapi' ? String(env('LITEAPI_API_KEY') || '').trim() : '';
     return {
       id: definition.id,
       label: definition.label,
@@ -447,7 +400,7 @@ export function travelChannelStatuses(
       setupUrl: definition.setupUrl,
       isHelper: definition.isHelper,
       isDefault: ready && definition.defaultParticipating,
-      sandbox: definition.id === 'liteapi' && /^sand_/i.test(liteKey),
+      sandbox: false,
     } satisfies TravelChannelStatus;
   });
 

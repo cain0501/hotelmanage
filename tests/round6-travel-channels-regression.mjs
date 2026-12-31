@@ -31,12 +31,14 @@ assert.equal(byId.get('rollinggo').interfaceConfirmed, true);
 assert.equal(byId.get('rollinggo').credentialsConfigured, true);
 
 const ids = configured.map(channel => channel.id);
-for (const id of ['trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'kiwi', 'viator']) {
+for (const id of ['trivago', 'mytour', 'flybest', 'directrate', 'ctrip', 'kiwi', 'viator']) {
   assert.ok(ids.includes(id), `channel ${id} must be listed`);
 }
+assert.equal(byId.has('skiplagged'), false, 'Skiplagged has been removed');
+assert.equal(byId.has('liteapi'), false, 'LiteAPI/Nuitée has been removed');
 assert.equal(new Set(ids).size, ids.length, 'channel ids must be unique');
 
-for (const id of ['trivago', 'skiplagged', 'mytour', 'kiwi', 'viator']) {
+for (const id of ['trivago', 'mytour', 'kiwi', 'viator']) {
   const channel = byId.get(id);
   assert.equal(channel.state, 'available', `${id} is a keyless, implemented read-only channel`);
   assert.equal(channel.enabled, true);
@@ -48,11 +50,10 @@ for (const id of ['trivago', 'skiplagged', 'mytour', 'kiwi', 'viator']) {
 }
 assert.equal(byId.get('mytour').isHelper, true, 'MyTour only resolves hotel identity');
 assert.equal(byId.get('mytour').isDefault, false, 'a helper must not participate in price comparison');
-assert.equal(byId.get('skiplagged').capabilities.includes('flight_search'), true, 'Skiplagged covers flights as well as hotels');
 assert.equal(byId.get('kiwi').kind, 'flight');
 assert.equal(byId.get('viator').kind, 'activity');
 
-for (const id of ['liteapi', 'directrate', 'ctrip']) {
+for (const id of ['directrate', 'ctrip']) {
   const channel = byId.get(id);
   assert.equal(channel.state, 'missing_credentials');
   assert.equal(channel.enabled, false);
@@ -78,12 +79,9 @@ assert.equal(keylessDisabled.find(channel => channel.id === 'trivago').state, 'd
 assert.equal(keylessDisabled.find(channel => channel.id === 'trivago').enabled, false);
 
 const keyedConfigured = travelChannelStatuses(env({
-  LITEAPI_API_KEY: 'sand_synthetic-key',
   DIRECTRATE_API_KEY: 'synthetic-direct-key',
   CTRIP_WENDAO_TOKEN: 'synthetic-ctrip-token',
 }));
-assert.equal(keyedConfigured.find(channel => channel.id === 'liteapi').state, 'available');
-assert.equal(keyedConfigured.find(channel => channel.id === 'liteapi').sandbox, true, 'sandbox prefix must be disclosed without returning the key');
 assert.equal(keyedConfigured.find(channel => channel.id === 'directrate').state, 'available');
 assert.equal(keyedConfigured.find(channel => channel.id === 'ctrip').state, 'available');
 

@@ -3104,8 +3104,6 @@ function internalTravelChannelText(value,metadata){
     ['酒店身份渠道','SVAMI/MyTour'],
     ['海外公开价','Trivago'],
     ['高端权益价','FlyBest'],
-    ['海外优惠价','LiteAPI / Nuitée'],
-    ['另一公开价渠道','Skiplagged'],
   ]){
     if(text.includes(label))text=text.split(label).join(real);
   }

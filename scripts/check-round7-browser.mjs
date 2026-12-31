@@ -102,14 +102,6 @@ function makeChannels() {
       reason: '公开住宿价只读适配器已实现；价格可能不含税或随广告商变化，需核对页面。',
     }),
     channel({
-      id: 'skiplagged', label: '公开住宿价渠道二', serviceName: 'Skiplagged', kind: 'hotel',
-      capabilities: ['hotel_public_price', 'flight_search'], docsUrl: 'https://mcp.skiplagged.com/mcp', setupUrl: 'https://mcp.skiplagged.com/mcp',
-      connection: 'connected', lastTest: connectedTest('2026-12-31T02:51:10.000Z', 13094),
-      lastQuery: { status: 'failed', message: '该城市未匹配到目标酒店', latencyMs: 8800, checkedAt: '2026-12-31T02:54:00.000Z', successAt: '2026-12-31T02:52:10.000Z' },
-      requirement: '免 Key 的官方 MCP 接口；酒店公开价与机票低价',
-      reason: '公开住宿价与机票低价只读适配器已实现；酒店最低价必须按酒店和日期核对。',
-    }),
-    channel({
       id: 'mytour', label: '权益价渠道一', serviceName: 'SVAMI / MyTour', kind: 'hotel',
       capabilities: ['hotel_identity'], pricingNature: 'identity_only', isHelper: true, isDefault: false,
       docsUrl: 'https://mytour.travel/mcp', setupUrl: 'https://mytour.travel/mcp',
@@ -125,14 +117,6 @@ function makeChannels() {
       credentialsConfigured: false, available: false, manageable: false, connection: 'missing_authorization',
       blockers: ['adapter', 'interface', 'authorization'], reason: '权益价只读适配器已实现；尚未完成 OAuth 授权，授权前不查询权益价。',
       requirement: 'FlyBest 的 OAuth 邮箱授权；只查权益价，不在该处下单',
-    }),
-    channel({
-      id: 'liteapi', label: '净价渠道', serviceName: 'LiteAPI / Nuitée', kind: 'hotel',
-      capabilities: ['hotel_net_rate', 'hotel_search'], pricingNature: 'channel_net', credentialKind: 'api_key', credentialEnvNames: ['LITEAPI_API_KEY'],
-      docsUrl: 'https://docs.liteapi.travel/reference/mcp-for-ai-agents', setupUrl: 'https://docs.liteapi.travel/reference/mcp-for-ai-agents',
-      connection: 'configured_untested', sandbox: true,
-      requirement: 'LiteAPI 服务端密钥 LITEAPI_API_KEY；沙盒价单独标识',
-      reason: '净价只读适配器已实现；沙盒价不承诺真实可订，需核对环境与取消条款。',
     }),
     channel({
       id: 'directrate', label: '积分渠道', serviceName: 'Directrate', kind: 'hotel',
@@ -237,13 +221,6 @@ function comparisonSamples() {
         offers: [room({ meal_plan: '含早餐（广告商标注）', cancel_policy: '可免费取消（广告商标注，截止时间未返回）', price_note: '公开住宿价，房型细节未返回，税费口径需到广告商页面核对。' })],
       },
       {
-        channel_id: 'skiplagged', channel_label: '公开住宿价渠道二', status: 'not_found', message: '仅返回该城市前 100 家酒店，未匹配到目标酒店；不能据此认为该酒店没有报价', retrieved_at: '2026-12-31T02:55:22.000Z', latency_ms: 8800, offers: [],
-      },
-      {
-        channel_id: 'liteapi', channel_label: '净价渠道', status: 'ok', message: '', retrieved_at: '2026-12-31T02:55:23.000Z', latency_ms: 2100,
-        offers: [room({ price_per_night: 4999, total_price: 9998, room_name: 'Deluxe King Room', bed_type: 'King', meal_plan: 'Breakfast Included', is_sandbox: true, price_basis: 'net_estimate', net_total: 9998, net_known: true, price_note: '沙盒价格，不承诺真实可订；供应商净价，净价采购。' })],
-      },
-      {
         channel_id: 'directrate', channel_label: '积分渠道', status: 'ok', message: '', retrieved_at: '2026-12-31T02:55:24.000Z', latency_ms: 1680,
         offers: [{
           price_kind: 'points', currency: 'USD', points_per_night: 56000, points_total: 112000, cash_copay: 0, award_type: 'standard',
@@ -284,9 +261,6 @@ function comparisonSamples() {
           cabin_class: 'Economy', baggage: { personalItem: 0, cabinBag: 1, checkedBag: 0 }, price: 639, currency: 'CNY',
           trip_type: 'oneway', price_note: '公开机票现金价；行李以返回 baggage 字段为准。',
         }],
-      },
-      {
-        channel_id: 'skiplagged', channel_label: '公开住宿价渠道二', status: 'not_found', message: '该机票渠道未返回符合条件的现金机票。', retrieved_at: '2026-12-31T02:55:53.000Z', latency_ms: 9500, itineraries: [],
       },
     ],
   };
@@ -402,15 +376,15 @@ page.on('pageerror', error => pageErrors.push(String(error)));
 await page.setContent(adminHtml(), { waitUntil: 'load' });
 await page.addStyleTag({ path: cssPath });
 await page.addScriptTag({ path: jsPath });
-await page.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 10);
+await page.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 8);
 await page.evaluate(() => window.applyFeatureVisibility());
 assert.equal(await page.locator('#aiChannelPanel').isVisible(), true, 'the admin panel must be visible to an admin');
 assert.equal(await page.locator('.ai-channel-savebar').evaluate(el => getComputedStyle(el).position), 'sticky', 'the save bar must stay visible while scrolling the channel list');
-assert.equal(await page.locator('.ai-channel-card').count(), 10, 'all 10 channels must be rendered');
+assert.equal(await page.locator('.ai-channel-card').count(), 8, 'all 8 remaining channels must be rendered');
 const panelText = await page.locator('#aiChannelPanel').innerText();
 assert.match(panelText, /AI 渠道管理/);
 assert.match(panelText, /道旅 RollingGo/);
-assert.match(panelText, /LiteAPI \/ Nuitée/);
+assert.doesNotMatch(panelText, /LiteAPI \/ Nuitée|Skiplagged/);
 assert.doesNotMatch(panelText, /Trip Deals/);
 assert.match(panelText, /已连接/);
 assert.match(panelText, /缺服务端密钥|未授权|服务暂停/);
@@ -426,14 +400,14 @@ assert.equal(panelText.includes('fly_test_token'), false);
 
 const summaryText = await page.locator('#travelChannelSummary').innerText();
 assert.match(summaryText, /已连接/);
-assert.match(summaryText, /6/);
+assert.match(summaryText, /5/);
 assert.match(summaryText, /待配置 \/ 授权/);
 
 // Secret dialog shows names and paths, never values.
-await page.locator('[data-channel-action="config"][data-channel-id="liteapi"]').click();
+await page.locator('[data-channel-action="config"][data-channel-id="directrate"]').click();
 assert.equal(await page.locator('#channelSecretDialog').evaluate(element => element.open), true, 'the secret configuration dialog must open');
 const secretDialogText = await page.locator('#channelSecretDialog').innerText();
-assert.match(secretDialogText, /LITEAPI_API_KEY/);
+assert.match(secretDialogText, /DIRECTRATE_API_KEY/);
 assert.match(secretDialogText, /Supabase/);
 assert.equal(secretDialogText.includes('sand_'), false, 'no credential value may be rendered');
 await page.evaluate(() => document.getElementById('channelSecretDialog').close());
@@ -543,15 +517,12 @@ window.open=function(){return null;};
   assert.match(rendered, /奢隐 · 多源酒店参考价/);
   assert.match(rendered, /可直接比较的条件组/);
   assert.match(rendered, /组内最低 ¥5,600\/晚/);
-  assert.match(rendered, /沙盒价格，不承诺真实可订/);
   assert.match(rendered, /自然语言摘要/);
   assert.match(rendered, /预计佣金/);
   assert.match(rendered, /生成客户报价（按普通用户规则）/);
   assert.match(rendered, /data-travel-price-quote=/);
-  assert.match(rendered, /净价成本/);
-  assert.match(rendered, /不适用（净价采购）/);
-  assert.equal(rendered.includes('佣金未提供'), false, 'a LiteAPI internal card must not claim commission is unavailable');
-  assert.equal(rendered.includes('含佣总价'), false, 'a LiteAPI internal card must not show a gross-minus-commission basis');
+  assert.equal(rendered.includes('佣金未提供'), false, 'an internal card must not claim commission is unavailable');
+  assert.equal(rendered.includes('含佣总价'), false, 'an internal card must not show a gross-minus-commission basis');
   assert.equal(rendered.includes('减佣金'), false);
   assert.match(rendered, /多源机票参考价/);
   assert.match(rendered, /多源活动参考价/);
@@ -604,11 +575,9 @@ window.open=function(){return null;};
     rows: [
       legacyRow({ channel_id: 'rollinggo', channel_label: '奢隐主渠道' }),
       legacyRow({ channel_id: 'trivago', channel_label: '公开住宿价渠道一' }),
-      legacyRow({ channel_label: '净价渠道' }),
       legacyRow({ channel_label: '权益价渠道二' }),
       legacyRow({ channel_label: '独立授权渠道一' }),
       legacyRow({ channel_label: 'Trivago' }),
-      legacyRow({ channel_label: 'LiteAPI' }),
       legacyRow({
         channel_label: 'FlyBest',
         offers: [{
@@ -778,7 +747,7 @@ window.open=function(){return null;};
   await hookPage.waitForTimeout(120);
   assert.equal(apiCalls.filter(call => call.action === 'list').length, before, 'the manager must not query the API before Settings is opened');
   await hookPage.evaluate(() => window.showView('settings'));
-  await hookPage.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 10);
+  await hookPage.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 8);
   assert.equal(apiCalls.filter(call => call.action === 'list').length, before + 1, 'opening Settings as admin must trigger the channel API load');
   assert.deepEqual(errors, [], `showView hook must not throw: ${errors.join('; ')}`);
   await hookPage.close();
@@ -798,7 +767,7 @@ window.open=function(){return null;};
     currentProfile = { role: 'admin', account_status: 'approved' };
     window.applyFeatureVisibility();
   });
-  await hookPage.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 10);
+  await hookPage.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 8);
   assert.equal(apiCalls.filter(call => call.action === 'list').length, before + 1, 'admin permission becoming available while Settings is open must trigger the channel API load');
   assert.deepEqual(errors, [], `permission hook must not throw: ${errors.join('; ')}`);
   await hookPage.close();

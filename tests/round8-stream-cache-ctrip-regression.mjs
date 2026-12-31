@@ -25,27 +25,12 @@ const trivagoServer = makeMcpServer({
     },
   },
 });
-const skiplaggedServer = makeMcpServer({
-  url: 'https://mcp.skiplagged.com/mcp',
-  handlers: {
-    sk_hotels_search: async () => {
-      await sleep(50);
-      return { results: [{ id: '12345', name: 'Rosewood Guangzhou' }] };
-    },
-    sk_hotel_details: () => ({
-      hotelId: '12345', priceCurrency: 'CNY',
-      rooms: [{
-        title: 'Deluxe King Room', pricePerNightInDollars: 950, totalPriceInDollars: 1900,
-        currency: 'CNY', mealPlan: 'Breakfast for 2', freeCancellation: true, refundable: true,
-        bedTypes: ['1 King Bed'], bookingLink: 'https://www.skiplagged.com/example',
-      }],
-    }),
-  },
-});
 const flybestServer = makeMcpServer({
   url: 'https://ai.flybest.org/mcp',
   handlers: {
-    sabre_hotel_rates_coded: () => ({
+    sabre_hotel_rates_coded: async () => {
+      await sleep(50);
+      return {
       truncated: true,
       rates: [{
         room_name: 'Two Bedroom Pool Villa', rate_name: 'Member Rate',
@@ -53,13 +38,25 @@ const flybestServer = makeMcpServer({
         meal_plan: 'Breakfast for 2', refundable: true, bed_type: '2 Bedrooms',
         cancellation_policy: 'Free cancellation until 2027-03-13 18:00',
       }],
-    }),
+      };
+    },
   },
 });
-const router = routerFetch([trivagoServer, skiplaggedServer, flybestServer]);
+const router = routerFetch([trivagoServer, flybestServer]);
 const env = values => name => values[name];
 const comparisonContext = (overrides = {}) => ({
-  env: env({}), fetchImpl: router, rows: [], settingsReady: true, ...overrides,
+  env: env({ FLYBEST_ACCESS_TOKEN: 'flybest_synthetic_token' }),
+  fetchImpl: router,
+  rows: [
+    { channel_id: 'trivago', preference_configured: true, enabled: true, is_default: true },
+    { channel_id: 'flybest', preference_configured: true, enabled: true, is_default: true },
+  ],
+  settingsReady: true,
+  confirmedHotelProfiles: [{
+    hotelName: 'Rosewood Guangzhou', city: 'Guangzhou',
+    chainCode: 'MC', hotelCode: '12345', perksEligibility: 'confirmed',
+  }],
+  ...overrides,
 });
 const input = (overrides = {}) => ({
   hotelName: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
@@ -82,7 +79,7 @@ const readStreamEvents = async (stream) => {
 };
 
 // A09: real channel events arrive as each adapter settles. Trivago is fast,
-// Skiplagged is slow; the completion event is the final snapshot.
+// FlyBest is slow; the completion event is the final snapshot.
 {
   const stream = createTravelQuoteStream(input(), comparisonContext(), {
     requestId: 'stream-demo-1', conversationId: 'chat-demo', customerPricing: false,
@@ -104,14 +101,14 @@ const readStreamEvents = async (stream) => {
   assert.equal(events.at(-1).request_id, 'stream-demo-1');
   assert.deepEqual(events.map(event => event.seq), [1, 2, 3, 4, 5, 6]);
   assert.equal(events.every(event => event.customer_pricing === false), true);
-  assert.equal(events[0].plan.selected.map(item => item.channel_id).sort().join(','), 'skiplagged,trivago');
-  assert.deepEqual(events.filter(event => event.type === 'channel_started').map(event => event.channel_label).sort(), ['公开住宿价渠道一', '公开住宿价渠道二']);
+  assert.equal(events[0].plan.selected.map(item => item.channel_id).sort().join(','), 'flybest,trivago');
+  assert.deepEqual(events.filter(event => event.type === 'channel_started').map(event => event.channel_label).sort(), ['公开住宿价渠道一', '权益价渠道二']);
   const resultEvents = events.filter(event => event.type === 'channel_result');
-  assert.deepEqual(resultEvents.map(event => event.row.channel_label), ['公开住宿价渠道一', '公开住宿价渠道二'], 'fast Trivago result arrives before slow Skiplagged');
+  assert.deepEqual(resultEvents.map(event => event.row.channel_label), ['公开住宿价渠道一', '权益价渠道二'], 'fast Trivago result arrives before slow FlyBest');
   const completed = events.at(-1);
   assert.equal(completed.result.rows.length, 2);
   assert.equal(completed.result.rows.find(row => row.channel_id === 'trivago').offers[0].total_price, 2000);
-  assert.equal(completed.result.rows.find(row => row.channel_id === 'skiplagged').offers[0].total_price, 1900);
+  assert.equal(completed.result.rows.find(row => row.channel_id === 'flybest').offers[0].total_price, 5000);
   for (const event of resultEvents) {
     const finalRow = completed.result.rows.find(row => row.row_id === event.row_id);
     assert.deepEqual(event.row, finalRow, 'the streamed row is the exact final row');
@@ -174,22 +171,22 @@ const readStreamEvents = async (stream) => {
 // channel; a different scope is never shared.
 {
   trivagoServer.calls.length = 0;
-  skiplaggedServer.calls.length = 0;
+  flybestServer.calls.length = 0;
   const store = new TravelQueryCache({ ttlMs: 60_000 });
   const context = comparisonContext({ cache: { scopeId: 'cache-user-a:internal', store } });
   const first = await runTravelHotelComparison(input(), context);
   const firstTrivagoCalls = trivagoServer.calls.filter(call => call.method === 'tools/call').length;
-  const firstSkiplaggedCalls = skiplaggedServer.calls.filter(call => call.method === 'tools/call').length;
+  const firstFlyBestCalls = flybestServer.calls.filter(call => call.method === 'tools/call').length;
   assert.equal(firstTrivagoCalls, 1);
-  assert.equal(firstSkiplaggedCalls, 2, 'Skiplagged search + details');
+  assert.equal(firstFlyBestCalls, 1, 'FlyBest rates lookup');
   const firstRetrieved = first.rows.map(row => row.retrieved_at);
 
   const second = await runTravelHotelComparison(input(), context);
   assert.equal(trivagoServer.calls.filter(call => call.method === 'tools/call').length, firstTrivagoCalls, 'cache hit must not call Trivago again');
-  assert.equal(skiplaggedServer.calls.filter(call => call.method === 'tools/call').length, firstSkiplaggedCalls, 'cache hit must not call Skiplagged again');
+  assert.equal(flybestServer.calls.filter(call => call.method === 'tools/call').length, firstFlyBestCalls, 'cache hit must not call FlyBest again');
   assert.deepEqual(second.rows.map(row => row.retrieved_at), firstRetrieved, 'cache reuse keeps the actual retrieval time');
   assert.equal(second.rows.every(row => row.cache_hit === true), true);
-  assert.deepEqual(second.planning.cache.hits.sort(), ['skiplagged', 'trivago']);
+  assert.deepEqual(second.planning.cache.hits.sort(), ['flybest', 'trivago']);
   assert.deepEqual(second.planning.cache.misses, []);
 
   const refreshed = await runTravelHotelComparison(input(), {
@@ -197,8 +194,8 @@ const readStreamEvents = async (stream) => {
     cache: { ...context.cache, refreshChannels: ['trivago'] },
   });
   assert.equal(trivagoServer.calls.filter(call => call.method === 'tools/call').length, firstTrivagoCalls + 1, 'only the refreshed channel is re-queried');
-  assert.equal(skiplaggedServer.calls.filter(call => call.method === 'tools/call').length, firstSkiplaggedCalls, 'unselected channel remains cached');
-  assert.deepEqual(refreshed.planning.cache.hits, ['skiplagged']);
+  assert.equal(flybestServer.calls.filter(call => call.method === 'tools/call').length, firstFlyBestCalls, 'unselected channel remains cached');
+  assert.deepEqual(refreshed.planning.cache.hits, ['flybest']);
   assert.deepEqual(refreshed.planning.cache.misses, ['trivago']);
 
   const otherScope = await runTravelHotelComparison(input(), {
@@ -206,7 +203,7 @@ const readStreamEvents = async (stream) => {
     cache: { scopeId: 'cache-user-b:internal', store },
   });
   assert.equal(trivagoServer.calls.filter(call => call.method === 'tools/call').length, firstTrivagoCalls + 2, 'a different account scope must not reuse cached prices');
-  assert.equal(skiplaggedServer.calls.filter(call => call.method === 'tools/call').length, firstSkiplaggedCalls + 2);
+  assert.equal(flybestServer.calls.filter(call => call.method === 'tools/call').length, firstFlyBestCalls + 1);
   assert.equal(otherScope.rows.every(row => row.cache_hit === false), true);
 }
 
@@ -214,19 +211,19 @@ const readStreamEvents = async (stream) => {
 // cache entry; it may only coalesce a request that is currently in flight.
 {
   trivagoServer.calls.length = 0;
-  skiplaggedServer.calls.length = 0;
+  flybestServer.calls.length = 0;
   const store = new TravelQueryCache({ ttlMs: 60_000 });
   const context = comparisonContext({ cache: { scopeId: 'ttl-zero-user:internal', store } });
   await runTravelHotelComparison(input(), context);
   const directTrivagoCalls = trivagoServer.calls.filter(call => call.method === 'tools/call').length;
-  const directSkiplaggedCalls = skiplaggedServer.calls.filter(call => call.method === 'tools/call').length;
+  const directFlyBestCalls = flybestServer.calls.filter(call => call.method === 'tools/call').length;
 
   const modelPath = await runTravelHotelComparison(input(), {
     ...context,
     cache: { ...context.cache, ttlMs: 0 },
   });
   assert.equal(trivagoServer.calls.filter(call => call.method === 'tools/call').length, directTrivagoCalls + 1, 'ttl=0 must not reuse the direct-quote Trivago cache');
-  assert.equal(skiplaggedServer.calls.filter(call => call.method === 'tools/call').length, directSkiplaggedCalls + 2, 'ttl=0 must not reuse the direct-quote Skiplagged cache');
+  assert.equal(flybestServer.calls.filter(call => call.method === 'tools/call').length, directFlyBestCalls + 1, 'ttl=0 must not reuse the direct-quote FlyBest cache');
   assert.equal(modelPath.rows.every(row => row.cache_hit === false), true);
 
   const cacheOnly = new TravelQueryCache({ ttlMs: 60_000 });
@@ -248,7 +245,7 @@ const readStreamEvents = async (stream) => {
   const failingStore = {
     delete() {},
     async getOrLoad(key, loader) {
-      if (String(key).includes('"channel":"skiplagged"')) throw new Error('simulated channel processing failure');
+      if (String(key).includes('"channel":"flybest"')) throw new Error('simulated channel processing failure');
       return { value: await loader(), cacheHit: false, shared: false };
     },
   };
@@ -259,7 +256,7 @@ const readStreamEvents = async (stream) => {
   assert.equal(events.at(-1).type, 'query_completed', 'a channel exception must not replace the final snapshot with query_error');
   const rows = events.at(-1).result.rows;
   assert.equal(rows.length, 2);
-  const failed = rows.find(row => row.channel_id === 'skiplagged');
+  const failed = rows.find(row => row.channel_id === 'flybest');
   const ok = rows.find(row => row.channel_id === 'trivago');
   assert.equal(failed.status, 'error');
   assert.equal(failed.error_code, 'QUERY_FAILED');
@@ -272,7 +269,7 @@ const readStreamEvents = async (stream) => {
 // Concurrent identical requests share one in-flight supplier call per channel.
 {
   trivagoServer.calls.length = 0;
-  skiplaggedServer.calls.length = 0;
+  flybestServer.calls.length = 0;
   const store = new TravelQueryCache({ ttlMs: 60_000 });
   const context = comparisonContext({ cache: { scopeId: 'dedupe-user:internal', store } });
   const [first, second] = await Promise.all([
@@ -280,7 +277,7 @@ const readStreamEvents = async (stream) => {
     runTravelHotelComparison(input(), context),
   ]);
   assert.equal(trivagoServer.calls.filter(call => call.method === 'tools/call').length, 1, 'identical Trivago request is coalesced');
-  assert.equal(skiplaggedServer.calls.filter(call => call.method === 'tools/call').length, 2, 'identical Skiplagged request is coalesced');
+  assert.equal(flybestServer.calls.filter(call => call.method === 'tools/call').length, 1, 'identical FlyBest request is coalesced');
   assert.equal(first.rows.length, 2);
   assert.equal(second.rows.length, 2);
   assert.equal(first.rows.some(row => row.cache_hit === true) || second.rows.some(row => row.cache_hit === true), true);
@@ -290,7 +287,7 @@ const readStreamEvents = async (stream) => {
 // six-row cap) and surfaces a supplier-reported truncation flag to the UI.
 {
   flybestServer.calls.length = 0;
-  const flybestRows = ['rollinggo', 'trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'kiwi', 'viator']
+  const flybestRows = ['rollinggo', 'trivago', 'mytour', 'flybest', 'directrate', 'ctrip', 'kiwi', 'viator']
     .map(id => ({ channel_id: id, preference_configured: true, enabled: id === 'flybest', is_default: id === 'flybest' }));
   const result = await runTravelHotelComparison(input({ channels: ['flybest'] }), {
     env: env({ FLYBEST_ACCESS_TOKEN: 'flybest_synthetic_token' }),
@@ -330,9 +327,8 @@ const readStreamEvents = async (stream) => {
   const ctripEnv = env({
     CTRIP_WENDAO_TOKEN: 'ctrip_synthetic_token',
     TRAVEL_CHANNEL_TRIVAGO_ENABLED: 'false',
-    TRAVEL_CHANNEL_SKIPLAGGED_ENABLED: 'false',
   });
-  const ctripRows = ['rollinggo', 'trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'kiwi', 'viator']
+  const ctripRows = ['rollinggo', 'trivago', 'mytour', 'flybest', 'directrate', 'ctrip', 'kiwi', 'viator']
     .map(id => ({ channel_id: id, preference_configured: true, enabled: id === 'ctrip', is_default: id === 'ctrip' }));
   const ctripContext = customerView => ({
     env: ctripEnv, rows: ctripRows, fetchImpl: ctripFetch, settingsReady: true, ...(customerView ? { customerTravelView: true } : {}),
