@@ -234,7 +234,23 @@ const ratesText = [
 {
   const mytour = makeMcpServer({
     url: 'https://mytour.travel/mcp',
-    handlers: { find_hotel: () => ({ count: 0, candidates: [] }) },
+    handlers: {
+      find_hotel: (args) => {
+        // A Chinese+city SVAMI query can return a city-wide luxury list. The
+        // Four Seasons row shares only Guangzhou + Hotel (old score 0.85) but
+        // is not the Sheraton; it must never be accepted as the hotel code.
+        if (args.q === '广州粤海喜来登酒店, Guangzhou') {
+          return {
+            count: 2,
+            candidates: [
+              { aid: 'AI-FS', name: 'Four Seasons Hotel Guangzhou', city: 'Guangzhou', country: 'China', gds: { sabre: 'FS 050413' } },
+              { aid: 'AI-RW', name: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'China', gds: { sabre: 'RW 324222' } },
+            ],
+          };
+        }
+        return { count: 0, candidates: [] };
+      },
+    },
   });
   const flybest = makeMcpServer({
     url: 'https://ai.flybest.org/mcp',

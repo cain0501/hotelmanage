@@ -1674,7 +1674,10 @@ export async function queryFlyBestHotel(
           nameOf: item => item.name,
           cityOf: item => item.city,
           alternateQueries: aliases,
-          minimumScore: 0.85,
+          // A wrong city-mate can share "Guangzhou" and "Hotel" without the
+          // brand (for example Four Seasons for a Sheraton query) and score
+          // 0.85. FlyBest's identity lookup must require the stronger match.
+          minimumScore: 0.9,
         });
         if (decision.status === 'matched') {
           match = {
