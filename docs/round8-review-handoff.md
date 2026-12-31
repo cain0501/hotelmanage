@@ -1,14 +1,14 @@
 # 第八轮 DS 服务端复审交接
 
 更新时间：2026-12-31（Asia/Shanghai）。
-分支：`round8-pricing`（其提交已通过 `round8-integration` 合入 `main` 并推送；**2027-01-01 已部署生产 `ai-accounting` v60 并应用增量迁移**）。
+分支：`round8-pricing`（其提交已通过 `round8-integration` 合入 `main` 并推送；**2027-01-01 已部署生产 `ai-accounting`（当前 v65）与 `admin-travel-channels` v9，并应用增量迁移**）。
 
-> 集成后补充：本文件记录 `round8-pricing` 服务端交付（最后提交 `c662ed4`）。该分支已与 `round8-ui@418dabb` 合并到 `round8-integration`，并经负责人授权合入 `main` 推送前端网站；联合验证与 UI 侧协议适配见[集成交接](round8-integration-handoff.md)。本文件中的“`public/` 零改动”是本服务端分支的事实；集成分支/main 的 `public/` 包含 UI 分支改动；2027-01-01 已部署生产函数 v60 并应用增量迁移（详见集成交接第 8 节）。
+> 集成后补充：本文件记录 `round8-pricing` 服务端交付（最后提交 `c662ed4`）。该分支已与 `round8-ui@418dabb` 合并到 `round8-integration`，并经负责人授权合入 `main` 推送前端网站；联合验证与 UI 侧协议适配见[集成交接](round8-integration-handoff.md)。本文件中的“`public/` 零改动”是本服务端分支的事实；集成分支/main 的 `public/` 包含 UI 分支改动；2027-01-01 已部署生产函数并应用增量迁移；随后按真实测试反馈升级 `ai-accounting` 至 v65、`admin-travel-channels` 至 v9，启用 FlyBest/LiteAPI/Directrate，并按负责人“付费不是阻塞项、目标优先”取消内部查询的资格/代码/资料预存前置；内部 AI 摘要只使用内部报价（模型不再看到 `customer_quotes`）（详见集成交接第 8、9、10 节）。
 
 > **给下次醒来的 GPT/Codex 的快速提示**
 > 1. DS 已完成一次独立分身自审并修复确认的问题：先看[分身自审记录](round8-self-review.md)，再看本文件的验收对照和第 6 节残留限制；修复提交是 `e07b9e5`。
-> 2. 分支关系：服务端/协议改动原在 `round8-pricing`，UI 在 `round8-ui@418dabb`（已推送）；两者已合入 `round8-integration`，并由负责人授权合入 `main` + 推送前端网站。`main` 的 `public/` 包含 UI 改动；2027-01-01 已部署生产 `ai-accounting` v60 并应用迁移。生产渠道行均未保存偏好（`preference_configured=false`，生效状态按服务端默认值），酒店资格资料均 `unknown`；真实渠道/供应商联调仍待完成，视觉终审待 Codex。
-> 3. 请优先确认：① 携程客户“明确点名才调用并返回脱敏摘要”的解释；② FlyBest/Directrate 以“资格确认 + 管理员默认参与”才自动调用；③ 酒店资料新资格/代码字段改由 service-role 管理接口写入（浏览器直写会被数据库拒绝）；④ 是否需要补 SSE 断线重放/临时结果存储。
+> 2. 分支关系：服务端/协议改动原在 `round8-pricing`，UI 在 `round8-ui@418dabb`（已推送）；两者已合入 `round8-integration`，并由负责人授权合入 `main` + 推送前端网站。`main` 的 `public/` 包含 UI 改动；2027-01-01 已部署生产 `ai-accounting`（当前 v65）与 `admin-travel-channels` v9 并应用迁移。根据负责人真实测试反馈，先后修复了渠道保存栏不易发现、重复酒店资料导致匹配失败、中文酒店名无法匹配境外渠道英文名、渠道显示名不符合 MD、FlyBest 文字早餐被筛掉（含英文 “for up to two”）、内部 AI 摘要混用对客加价报价等问题；按负责人“付费不是阻塞项、实现目标优先”的指示，内部查询不再要求预存酒店资格/积分代码，Directrate 自动解析酒店代码，FlyBest 在 MyTour 缺少覆盖时回退到自己的 `sabre_hotel_search`。生产 `flybest`、`liteapi`、`directrate` 为 `preference_configured=true, enabled=true, is_default=true`；广州瑰丽权益资格 `confirmed`，其余酒店资格仍为 `unknown`，`ctrip` 未启用。**客户视图仍保留 FlyBest confirmed 门槛与 Directrate 隐藏。** 真实浏览器复测已于 2027-01-01 01:33（广州粤海喜来登）与 01:36/01:38（广州瑰丽）完成，结果见集成交接第 10.3 节；根本的“模型多轮直接调度各渠道 MCP”尚未实现，视觉终审待 Codex。
+> 3. 请优先确认：① 携程客户“明确点名才调用并返回脱敏摘要”的解释；② 内部查询不再以酒店资格/积分代码预存为前置（客户视图仍保留 FlyBest 资格确认与 Directrate 隐藏），Directrate 自动解析酒店代码会消耗 credits，是否符合产品预期；③ 酒店资料新资格/代码字段改由 service-role 管理接口写入（浏览器直写会被数据库拒绝）；④ 是否需要补 SSE 断线重放/临时结果存储；⑤ 是否进入下一阶段，把各渠道只读 MCP 工具直接开放给模型做自由多轮调度。
 > 4. 新协议要点已写入[数据协议](round8-data-protocol.md)：客户版严格 `comparable_groups` 现在可以非空；严格/参考组基于全部匹配分组计算，组内报价可能不在 `rows[].offers` 首屏 12 条内；`match_summary` 新增可选 `upstream_truncated`。
 
 ## 1. 审核范围与提交
@@ -156,7 +156,7 @@
 
 ## 7. 上线顺序与回滚建议
 
-> 2027-01-01 更新：以下第 2 步（生产迁移）和第 3 步的服务端函数部署已经执行，详见[集成交接](round8-integration-handoff.md)第 8 节；渠道开关、授权与资格资料未改。本节保留原始上线顺序和回滚说明。
+> 2027-01-01 更新：以下第 2 步（生产迁移）和第 3 步的服务端函数部署已经执行，详见[集成交接](round8-integration-handoff.md)第 8、9、10 节；当前函数为 `ai-accounting` v65 / `admin-travel-channels` v9，FlyBest/LiteAPI/Directrate 已启用并设为默认参与，广州瑰丽权益资格已确认，其他渠道开关、授权与资格资料未改。本节保留原始上线顺序和回滚说明。
 
 1. 复审 `b4547d4..HEAD`，尤其 `e07b9e5`、第 5 节旧测试调整、[分身自审记录](round8-self-review.md)与第 6 节限制。
 2. 生产先备份/确认 `public.hotel_profiles` 存在并检查现有 RLS/角色权限，再应用 `20261231120000_round8_hotel_intelligence.sql`（只增列/CHECK/触发器；建议在变更窗口执行）。新触发器会阻止账号 owner 写入资格/代码字段，需确认没有依赖旧写法的流程。
@@ -168,7 +168,7 @@
 ## 8. 复审重点问题
 
 1. 客户明确点名携程时返回脱敏自然语言摘要，是否符合第 2.1 节“用户明确指定时调用、摘要须脱敏”的口径（见第 6.3 条）。
-2. FlyBest/Directrate 现在必须“资格确认 + 管理员默认参与”才自动调用，且资格/代码字段只能 service-role 写入，是否符合产品对“运营补齐资料”和后续管理 UI 的预期。
+2. 内部查询已不再以 FlyBest/Directrate 的资格确认或预存代码为前置（Directrate 自动解析代码会消耗 credits），客户视图仍保留 FlyBest confirmed 门槛与 Directrate 隐藏；这种“内部放开、客户保留边界”的口径是否符合产品预期。
 3. `reference_groups`/严格组基于全部匹配分组计算、组内 offer 可能不在首屏 12 条内，是否满足 Codex 前端需要；`row_id`/`offer_id` 每请求随机盐是否符合消息重开/复制/导出的现有流程。
 4. 直接询价短缓存 10 分钟、模型路径 `ttl=0` 完全不读缓存，是否满足 A09/A10 与费用控制预期。
 5. SSE 尚无断线重放，是否需要在本轮补临时结果存储；若补，需要归属校验、过期清理、权限测试以及不写回内部原文。
