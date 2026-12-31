@@ -73,4 +73,15 @@ assert.equal(flagged.travel_reference.booking_disabled, true, 'the card payload 
 assert.equal(flaggedModel.travel_reference.customer_pricing, undefined, 'the model must not receive internal pricing-view markers');
 assert.equal(flaggedModel.travel_reference.booking_disabled, undefined, 'the model must not receive internal booking-view markers');
 
+const withCustomerQuotes = {
+  travel_reference: {
+    kind: 'hotel_channel_comparison',
+    rows: [{ channel_label: '奢隐主渠道', offers: [{ price_kind: 'cash', total_price: 1000 }] }],
+    customer_quotes: [{ channel_label: '奢隐', customer_total_price: 1070 }],
+  },
+};
+const modelWithoutQuotes = travelToolResultForModel(withCustomerQuotes);
+assert.equal('customer_quotes' in modelWithoutQuotes.travel_reference, false, 'internal model view must not see marked-up customer quotes');
+assert.equal(withCustomerQuotes.travel_reference.customer_quotes.length, 1, 'the original card payload keeps employee customer quotes');
+
 console.log('Travel model view regression tests passed');

@@ -3096,6 +3096,17 @@ function internalTravelChannelText(value,metadata){
     text=text.split(`（${label}）`).join('').split(`(${label})`).join('');
     if(text.includes(label))text=text.split(label).join(model.channelLabelText(label,false));
   }
+  for(const [label,real] of [
+    ['奢隐参考价','道旅 RollingGo 参考价'],
+    ['海外公开价渠道','Trivago'],
+    ['权益价渠道','FlyBest'],
+    ['海外公开价','Trivago'],
+    ['高端权益价','FlyBest'],
+    ['海外优惠价','LiteAPI / Nuitée'],
+    ['另一公开价渠道','Skiplagged'],
+  ]){
+    if(text.includes(label))text=text.split(label).join(real);
+  }
   return text;
 }
 function assistantDraftArtifact(draft,draftId){

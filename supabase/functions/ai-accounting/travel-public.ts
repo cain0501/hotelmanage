@@ -30,6 +30,11 @@ export function travelToolResultForModel(result: Record<string, unknown>): Recor
   delete copy.mini_program;
   delete copy.miniProgramInfo;
   delete copy.provider;
+  // Internal results also carry employee-facing customer_quotes. Those use
+  // customer labels and marked-up totals; the model must answer from the
+  // internal rows instead, otherwise it can mix a +7% customer price into an
+  // internal cost summary. The UI still receives the original reference.
+  delete copy.customer_quotes;
   delete copy.customer_pricing;
   delete copy.booking_disabled;
   return { ...result, travel_reference: copy };
