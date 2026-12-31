@@ -164,7 +164,7 @@ export function travelBreakfastCount(mealAmount: number | null | undefined, meal
   if (!text) return null;
   if (/无早|不含早|不含早餐|无早餐|room\s*only|no\s*meal|no\s*breakfast|breakfast\s*not\s*included/.test(text)) return 0;
   if (/4\s*(?:份|位)?\s*早餐|早餐\s*[x×*]?\s*4\s*份?|four\s*breakfasts?|4\s*breakfasts?|breakfast\s*for\s*4/.test(text)) return 4;
-  if (/双早|双人早餐|二人早餐|两份早餐|早餐\s*[x×*]?\s*2\s*份?|2\s*(?:份|位)?\s*早餐|breakfast\s*for\s*2|2\s*breakfasts?|two\s*breakfasts?/.test(text)) return 2;
+  if (/双早|双人早餐|二人早餐|两份早餐|早餐\s*[x×*]?\s*2\s*份?|2\s*(?:份|位)?\s*早餐|breakfast[^.\n]{0,40}\bfor\s+(?:up\s+to\s+)?(?:two|2)\b|(?:two|2)\s+(?:daily\s+)?breakfasts?/.test(text)) return 2;
   if (/单早|一份早餐|早餐\s*[x×*]?\s*1\s*份?|1\s*(?:份|位)?\s*早餐|breakfast\s*for\s*1|1\s*breakfast|one\s*breakfast/.test(text)) return 1;
   return null;
 }

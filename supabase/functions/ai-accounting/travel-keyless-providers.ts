@@ -202,7 +202,7 @@ export async function queryTrivagoHotel(
     for (const accommodation of accommodations) {
       const name = asString(accommodation.accommodation_name) || '';
       const score = bestHotelNameMatchScore(input.hotelName, name, input.hotelNameAliases);
-      if (score > 0 && (!selected || score > selected.score)) selected = { item: accommodation, score };
+      if (score >= 0.9 && (!selected || score > selected.score)) selected = { item: accommodation, score };
     }
     // Do not accept an unrelated single result. A single hit from a typo or
     // broad-region query is not proof that it is the requested property.
@@ -287,7 +287,7 @@ export async function querySkiplaggedHotel(
     let selected: { item: Record<string, unknown>; score: number } | null = null;
     for (const result of results) {
       const score = bestHotelNameMatchScore(input.hotelName, asString(result.name) || '', input.hotelNameAliases);
-      if (score > 0 && (!selected || score > selected.score)) selected = { item: result, score };
+      if (score >= 0.9 && (!selected || score > selected.score)) selected = { item: result, score };
     }
     if (!selected) {
       return notFoundResult('skiplagged', startedAt, `Skiplagged 仅返回该城市前 100 家酒店，未匹配到目标酒店；不能据此认为该酒店没有报价`, {

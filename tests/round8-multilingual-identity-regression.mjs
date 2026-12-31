@@ -310,6 +310,8 @@ const rosewoodExact = {
 // the meal filter; "含双人早餐" must count as two breakfasts.
 {
   assert.equal(travelBreakfastCount(undefined, '权益价摘要：含双人早餐、Wi-Fi、视房态升级'), 2);
+  assert.equal(travelBreakfastCount(undefined, 'Daily breakfast for two, space-available upgrade, free Wi-Fi'), 2);
+  assert.equal(travelBreakfastCount(undefined, "INCLUDES BREAKFAST FOR UP TO TWO REGISTERED GUESTS -COMPLIMENTARY WIFI"), 2);
   const mytour = makeMcpServer({
     url: 'https://mytour.travel/mcp',
     handlers: {
