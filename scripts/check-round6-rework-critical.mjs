@@ -470,6 +470,120 @@ export async function checkRound6ReworkCritical(page) {
   assert.match(r602ForeignDisplay.draftStatus, /币种|换算|汇率|人民币/);
   console.log('R6-02 rework: foreign-currency preview/copy/export/image keep USD and cannot create a CNY draft; profit is never mixed across currencies');
 
+  // Round 7 rework 02: FlyBest perks reach the employee customer quote, while
+  // commission grammar in room/meal/cancel/perks text never reaches preview,
+  // copy, export or the image. A locked quote keeps its server total on reopen.
+  const flyBestCustomerQuote = await page.evaluate(async () => {
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const priceInput = byId('travelQuotePrice');
+    const saved = {
+      quote: travelQuote, draft: aiDraft, status: byId('aiAccountingStatus').textContent, statusClass: byId('aiAccountingStatus').className,
+      quoteStatus: byId('travelQuoteStatus').textContent, quoteStatusClass: byId('travelQuoteStatus').className,
+      copy: copyAssistantText, createUrl: URL.createObjectURL, anchorClick: HTMLAnchorElement.prototype.click,
+      toBlob: HTMLCanvasElement.prototype.toBlob, fillText: CanvasRenderingContext2D.prototype.fillText,
+      price: priceInput.value, priceDisabled: priceInput.disabled, priceReadOnly: priceInput.readOnly,
+      currency: byId('travelQuoteCurrency').value, validUntil: byId('travelQuoteValidUntil').value, note: byId('travelQuoteNote').value,
+    };
+    const out = {};
+    const entry = {
+      rate_plan_id: 'RP-FLYBEST-PERKS', room_name: 'Deluxe Room - Commission 10%', average_price: 1500, currency: 'CNY',
+      meal_plan: 'Breakfast - Commission 10%', cancel_policy: '2027-03-14 前可免费取消；FlyBest 权益价方案',
+      is_on_request: false, price_nature: 'customer_reference', cost_basis_available: false,
+      inventory_status: 'known', inventory_remaining: 2, hotel_name: 'Rosewood Guangzhou',
+      check_in: '2027-03-15', check_out: '2027-03-17', nights: 2, rooms: 1, retrieved_at: new Date().toISOString(),
+      account_id: currentUser.id, conversation_id: assistantConversationId, scope: 'flybest-perks-quote',
+      price_locked: true, customer_total_price: 3000, customer_average_price: 1500, channel_label: '高端权益价',
+      perks: [
+        '每日早餐', 'USD 100 酒店消费额度', '佣金 300', 'FlyBest 专属礼遇',
+        '10% 返佣', 'Daily breakfast - commission', '净价权益', 'Virtuoso 礼遇',
+      ],
+    };
+    try {
+      aiDraft = null;
+      startTravelQuote(entry);
+      out.firstPrice = currentTravelQuoteView().ok ? currentTravelQuoteView().view.total : null;
+      // Reopen the same stored quote entry and reopen the preview: the price
+      // must stay the same server-locked total.
+      startTravelQuote({ ...entry });
+      const reopened = currentTravelQuoteView();
+      out.reopenedPrice = reopened.ok ? reopened.view.total : null;
+      out.reopenedPerks = reopened.ok ? reopened.view.perks : [];
+      out.reopenedRoom = reopened.ok ? reopened.view.room_name : '';
+      out.reopenedMeal = reopened.ok ? reopened.view.meal_plan : '';
+      out.reopenedCancel = reopened.ok ? reopened.view.cancel_policy : '';
+      byId('travelQuoteNote').value = '权益以酒店确认单为准';
+      syncTravelQuoteFromForm();
+      out.preview = byId('travelQuotePreview').innerText;
+      out.plain = reopened.ok ? travelQuotePlainText(reopened.view) : '';
+      const copied = [];
+      copyAssistantText = async text => { copied.push(String(text)); return true; };
+      byId('travelQuoteDialog').showModal();
+      byId('travelQuoteDialog').querySelector('[data-copy-travel-quote]').click();
+      await sleep(0);
+      out.copy = copied[0] || '';
+      let blob = null, download = '';
+      URL.createObjectURL = value => { blob = value; return 'blob:flybest-quote-test'; };
+      HTMLAnchorElement.prototype.click = function click() { download = this.download; };
+      byId('travelQuoteDialog').querySelector('[data-export-travel-quote]').click();
+      await sleep(0);
+      out.exportText = blob ? await blob.text() : '';
+      out.exportName = download;
+      const drawn = [];
+      CanvasRenderingContext2D.prototype.fillText = function fillText(text, ...rest) {
+        if (this.canvas?.width === 1240) drawn.push(String(text));
+        return saved.fillText.call(this, text, ...rest);
+      };
+      HTMLCanvasElement.prototype.toBlob = function toBlob(callback) { callback(new Blob(['synthetic-flybest-png'], { type: 'image/png' })); };
+      blob = null; download = '';
+      byId('travelQuoteDialog').querySelector('[data-download-travel-quote-image]').click();
+      await sleep(20);
+      out.imageText = drawn.join('\n');
+      out.imageName = download;
+      out.exportedAgainTotal = (() => {
+        const view = currentTravelQuoteView();
+        return view.ok ? view.view.total : null;
+      })();
+    } finally {
+      copyAssistantText = saved.copy;
+      URL.createObjectURL = saved.createUrl;
+      HTMLAnchorElement.prototype.click = saved.anchorClick;
+      HTMLCanvasElement.prototype.toBlob = saved.toBlob;
+      CanvasRenderingContext2D.prototype.fillText = saved.fillText;
+      travelQuote = saved.quote; aiDraft = saved.draft;
+      byId('aiAccountingStatus').textContent = saved.status; byId('aiAccountingStatus').className = saved.statusClass;
+      byId('travelQuoteStatus').textContent = saved.quoteStatus; byId('travelQuoteStatus').className = saved.quoteStatusClass;
+      priceInput.value = saved.price; priceInput.disabled = saved.priceDisabled; priceInput.readOnly = saved.priceReadOnly;
+      byId('travelQuoteCurrency').value = saved.currency;
+      byId('travelQuoteValidUntil').value = saved.validUntil; byId('travelQuoteNote').value = saved.note;
+      byId('travelQuoteDialog')?.close();
+      if (aiDraft) renderAiDraft(); else resetAiDraftUi();
+    }
+    return out;
+  });
+  assert.equal(flyBestCustomerQuote.firstPrice, 3000, 'the FlyBest customer quote total is the server-locked 3000');
+  assert.equal(flyBestCustomerQuote.reopenedPrice, 3000, 'reopening the same quote must not apply +7% or any other markup again');
+  assert.equal(flyBestCustomerQuote.exportedAgainTotal, 3000);
+  assert.deepEqual(flyBestCustomerQuote.reopenedPerks, ['每日早餐', 'USD 100 酒店消费额度'], 'only cleaned perks remain');
+  assert.equal(flyBestCustomerQuote.reopenedRoom, '房型信息待核实');
+  assert.equal(flyBestCustomerQuote.reopenedMeal, '餐食以确认单为准');
+  assert.equal(flyBestCustomerQuote.reopenedCancel, '取消条款以确认单为准');
+  for (const [label, text] of [
+    ['preview', flyBestCustomerQuote.preview], ['plain text', flyBestCustomerQuote.plain],
+    ['copy', flyBestCustomerQuote.copy], ['export', flyBestCustomerQuote.exportText], ['image', flyBestCustomerQuote.imageText],
+  ]) {
+    assert.match(text, /权益/, `FlyBest ${label} must include a perks line`);
+    assert.match(text, /USD 100 酒店消费额度/, `FlyBest ${label} must preserve the cleaned USD 100 hotel credit`);
+    assert.match(text, /每日早餐/, `FlyBest ${label} must preserve the cleaned breakfast perk`);
+    assert.match(text, /¥3,000/, `FlyBest ${label} must keep the 3000 customer total`);
+    assert.match(text, /房型信息待核实/, `FlyBest ${label} must use the safe room placeholder`);
+    for (const forbidden of ['佣金', 'commission', '10%', '返佣', '净价', '成本', '供应商', 'FlyBest', 'Virtuoso', 'Deluxe Room']) {
+      assert.equal(text.includes(forbidden), false, `FlyBest ${label} must not expose ${forbidden}`);
+    }
+  }
+  assert.match(flyBestCustomerQuote.exportName, /^customer-quote-\d{8}\.txt$/);
+  assert.match(flyBestCustomerQuote.imageName, /^customer-quote-\d{8}\.png$/);
+  console.log('Round 7 rework 02 browser: FlyBest customer quote preview/copy/export/image keep the cleaned USD 100 perk and 3000 total, hide commission/supplier text, and reopening does not markup twice');
+
   const r6a = await page.evaluate(async ({ customerResult, rawResult, rawMultiResult, legacyResult }) => {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const saved = {

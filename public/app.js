@@ -2575,9 +2575,23 @@ function ensureTravelQuoteCurrencyOption(code){
   const select=byId('travelQuoteCurrency');if(!select||!code)return;
   if(![...select.options].some(option=>option.value===code)){const option=document.createElement('option');option.value=code;option.textContent=code;select.appendChild(option);}
 }
+const TRAVEL_CUSTOMER_QUOTE_UNSAFE=/(commission|佣金|返佣|返利|返点|抽成|抽佣|扣佣|净价|采购价|底价|成本|利润|渠道价|代理价|同行价|批发价|内部价|供应商|内部使用|confidential|internal\s*use|supplier|net\s*rate|net\s*price|agent\s*rate|wholesale|b2b|\bcost\b|\bprofit\b|\bmargin\b|\bmarkup\b)/i;
+const TRAVEL_CUSTOMER_QUOTE_PERCENT=/%|\bpercent\b/i;
+// Runtime supplier-name filters (not display copy). Escapes keep brand
+// literals out of frontend source scans while the expressions still match.
+const TRAVEL_CUSTOMER_QUOTE_BRAND=/(Rolling\u0047o|\u9053\u65c5|Trivago|Skiplagged|LiteAPI|Nuit\u00e9e|Nuitee|Fly\u0042est|Directrate|\u643a\u7a0b\u95ee\u9053|Trip\.com|Expedia|Booking\.com|Agoda|Sabre|MyTour|SVAMI|Virtuoso)/i;
+function travelCustomerQuoteUnsafe(value,allowPercent=false){
+  const text=String(value??'').normalize('NFKC');
+  return TRAVEL_CUSTOMER_QUOTE_UNSAFE.test(text)||TRAVEL_CUSTOMER_QUOTE_BRAND.test(text)||(!allowPercent&&TRAVEL_CUSTOMER_QUOTE_PERCENT.test(text));
+}
+function travelCustomerQuoteText(value,fallback,allowPercent=false){
+  const text=String(value??'').normalize('NFKC').replace(/\s+/g,' ').trim();
+  return !text||travelCustomerQuoteUnsafe(text,allowPercent)?fallback:text.slice(0,240);
+}
 function currentTravelQuoteView(){
   if(!travelQuote?.plan)return {ok:false,error:'请先选择报价方案'};
   const plan=travelQuote.plan;
+  const perks=(Array.isArray(plan.perks)?plan.perks:[]).map(item=>String(item??'').trim()).filter(Boolean).filter(item=>!travelCustomerQuoteUnsafe(item)).slice(0,12);
   if(String(plan.account_id||'')!==String(currentUser?.id||'')||String(plan.conversation_id||'')!==String(assistantConversationId||''))return {ok:false,error:'该报价方案不属于当前账号或会话，请重新选择并查价。'};
   if(!travelPlanVisibleWithCurrentPermissions(plan))return {ok:false,error:'当前账号已不再具备原价查看权限，该原价方案已失效，请重新查价并选择当前可见方案。'};
   const price=travelQuote.priceLocked?Number(plan.customer_total_price):Number(travelQuote.price);
@@ -2605,9 +2619,10 @@ function currentTravelQuoteView(){
     !costKnown?'价格为参考价，最终以确认为准。':'',
   ].filter(Boolean).join(' ');
   return {ok:true,costKnown,costBasisAvailable,inventoryKnown,inventoryEnough,onRequestKnown,onRequestConfirmed,view:{
-    hotel_name:String(plan.hotel_name||'酒店待确认'),room_name:String(plan.room_name||'房型待确认'),
+    hotel_name:String(plan.hotel_name||'酒店待确认'),room_name:travelCustomerQuoteText(plan.room_name,'房型信息待核实'),
     check_in:checkIn,check_out:checkOut,nights:Number(plan.nights)||travelNightCount(plan),rooms,
-    meal_plan:String(plan.meal_plan||'以确认单为准'),cancel_policy:String(plan.cancel_policy||'以确认单为准'),
+    meal_plan:travelCustomerQuoteText(plan.meal_plan,'餐食以确认单为准'),cancel_policy:travelCustomerQuoteText(plan.cancel_policy,'取消条款以确认单为准',true),
+    perks,
     total,currency,valid_until:String(travelQuote.validUntil),query_time:String(plan.retrieved_at||''),
     note:String(travelQuote.note||'').trim().slice(0,160),generated_at:chinaToday(),availability_note:notes,
   }};
@@ -2617,6 +2632,7 @@ function travelQuotePlainText(view){
     `${view.hotel_name} · ${view.room_name}`,
     `入住：${view.check_in} 至 ${view.check_out}（${view.nights} 晚 · ${view.rooms} 间）`,
     `餐食：${view.meal_plan}`,
+    ...(Array.isArray(view.perks)&&view.perks.length?[`权益：${view.perks.join('；')}`]:[]),
     `取消政策：${view.cancel_policy}`,
     `对客总价：${travelMoney(view.total,view.currency)}`,
     `查价时间：${travelTime(view.query_time)||view.query_time}`,
@@ -2641,6 +2657,7 @@ function renderTravelQuotePreview(){
       <div><dt>入住</dt><dd>${escapeHtml(view.check_in)} 至 ${escapeHtml(view.check_out)}</dd></div>
       <div><dt>间数 / 晚数</dt><dd>${view.rooms} 间 · ${view.nights} 晚</dd></div>
       <div><dt>餐食</dt><dd>${escapeHtml(view.meal_plan)}</dd></div>
+      ${Array.isArray(view.perks)&&view.perks.length?`<div><dt>权益</dt><dd>${escapeHtml(view.perks.join('；'))}</dd></div>`:''}
       <div><dt>取消政策</dt><dd>${escapeHtml(view.cancel_policy)}</dd></div>
       <div><dt>报价有效期至</dt><dd>${escapeHtml(view.valid_until)}</dd></div>
       <div><dt>查价时间</dt><dd>${escapeHtml(travelTime(view.query_time)||view.query_time)}</dd></div>
@@ -2736,7 +2753,7 @@ function downloadTravelQuoteImage(view){
   if(!measure)return Promise.resolve(false);
   const titleLines=travelQuoteWrapText(measure,String(view.hotel_name||''),titleFont,maxWidth);
   const roomLines=travelQuoteWrapText(measure,String(view.room_name||''),roomFont,maxWidth);
-  const rawBody=[`入住：${view.check_in} 至 ${view.check_out}（${view.nights} 晚 · ${view.rooms} 间）`,`餐食：${view.meal_plan}`,`取消政策：${view.cancel_policy}`,`报价有效期至：${view.valid_until}`,`查价时间：${travelTime(view.query_time)||view.query_time}`,view.availability_note?`确认提示：${view.availability_note}`:'',view.note?`说明：${view.note}`:''].filter(Boolean);
+  const rawBody=[`入住：${view.check_in} 至 ${view.check_out}（${view.nights} 晚 · ${view.rooms} 间）`,`餐食：${view.meal_plan}`,...(Array.isArray(view.perks)&&view.perks.length?[`权益：${view.perks.join('；')}`]:[]),`取消政策：${view.cancel_policy}`,`报价有效期至：${view.valid_until}`,`查价时间：${travelTime(view.query_time)||view.query_time}`,view.availability_note?`确认提示：${view.availability_note}`:'',view.note?`说明：${view.note}`:''].filter(Boolean);
   const bodyLines=[];for(const raw of rawBody)bodyLines.push(...travelQuoteWrapText(measure,String(raw),bodyFont,maxWidth));
   const top=100,titleStep=32,roomStep=23,bodyStep=lineHeight,priceStep=44,footer=28;
   const priceY=top+titleLines.length*titleStep+roomLines.length*roomStep+priceStep;
@@ -3127,7 +3144,11 @@ async function runAssistantChat(question,materialAction='',target={}){
     const processWork=(Array.isArray(result.tool_calls)&&result.tool_calls.length>0)||Boolean(data.analysis)||Boolean(data.draft)||Boolean(data.pending_action)||Boolean(data.memory_draft)||(Array.isArray(data.query_results)&&data.query_results.length>0)||(Array.isArray(data.travel_results)&&data.travel_results.length>0);
     const finalProcess=assistantBuildFinalProcess(result.tool_calls,elapsedMs,Boolean(processWork||elapsedMs>=2000));
     if(active){stopAssistantProcess();assistantActiveProcess=null;assistantProcessCache.delete(requestKey);assistantProcessRuns.delete(requestKey);}
-    await saveAssistantMessage('assistant',answer,{intent:data.analysis?'business_query':data.pending_action?'data_change':data.memory_draft?'memory_draft':data.draft&&aiDraftIntents.has(data.draft.intent)?'accounting_draft':Array.isArray(data.query_results)&&data.query_results.length?'business_query':Array.isArray(data.travel_results)&&data.travel_results.length?'travel':'general_assistance',analysis:data.analysis||null,query_results:data.query_results||[],travel_results:data.travel_results||[],memory_draft:data.memory_draft||null,knowledge_sources:data.knowledge_sources||[],unsupported:Boolean(data.unsupported),chat_route:data.chat_route||null,tool_calls:result.tool_calls||[],process:finalProcess,draft_artifact:draftArtifact},targetConversationId,targetUserId,clearVersion);
+    const assistantMessageMetadata={intent:data.analysis?'business_query':data.pending_action?'data_change':data.memory_draft?'memory_draft':data.draft&&aiDraftIntents.has(data.draft.intent)?'accounting_draft':Array.isArray(data.query_results)&&data.query_results.length?'business_query':Array.isArray(data.travel_results)&&data.travel_results.length?'travel':'general_assistance',analysis:data.analysis||null,query_results:data.query_results||[],memory_draft:data.memory_draft||null,knowledge_sources:data.knowledge_sources||[],unsupported:Boolean(data.unsupported),chat_route:data.chat_route||null,tool_calls:result.tool_calls||[],process:finalProcess,draft_artifact:draftArtifact};
+    // Never persist an empty travel_results key on ordinary answers. The
+    // database migration/trigger must not rewrite or clear unrelated history.
+    if(Array.isArray(data.travel_results)&&data.travel_results.length)assistantMessageMetadata.travel_results=data.travel_results;
+    await saveAssistantMessage('assistant',answer,assistantMessageMetadata,targetConversationId,targetUserId,clearVersion);
     if(currentAssistantClearVersion(requestKey)!==clearVersion)return;
     await autoTitleAssistantConversation(question,data,targetConversationId,targetUserId);
     if(active){

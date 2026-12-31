@@ -45,6 +45,8 @@ export type TravelOffer = {
   taxIncluded?: boolean | null;
   roomName?: string;
   roomNameEn?: string;
+  /** Internal-only rate-plan name; never copied into customer-facing text. */
+  ratePlanName?: string;
   bedType?: string;
   mealPlan?: string;
   cancellationPolicy?: string;

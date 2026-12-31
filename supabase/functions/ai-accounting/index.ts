@@ -23,7 +23,7 @@ import type {
   HotelComparisonRequest,
 } from './travel-comparison.ts';
 import type { TravelComparisonContext } from './travel-comparison.ts';
-import { customerHotelTotal, roundTravelMoney, travelChannelCustomerEligible } from './travel-pricing.ts';
+import { customerHotelTotal, customerTravelChannelLabel, roundTravelMoney, travelChannelCustomerEligible } from './travel-pricing.ts';
 import { verifyBusinessContext } from './business-context.ts';
 import { rejectedBusinessContextBlocksToolCall } from './business-context-guard.ts';
 import { summarizeTravelRates } from './travel-rate-summary.ts';
@@ -118,7 +118,7 @@ const travelComparisonCustomerBaseRules = travelChannelQueryEnabled
     '先核对再比较：只有 comparable_groups 中房型名称、床型、早餐份数、取消条件、税费口径、权益和币种完全一致的报价组才可直接说最低。其它渠道只能并列展示各自条件和价格，不得宣称全网最低、比别家便宜或节省金额；不得推测或解释任何未展示的价格构成。',
     '每个返回行都要保留并如实说明：查不到、缺输入或当前不可用时不要补造价格，不能拿别的酒店、日期或人数代替。库存未确认或需人工确认时必须明确标注；只读参考价不是锁定价。',
     '日期和入住人数必须使用用户明确给出的条件，不要自行改日期或人数；酒店名不确定时不要编造酒店代码。',
-    '回答保持简洁：优先给条件对齐后的简短结论和需要补充的信息，不要逐项复述所有卡片，不要输出原始 URL、域名、Markdown 链接、内部渠道 id、工具名、执行过程或密钥。只使用返回结果中的中性渠道名称。旅行报价查询结果不是订单，也不能用于经营统计。',
+    '回答保持简洁：优先给条件对齐后的简短结论和需要补充的信息，不要逐项复述所有卡片，不要输出原始 URL、域名、Markdown 链接、内部渠道 id、工具名、执行过程或密钥。只使用返回结果中的对客渠道名称，不补充供应商英文名、内部渠道编号或括号说明。旅行报价查询结果不是订单，也不能用于经营统计。',
   ]
   : [];
 
@@ -1570,7 +1570,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
           ? '以上为对客参考价，不是锁定价；请直接引用，不要自行加价、减价、换算或反推原始供货价；最终以奢隐确认为准。不得写入订单、GMV、成本或收款。'
           : '以上为当前账号可见的奢隐实时搜索参考价，不是锁定价；请直接引用，不要自行加价、减价或换算；最终以官方锁价为准。不得写入订单、GMV、成本或收款。',
         channel_id: customerTravelView ? undefined : result.provider,
-        channel_label: '奢隐主渠道',
+        channel_label: customerTravelView ? (customerTravelChannelLabel('rollinggo', '奢隐主渠道') || '奢隐') : '奢隐主渠道',
       },
     };
   }
@@ -1687,7 +1687,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
           ? 'average_price 是对客每间夜参考均价，customer_total_price 是对客全程总价；两者有尾差时以总价为准。不是锁定价，最终以奢隐确认为准。不得写入订单、GMV、成本或收款，也不能反推原始供货价。is_on_request 缺失表示需人工确认状态未知；inventory_status 缺失/unknown 表示库存未确认。'
           : 'average_price 是当前账号可见的每间夜含税参考均价参考值，不是锁定价、最终总价或当然的渠道成本。只有 price_nature=channel_cost_reference 且 cost_basis_available=true 时，才可作为成本待核参考；customer_reference 不得写入订单成本，也不能除以加价比例反推。customer_total_price/customer_average_price 是服务端按渠道规则生成的对客报价，生成客户报价时必须使用，不得用原价方案手工改写。is_on_request 缺失表示需人工确认状态未知，不能当作 false；inventory_status 缺失/unknown 表示库存未确认，inventory_status=known 且 inventory_remaining 明确时才可判断剩余库存。所有参考价均不得直接写入订单、GMV、成本或收款。',
         channel_id: customerTravelView ? undefined : result.provider,
-        channel_label: '奢隐主渠道',
+        channel_label: customerTravelView ? (customerTravelChannelLabel('rollinggo', '奢隐主渠道') || '奢隐') : '奢隐主渠道',
       },
     };
   }
@@ -2038,7 +2038,9 @@ async function resolveTravelAvailability(
   try {
     const runtime = await loadTravelComparisonRuntime(adminClient, undefined, { userId });
     if (!runtime.settingsReady) return { ...empty, runtime };
-    const statuses = travelChannelStatuses();
+    const statuses = travelChannelStatuses(undefined, {
+      authorized: runtime.flybestToken ? { flybest: true } : undefined,
+    });
     const views = mergeTravelChannelSettings(
       statuses,
       runtime.rows,
@@ -2075,6 +2077,90 @@ function travelToolAvailable(name: string, availability: TravelAvailability): bo
   if (name === 'search_travel_flights') return availability.flightComparisonAvailable;
   if (name === 'search_travel_activities') return availability.activityComparisonAvailable;
   return true;
+}
+
+/**
+ * Customer tool schemas must not carry internal channel ids or supplier
+ * mapping notes to the model. Server-side aliases still accept public names.
+ */
+function customerTravelToolDefinition(tool: any): any {
+  const name = String(tool?.function?.name || '');
+  if (!['compare_travel_hotels', 'search_travel_flights', 'search_travel_activities'].includes(name)) return tool;
+  const copy = JSON.parse(JSON.stringify(tool));
+  const fn = copy.function;
+  const properties = fn.parameters?.properties || {};
+  if (name === 'compare_travel_hotels') {
+    fn.description = '按具体酒店和入住日期做多源只读比价。默认查询当前可用的对客渠道；用户明确点名渠道时 channels 只能包含用户点名的那几个对客渠道或 ["all"]，普通默认比价不要传 channels。结果只包含对客字段，不包含预订链接、内部渠道或采购信息；只有条件完全一致的 comparable_groups 才能说最低。不得锁价、预订或付款。';
+    properties.channels = {
+      type: 'array',
+      items: { type: 'string' },
+      description: '仅当用户明确点名渠道时传入用户使用的对客渠道名称（如 奢隐、海外公开价、海外优惠价、高端权益价、公开住宿价渠道二）或 ["all"]；普通默认比价不要传 channels。不要使用内部渠道 ID。',
+    };
+    delete properties.directrate_chain;
+    delete properties.directrate_hotel_code;
+    if (properties.city && properties.city.description) {
+      properties.city.description = '城市名；公开价渠道需要城市，请尽量提供英文城市名（如 Guangzhou、Shanghai、New York）';
+    }
+  } else if (name === 'search_travel_flights') {
+    fn.description = '查询指定航线和日期的只读机票现金价。仅在用户明确问机票、航班或航线价格时调用。每个可用对客渠道保留一行，查不到时如实说明，不补造价格。不同航司、时刻、行李和退改条件不能只按最低价当同条件比较。不得占座、出票或支付。';
+    properties.channels = {
+      type: 'array',
+      items: { type: 'string' },
+      description: '仅当用户明确点名机票渠道时传入用户使用的对客渠道名称或 ["all"]；默认使用当前可用的对客机票渠道。不要使用内部渠道 ID。',
+    };
+  } else if (name === 'search_travel_activities') {
+    fn.description = '查询指定目的地和日期范围的只读玩乐体验起价。仅在用户明确询问活动、门票、一日游、演出或当地体验时调用。结果不预订、不占位；不同活动的起价不能直接当作同条件比较。';
+    properties.channels = {
+      type: 'array',
+      items: { type: 'string' },
+      description: '仅当用户明确点名活动渠道时传入用户使用的对客渠道名称或 ["all"]；默认使用当前可用的对客活动渠道。不要使用内部渠道 ID。',
+    };
+  }
+  return copy;
+}
+
+/**
+ * Customer-visible responses and persisted tool-call arguments must never
+ * echo internal channel ids (for example a model hallucinating a Directrate
+ * request or a legacy internal label). The actual execution still uses the
+ * raw arguments above; only the echoed/persisted copy is normalised.
+ */
+const CUSTOMER_TRAVEL_REQUEST_LABELS: Record<string, string> = {
+  rollinggo: '奢隐', dida: '奢隐', '\u9053\u65c5': '奢隐', '主渠道': '奢隐', '奢隐主渠道': '奢隐', 'rollinggo\u9053\u65c5': '奢隐', '奢隐': '奢隐',
+  trivago: '海外公开价', '公开住宿价渠道一': '海外公开价', '海外公开价': '海外公开价',
+  skiplagged: '公开住宿价渠道二', '公开住宿价渠道二': '公开住宿价渠道二',
+  liteapi: '海外优惠价', '净价渠道': '海外优惠价', 'liteapi/nuitee': '海外优惠价', nuitee: '海外优惠价', 'nuitée': '海外优惠价', '海外优惠价': '海外优惠价',
+  flybest: '高端权益价', '权益价渠道二': '高端权益价', '高端权益价': '高端权益价',
+  ctrip: '携程问道', '独立授权渠道一': '携程问道', wendao: '携程问道', 'ctrip-wendao': '携程问道', '携程': '携程问道', '携程问道': '携程问道', '问道': '携程问道',
+  kiwi: '机票渠道', '机票渠道': '机票渠道',
+  viator: '活动渠道', '活动渠道': '活动渠道',
+};
+const CUSTOMER_HIDDEN_TRAVEL_CHANNEL_VALUES = new Set([
+  'directrate', '积分渠道', 'mytour', 'svami', '权益价渠道一', 'mytour/svami', 'svami/mytour',
+  'tripdeals', 'trip-deals', 'trip', 'trip deals', '独立授权渠道二',
+]);
+function customerTravelToolArguments(toolName: string, args: Record<string, unknown>): Record<string, unknown> {
+  if (!['compare_travel_hotels', 'search_travel_flights', 'search_travel_activities'].includes(toolName)) return args;
+  const copy = { ...args };
+  delete copy.directrate_chain;
+  delete copy.directrate_hotel_code;
+  if (Array.isArray(copy.channels)) {
+    const labels: string[] = [];
+    for (const value of copy.channels) {
+      const raw = String(value ?? '').trim();
+      const normalized = raw.toLowerCase();
+      if (!raw) continue;
+      if (normalized === 'all' || normalized === '全部') {
+        if (!labels.includes('all')) labels.push('all');
+        continue;
+      }
+      if (CUSTOMER_HIDDEN_TRAVEL_CHANNEL_VALUES.has(normalized)) continue;
+      const label = CUSTOMER_TRAVEL_REQUEST_LABELS[normalized] || raw;
+      if (!labels.includes(label)) labels.push(label);
+    }
+    copy.channels = labels;
+  }
+  return copy;
 }
 
 Deno.serve(async (request) => {
@@ -2201,7 +2287,9 @@ Deno.serve(async (request) => {
         }
       }
       const routeToolNames = new Set(route.toolNames);
-      const selectedTools = availableChatTools.filter((tool) => routeToolNames.has(String(tool.function?.name || '')));
+      const selectedTools = availableChatTools
+        .filter((tool) => routeToolNames.has(String(tool.function?.name || '')))
+        .map((tool) => customerTravelView ? customerTravelToolDefinition(tool) : tool);
       const routeRules = [
         routeToolNames.has('draft_data_change') ? chatToolRoutingRule : '',
         routeToolNames.has('draft_data_change') ? channelRoutingRule : '',
@@ -2354,7 +2442,24 @@ Deno.serve(async (request) => {
             : { status: 'completed', current_step: 'completed', completed_at: new Date().toISOString() });
           return json({ data: { ...finalData, analysis, draft, memory_draft: memoryDraft, pending_action: pendingAction, query_results: visibleQueryResults, travel_results: travelResults, conversation_summary: conversationSummary, chat_route: { intents: route.intents, tools: route.toolNames } }, model, mode, tool_calls: toolCalls });
         }
-        chatMessages.push({ role: 'assistant', content: message.content || null, tool_calls: message.tool_calls });
+        // For ordinary users, the assistant's own tool-call echo must not
+        // relay internal channel ids back into the next model turn either.
+        const assistantToolCallsForHistory = customerTravelView && Array.isArray(message.tool_calls)
+          ? message.tool_calls.map((call: any) => {
+              const callName = String(call?.function?.name || '');
+              if (!ALL_TRAVEL_TOOL_NAMES.has(callName)) return call;
+              try {
+                const parsedArgs = JSON.parse(call?.function?.arguments || '{}');
+                return {
+                  ...call,
+                  function: { ...call.function, arguments: JSON.stringify(customerTravelToolArguments(callName, parsedArgs)) },
+                };
+              } catch {
+                return call;
+              }
+            })
+          : message.tool_calls;
+        chatMessages.push({ role: 'assistant', content: message.content || null, tool_calls: assistantToolCallsForHistory });
         for (const call of message.tool_calls) {
           const toolName = String(call?.function?.name || '');
           let args: Record<string, unknown> = {};
@@ -2439,8 +2544,11 @@ Deno.serve(async (request) => {
           if (toolResult.memory_draft) memoryDraft = toolResult.memory_draft as Record<string, unknown>;
           if (toolResult.query_result) queryResults.push(toolResult.query_result as Record<string, unknown>);
           if (toolResult.travel_reference) travelResults.push(toolResult.travel_reference as Record<string, unknown>);
-          await recordAssistantToolCall(adminClient, user.id, conversationId, runId, toolName, args, travelToolResultForStorage(toolName, toolResult));
-          toolCalls.push({ name: toolName, arguments: args, status: toolResult.error ? 'failed' : 'completed' });
+          const clientVisibleArgs = customerTravelView && ALL_TRAVEL_TOOL_NAMES.has(toolName)
+            ? customerTravelToolArguments(toolName, normalizedArgs)
+            : args;
+          await recordAssistantToolCall(adminClient, user.id, conversationId, runId, toolName, clientVisibleArgs, travelToolResultForStorage(toolName, toolResult));
+          toolCalls.push({ name: toolName, arguments: clientVisibleArgs, status: toolResult.error ? 'failed' : 'completed' });
           const modelToolResult = toolResult.travel_reference ? travelToolResultForModel(toolResult) : toolResult;
           chatMessages.push({ role: 'tool', tool_call_id: call.id, name: toolName, content: JSON.stringify(modelToolResult) });
         }

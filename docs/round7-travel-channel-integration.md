@@ -1,6 +1,6 @@
 # 第七轮：Muse 旅行渠道接入奢隐系统
 
-更新时间：2026-12-31（Asia/Shanghai），**按 `docs/round7-rework-01.md` 完成第一次返工后更新**。此前交接单与接入说明里关于“统一 7% 加价”“计费渠道默认启用”的描述已失效，以本文件为准。
+更新时间：2026-12-31（Asia/Shanghai），**按 `docs/round7-rework-02.md`（未变更要求沿用 `docs/round7-rework-01.md`）完成第二次返工后更新**。此前关于“统一 7% 加价”“计费渠道默认启用”“只使用中性渠道名称”的说明已被第二次返工的客户名称与价格规则覆盖；内部渠道标识、内部标签和内部原价权限未变。以本文件和最新审核交接单为准。
 
 ## 1. 这一轮实际完成了什么
 
@@ -16,7 +16,7 @@
 - 唯一只读查询入口：`travel-comparison.ts` 的 `runTravelHotelComparison`、`runTravelFlightComparison`、`runTravelActivityComparison`。内部视图、普通用户视图、员工/管理员的客户报价都在这一个服务里由同一批渠道数据产生。
 - AI 工具：`compare_travel_hotels`、`search_travel_flights`、`search_travel_activities`；旧单渠道工具 `search_travel_hotels`、`get_travel_hotel_tags`、`get_travel_hotel_info`、`get_travel_hotel_rates` 仍保留。
 - 管理员接口：`supabase/functions/admin-travel-channels`（请求处理器在 `handler.ts`，Edge 入口只负责注入依赖）；OAuth 回调在 `supabase/functions/travel-channel-oauth/handler.ts`，两者都有 Node 请求级行为测试。
-- 数据表：`supabase/migrations/20261231100000_travel_channel_management.sql`，包含管理员偏好、OAuth 版本、查询遥测和历史脱敏触发器。
+- 数据表：`supabase/migrations/20261231100000_travel_channel_management.sql`，包含管理员偏好与 `preference_configured` 标记、OAuth 版本、查询遥测和历史脱敏触发器。
 
 ## 2. 谁看到什么
 
@@ -26,6 +26,15 @@
 | 内部比价、已有渠道预订跳转、生成客户报价 | 可以 | 同管理员 | 查看对客结果，无内部跳转 |
 | 渠道配置、探测、启停、授权/解除授权 | 可以 | 禁止 | 禁止 |
 | 账号权限管理 | 可以 | 禁止 | 禁止 |
+
+**对客渠道名称（第二次返工）**：普通用户以及管理员、员工生成的对客内容统一按下表映射，名称按原文展示，不附供应商英文名、渠道编号或括号说明。管理员和员工内部查看仍保留真实渠道、原价、佣金、积分和估值权限。
+
+- 道旅 RollingGo → **奢隐**
+- LiteAPI / Nuitée → **海外优惠价**
+- Trivago → **海外公开价**
+- FlyBest → **高端权益价**
+- 携程问道 → **携程问道**
+- Directrate → **完全隐藏**：不为普通用户调用，不显示名称、积分、估值、占位行或不可用提示，也不计入展示的渠道数。
 
 - 沿用现有权限实现：`profiles.role='admin' AND account_status='approved'` 才是管理员；`has_feature('travel.raw_price')` 才进入内部视图；未批准账号拒绝；权限 RPC 读取失败直接 503，不返回内部数据。没有给员工授予 admin，也没有批量修改账号。
 - 客户报价不读取内部原价：员工/管理员的旧单渠道报价由服务端返回的 `customer_total_price` 锁定，新多源报价由内部结果里的 `customer_quotes` 提供。**手动修改对客总价只保留在旧的 customer_reference 流程；内部原价方案上的修改会被忽略。**
@@ -38,21 +47,25 @@
 
 ## 3. 按产品/渠道定价（服务端唯一规则）
 
-| 产品/渠道 | 管理员和员工内部看到 | 普通用户/对外报价 | 规则 |
-| --- | --- | --- | --- |
-| Trivago、Skiplagged 酒店 | 公开价 1,000 | 1,000 | 零加价 |
-| FlyBest 酒店 | 房价 3,000、权益、取消条款，另列供应商返回的佣金 300 | 房价 3,000、权益、取消条款 | 零加价、不减佣；对客不显示佣金、比例或倒推净价 |
-| 所有机票（Kiwi、Skiplagged） | 公开价 1,000 | 1,000 | 零加价，按产品优先 |
-| RollingGo 酒店 | 渠道参考价 1,000 | 1,070 | 沿用原价 +7% |
-| LiteAPI 酒店 | 含佣总价 1,100、佣金 100、估算净价 1,000 | 1,070 | 可信净价 +7%，只扣佣一次 |
-| Directrate | 积分、现金补差及明确标记的内部估值 | 不展示、不为对客结果调用 | 沿用 |
-| 携程问道 | 标明来源的原始参考摘要 | 不展示原文、不为对客结果调用 | 沿用 |
-| Viator 活动 | 公开价 1,000 | 1,070 | 暂沿用 7% |
-| MyTour / Trip Deals | 前者只辅助识别，后者仅探测 | 不生成报价 | 沿用 |
+| 产品/渠道 | 对客显示名称 | 管理员和员工内部看到 | 普通用户/对外报价 | 规则 |
+| --- | --- | --- | --- | --- |
+| Trivago 酒店 | 海外公开价 | 公开价 1,000 | 1,000 | 公开价不加价 |
+| Skiplagged 酒店 | 公开住宿价渠道二（沿用） | 公开价 1,000 | 1,000 | 本轮未提及，沿用既有零加价 |
+| FlyBest 酒店 | 高端权益价 | 房价 3,000、权益、取消条款，另列佣金 300 及结构化比例 | 房价 3,000、权益、取消条款 | 房价不加价，保留权益，隐藏佣金及比例 |
+| 道旅 RollingGo 酒店 | 奢隐 | 渠道参考价 1,000 | 1,070 | 渠道参考总价 +7% |
+| LiteAPI / Nuitée 酒店 | 海外优惠价 | 含佣总价 1,100、佣金 100、可信净价 1,000 | 1,070 | 可信净总价 +7%；已有净价不再扣佣 |
+| Directrate 积分 | 完全隐藏 | 积分、现金补差及明确标记的内部估值 | 不为普通用户调用；不显示名称、积分、估值、占位行或不可用提示，不计入展示渠道数 | 沿用 |
+| 携程问道 | 携程问道 | 标明来源的原始参考摘要 | 名称保持原样；沿用现有查询和原文可见权限 | 本次仅确认名称 |
+| 所有机票（Kiwi、Skiplagged） | 机票渠道（沿用） | 公开价 1,000 | 1,000 | 零加价，按产品优先 |
+| Viator 活动 | 活动渠道（沿用） | 公开价 1,000 | 1,070 | 暂沿用 7% |
+| MyTour / Trip Deals | 不生成报价 | 前者只辅助识别，后者仅探测/暂停 | 不生成报价 | 沿用 |
 
 - 实现位置：`travel-pricing.ts` 的渠道规则；`travel-comparison.ts` 的 `buildInternalHotelOffer` / `buildCustomerHotelOffer` / `customerHotelTotal` 等函数。
+- 服务端统一映射在 `travel-pricing.ts` 的 `CUSTOMER_TRAVEL_CHANNEL_LABELS` / `customerTravelChannelLabel`；内部 `channel_id` 和内部标签保持不变。覆盖旧道旅单渠道入口、多渠道比价的 rows / 可比组 / 客户报价、AI 回复和卡片表格、历史回放及报价预览/复制/导出。客户端 `public/travel-channels.js` 只对 `customer_pricing===true` 的历史/旧响应做显示名归一化并移除 Directrate 行与组；`public/app.js` 对报价预览中的房型、餐食、取消和权益再做一次对客文本清理。
+- 只有道旅和 LiteAPI 酒店按上述口径加价一次；同一报价对象重开、复制、导出不会再次计价（锁价方案只读取 `customer_total_price`）。Skiplagged、机票、Viator 沿用各自既有规则；未知渠道默认不对客输出。
+- 普通用户的模型工具 schema 不再携带内部渠道 enum、内部标签映射或 Directrate 专用字段；客户视图回显和写入历史的工具参数会把内部渠道名归一化为对客名称、丢弃 Directrate/辅助渠道请求。模型工具结果与浏览器响应均不含内部渠道 ID。
 - 总价是权威值：`stayMoneyViews` 先确定全程总价，再反算“全部房间每晚”和“每间每晚”；尾差留在总价。2 间 × 3 晚 × 1,000 = 6,000；供应商已经返回总价时不再乘间夜数。
-- LiteAPI 只有在含佣总价、佣金金额、佣金币种、扣佣依据都可信且币种一致时才计算净价；任何一项缺失/冲突时内部显示“未推算净价/待核”，对客为空或“待核价”，不猜 1070。
+- LiteAPI 优先识别供应商已给出的显式净价字段（`netPrice/net_price/netRate/net_amount/netTotal/priceNet/net` 等数字、字符串或金额对象）；显式净价直接作为可信净总价，**不再扣佣金**，只加一次 7%。没有显式净价时，只有含佣总价、佣金金额、佣金币种、扣佣依据都可信且币种一致才计算 `含佣总价 − 佣金`；任何一项缺失/冲突时内部显示“未推算净价/待核”，对客为空或“待核价”，不猜 1070。
 - FlyBest 佣金只接受结构化数字/对象字段（如 `commission.amount/currency`）；自然语言“佣金约 10%”不解析。缺失时 `commission_known=false`，内部显示“佣金未提供”；明确返回 0 才显示 0。权益和取消说明会过滤含佣金/成本字样的内容，且佣金不拼入权益或备注。
 - Directrate/Ctrip 不会为对客结果被调用；对客查询在创建适配器任务前就过滤掉它们和 MyTour/Trip Deals。未知新渠道默认不对客输出。
 
@@ -81,6 +94,12 @@
 - 日常内部查询、客户视图、客户报价都不会返回沙盒报价；对应行显示不可用并说明测试凭据不可用于日常查询。内部和客户结果都不会出现 429.01、24.27、404.74 或 433.07。
 - 只有显式管理员测试开关（`allowSandboxTest:true`，非客户视图）才返回沙盒价，并带 `is_sandbox=true` 与明确测试提示；沙盒永不进入客户报价或可比组。
 
+### 4.4 FlyBest 对客文本与权益（第二次返工 P0/P1）
+
+- FlyBest 对客文本统一清理：房型名、套餐名回退、餐食、床型、权益、取消条款。含 commission/佣金/返佣/净价/成本/供应商/内部使用、供应商品牌、百分比比例（取消条款允许普通取消费百分比）等无法可靠分离的文本，房型用“房型信息待核实”、床型用“床型待核实”、餐食用“餐食以确认单为准”、取消用“取消条款以确认单为准”，权益直接过滤；不再把套餐名当作对客房型名。内部结果保留原始供应商文本和结构化佣金（金额、比例、基数、币种）。
+- 返工测试夹具：房型 `Deluxe Room - Commission 10%`、房费 3,000、佣金 300、权益含 `USD 100 酒店消费额度`；经过真实 FlyBest 适配器到 `runTravelHotelComparison` 后，普通用户 `rows[].offers[].room_name` 与员工的 `customer_quotes[].room_name` 均为安全占位，房价仍 3,000；内部 structured commission 仍为 300/10%。
+- FlyBest 权益会进入员工 `customer_quotes[].perks`。`public/app.js` 的报价预览、纯文本/复制、文本导出和图片均包含“权益”行，并再次过滤旧方案里可能残留的佣金/供应商文本；普通用户结果和模型输入、响应、工具历史记录、员工对客报价均无佣金或供应商信息。
+
 ## 5. 酒店匹配、人数与金额（P1）
 
 - `hotelNameMatchScore` 不再删除“酒店/饭店/度假村/府邸”等语义词，并加入物业类型冲突判断：`广州瑰丽府邸` 与 `广州瑰丽酒店` 不匹配。
@@ -90,6 +109,7 @@
 - 税费字段缺失或只有部分房间有 `taxesAndFees` 时，LiteAPI 的 `taxIncluded` 为 null，不判作含税。
 - 可比组要求同酒店、日期、入住人数/间数、币种、价格口径、房型、床型、早餐份数（无早/单早/双早/未知不混组）、税费、权益、退款截止时间、扣款/取消条件全部明确且一致；库存未确认、is_on_request 非明确 false、沙盒、积分/自然语言估值不进组；至少两个不同渠道；排序以总价为准。内部不同价格口径（渠道参考价/公开价/净价/权益价）不混排为同一最低价。
 - 其他渠道缺少床型/餐食/税费/取消截止等真实字段时并列展示并说明缺项，不伪造字段或承诺最低。
+- FlyBest 当前工具未核实儿童人数和年龄字段：携带儿童（`children>0` 或提供 `child_ages`）时，在 MyTour 酒店身份查询和 OAuth 刷新**之前**停止该渠道，返回 needs_input，明确提示当前不支持携带儿童，不生成报价、不进入可比组、不产生客户报价；纯成人查询保持正常。MyTour 被停用时的既有拦截仍保留。
 
 ## 6. 开关、费用与工具门控（P1）
 
@@ -104,6 +124,9 @@
 - 仅在渠道被选中且通过启用/可用预检后，FlyBest 适配器才会刷新 OAuth；同样，MyTour 被管理员停用时不调用它来解析 FlyBest 身份。
 - 携程问道的连接测试会发一次真实只读问题，页面和接口返回 `testMayCharge=true`，点击前必须确认可能计入供应商额度/费用。
 - 全部渠道停用（或只剩对客不合格渠道）时，AI 工具按请求动态过滤，不把无效工具交给模型。
+- **未设置 vs 明确关闭（第二次返工）**：`travel_channel_settings` 新增 `preference_configured boolean not null default false`。只有管理员保存偏好（`upsertPreferenceRows`）写 `true`；`recordTravelChannelObservations`、`testResultRow` 的查询/连接测试 upsert 只更新各自遥测列，使用真实的 `ON CONFLICT DO UPDATE` 部分更新，不触碰 `enabled/is_default/preference_configured`。合并时无该标记的行当作“未设置”，沿用渠道目录默认；标记为 true 且 `enabled=false` 才是管理员明确关闭。SQL 的 `enabled/is_default` 默认 false 只用于新插入行的安全默认，不再把诊断首次插入误判成“明确关闭”。
+- 升级回填：迁移添加列后，把 `updated_by is not null` 的旧行标为 `preference_configured=true`（第一次返工中管理员保存会写 `updated_by`，遥测/测试不写），保留已有显式开关；只由遥测/测试创建的行仍未设置。没有 `updated_by` 的旧管理员偏好需管理员重新保存一次。
+- 验证覆盖：空偏好表首次合并 → 真实 `recordTravelChannelObservations` 首次插入 → 再读取仍为启用/默认参与；连续第二次查询、连接测试、管理员显式关闭后再遥测/测试、管理员显式启用、并发保存、收费渠道多次遥测后仍默认关闭（`tests/round7-rework-preferences-migration-regression.mjs`，PGlite 真 SQL）。
 
 ## 7. OAuth 版本与原子性（P1）
 
@@ -112,6 +135,8 @@
 - 解除授权会原子地递增授权版本、清空访问/刷新令牌并删除待回调 state；即使 state 删除有竞态，旧回调的版本 CAS 也会失败。
 - 刷新令牌只在当前 `auth_version` 和旧 `access_token` 都匹配时落库；刷新期间解除授权或重新授权时，旧刷新结果被丢弃。
 - 保留一次性 state、PKCE S256、动态公共客户端注册、回调前复核发起管理员仍为 approved、令牌表无客户端策略且对 anon/authenticated 撤销权限。
+- **AI 工具可用性使用数据库授权**：`resolveTravelAvailability` 调用 `travelChannelStatuses` 时传入运行时读取到的 FlyBest 数据库 OAuth 状态；没有环境 `FLYBEST_ACCESS_TOKEN`、数据库有未过期有效令牌且管理员已启用 FlyBest 时，模型能看到并实际调用 `compare_travel_hotels`。令牌解除（无有效访问令牌）或管理员停用后工具列表隐藏、模型强制调用被拒绝且无供应商外呼。有效令牌只在 FlyBest 被选中并预检通过后按需使用，未过期时不刷新；刷新仍只在需要时懒执行。
+- 真实 handler 行为测试（`tests/round6-agent-tool-loop-regression.mjs`）覆盖员工/管理员内部与普通用户的可用性差异，并断言模型收到的工具列表、调用结果、数据库令牌使用、无 token endpoint 请求以及历史记录不含佣金/内部渠道 ID。
 
 ## 8. 权限与只读
 
@@ -123,27 +148,31 @@
 
 ### 9.1 本地模拟（全部通过）
 
-- Node 单测：`56/56`，零跳过。
+- Node 单测：`58/58`，零跳过（在第一次返工 56 项基础上增加第二次返工行为测试）。
   - 新增 `tests/round7-rework-permission-oauth-regression.mjs`：管理员/员工/普通用户/未批准账号的真实请求处理器、管理接口 403/503、连接测试不隐式启用、OAuth state 单次/过期/管理员降权/解除后旧回调/重授权后旧回调/刷新期间解除授权。
-  - 新增 `tests/round7-rework-pricing-isolation-regression.mjs`：每个渠道的定价断言、2 间×3 晚×1000=6000、总价权威与尾差、LiteAPI 佣金/净价、FlyBest 佣金/权益过滤、酒店身份错店/歧义、对客字段白名单、沙盒隔离。
+  - 新增 `tests/round7-rework-pricing-isolation-regression.mjs`：每个渠道的定价断言、2 间×3 晚×1000=6000、总价权威与尾差、LiteAPI 佣金/净价、FlyBest 佣金/权益过滤、酒店身份错店/歧义、对客字段白名单、沙盒隔离；第二次返工加入 `Deluxe Room - Commission 10%` 夹具、房型/套餐回退/餐食/床型/取消/权益清理、USD 100 权益进入员工客户报价、儿童在 MyTour/OAuth 前阻止及纯成人对照。
+  - 新增 `tests/round7-rework-preferences-migration-regression.mjs`：PGlite 执行真实迁移后，用真实 `recordTravelChannelObservations` 首次插入再读取，验证未设置仍启用、明确关闭保持关闭、连接测试、连续查询、并发保存、收费渠道始终默认关闭。
+  - 新增 `tests/round7-rework-customer-labels-regression.mjs`：服务端渠道名称映射与价格规则，默认查询/点名查询/全部渠道/无结果，普通用户、员工内部、管理员内部及两者生成的客户报价，Directrate 客户完全隐藏（不调用、无占位/提示/计数）而内部积分仍可见，LiteAPI 显式净价不再扣佣。
+  - 扩展 `tests/round6-agent-tool-loop-regression.mjs`：真实 AI handler 下验证数据库 OAuth 令牌参与工具可用性、模型实际调用 `compare_travel_hotels`、员工/管理员内部 Directrate 积分、普通用户隐藏与强制调用拒绝、客户工具 schema/参数/历史不含内部渠道 ID。
   - 新增 `tests/round7-rework-security-regression.mjs`：HTTP/JSON-RPC/工具/嵌套业务/OAuth 错误中的测试凭据不落入结果、模型输入、工具记录、审计或遥测；全局/管理员停用与配置读取失败时外呼为 0。
-  - 既有 53 项全部更新并通过。
-- SQL 行为（PGlite 隔离数据库）：四组脚本全部通过；验证 `enabled/is_default` 默认 false、OAuth 版本列、RLS/令牌权限、旧旅行消息/工具记录重写、新内部记录脱敏、customer-safe 记录保留、对话摘要清理。
+  - 既有 53 项安全/回归断言保留并更新通过。
+- SQL 行为（PGlite 隔离数据库）：四组脚本全部通过；验证 `enabled/is_default/preference_configured` 默认 false、升级时管理员旧偏好回填、OAuth 版本列、RLS/令牌权限、旧旅行消息/工具记录重写、新内部记录脱敏、customer-safe 记录保留；新增普通会话缺 `travel_results` 键/空数组/普通记账消息的摘要与 metadata 保留、仅真实旅行工具记录仍清理、迁移重跑幂等且脱敏占位稳定。
 - 浏览器（Edge headless）：
-  - 第七轮专用脚本通过：11 渠道、四种独立状态、Secret 名称弹窗、保存/测试/授权跳转、测试可能收费的确认、桌面/390px 无溢出、三类多源卡片；新增内部客户报价按钮与对客卡片隐藏内部字段/佣金/报价按钮断言。
-  - 原有全量浏览器 E2E 通过：旧单渠道卡片、客户报价白名单/复制/导出/图片/草稿、订单保存、批量导入、账号切换、AI 草稿与拒绝对象保护。
+  - 第七轮专用脚本通过：11 渠道、四种独立状态、Secret 名称弹窗、保存/测试/授权跳转、测试可能收费的确认、桌面/390px 无溢出、三类多源卡片；新增客户/旧历史渠道名称归一化、Directrate 行与含隐藏渠道的可比组过滤、内部保留积分渠道标签断言。
+  - 原有全量浏览器 E2E 通过：旧单渠道卡片、客户报价白名单/复制/导出/图片/草稿、订单保存、批量导入、账号切换、AI 草稿与拒绝对象保护；新增 FlyBest 客户报价（房型占位、3000 总价、USD 100 权益）在预览/复制/导出文本/图片中的断言和重开不二次加价断言。
 - `tsc -p tsconfig.round6.json`、`tsc -p tsconfig.round7.json` 均通过。
 - Edge 入口（`admin-travel-channels/index.ts`、`travel-channel-oauth/index.ts`）使用 Deno shim 严格类型检查通过；入口语法检查通过。**入口本身没有在真实 Deno/Supabase 运行时执行**；request-level 测试是 Node 直接调用 `handler.ts`。
 - `git diff --check` 通过。
 
 ### 9.2 真实只读联调
 
-- 返工后再次执行免 Key 公共只读查询（合成日期/人数，无凭据、无预订/支付）：Trivago、Skiplagged 酒店、Skiplagged 机票、Kiwi、Viator、MyTour 最终一次全部成功（Trivago 2 个报价、Skiplagged 酒店 16 个、Skiplagged 机票 3 个、Kiwi 3 个、Viator 3 个、MyTour 1 个身份匹配）。重试过程中曾遇到公共 MCP 的 429 限流，随后重试成功；安全错误提示没有泄露供应商文本。结果保存在仓库外 `E:\hotelmanage-round7-evidence\rework-live-adapter-check.json` 与 `.log`；脚本为同目录 `rework-live-check.mjs`。
+- 第二次返工没有新增真实供应商、真实 OAuth 或真实模型联调；本节记录的是第一次返工后留存的免 Key 公共只读证据，不能替代第二次返工的部署后联调。第一次返工后再次执行免 Key 公共只读查询（合成日期/人数，无凭据、无预订/支付）：Trivago、Skiplagged 酒店、Skiplagged 机票、Kiwi、Viator、MyTour 最终一次全部成功（Trivago 2 个报价、Skiplagged 酒店 16 个、Skiplagged 机票 3 个、Kiwi 3 个、Viator 3 个、MyTour 1 个身份匹配）。重试过程中曾遇到公共 MCP 的 429 限流，随后重试成功；安全错误提示没有泄露供应商文本。结果保存在仓库外 `E:\hotelmanage-round7-evidence\rework-live-adapter-check.json` 与 `.log`；脚本为同目录 `rework-live-check.mjs`。
 - 额外用公开 Trivago 接口核对多间口径（2027-03-15→17，Rosewood Guangzhou，2 间）：`price_per_night` 从 1 间的 29,879 变为 2 间的 59,758，`price_per_stay` 从 59,758 变为 119,516，证明返回的夜间价/总价覆盖全部房间；因此 Trivago 缺少总价时用 `nightly × nights`（不再乘 rooms）是正确回退，展示的“每间每晚”由总价反算。Skiplagged 详情同时存在 `pricePerNightInDollars` 与 `totalPriceInDollars` 时优先使用供应商总价，只有夜间价时以 `nightly × nights` 回退；搜索页只有起价时不给总价。
 - 返工前曾成功的免 Key 查询仍保留旧证据：Trivago、Skiplagged 酒店/详情、Skiplagged 机票、Kiwi、Viator、MyTour。
 
 ### 9.3 尚未验证（必须如实告知上线负责人）
 
+- **第二次返工的真实 OAuth、真实供应商（含 FlyBest 权益字段）和真实模型联调均未执行；本次复审的通过数全部来自本地模拟、真实 handler 控制模型、PGlite 或 Edge headless 浏览器。**
 - **未部署，未在生产 Supabase 执行迁移，未在真实 Edge Function 运行时执行管理接口/回调。**
 - **LiteAPI、Directrate、携程问道未做真实密钥调用。** 金额、身份、错误隔离均由模拟响应验证；真实套餐结构、佣金字段和计费单位仍需部署后用测试账号核对。
 - **FlyBest OAuth 完整真实授权未完成。** PKCE/注册/换码/版本原子性由模拟请求测试；真实 FlyBest 返回的佣金字段名、币种、比例/基数结构尚未真实观察，当前只按结构化试探字段解析，不能把模拟字段当成供应商已确认字段。
@@ -156,8 +185,9 @@
 
 ## 10. 上线步骤（审核后执行，当前未执行）
 
-1. 执行迁移 `supabase/migrations/20261231100000_travel_channel_management.sql`。该迁移包含历史脱敏 UPDATE，执行前建议按现有流程备份。
-2. 重新部署 `ai-accounting`。
+1. **部署前向业务负责人明确说明**：执行迁移 `supabase/migrations/20261231100000_travel_channel_management.sql` 会把现有内部旅行历史（`assistant_messages.metadata` 中**非空** `travel_results` 数组，或会话存在实际旅行工具调用记录）**永久改写为脱敏占位**，原内部价格/佣金/供应商文本不再可回放；普通会话缺键/空数组/普通记账消息不受影响，customer-safe 记录保留。执行前必须按现有流程完成数据库备份，并准备恢复方案：优先整库/相关表备份恢复；至少保留 `assistant_messages`、`assistant_tool_calls`、`assistant_conversations` 与 `travel_channel_settings` 的迁移前快照，必要时恢复到独立 schema/临时库核对后再回导。该迁移可重跑，但已脱敏的内部历史不会因重跑恢复原文。
+   - 迁移同时新增 `preference_configured`，并只把旧 `updated_by is not null` 的管理员偏好行回填为已配置；遥测/测试创建的行保持未设置。没有 `updated_by` 的旧管理员显式偏好需在上线后由管理员重新保存。
+2. 重新部署 `ai-accounting`（客户渠道名称/价格映射、FlyBest 文本清理与权益、儿童阻止、数据库 OAuth 工具可用性都在该函数内）。
 3. 部署 `admin-travel-channels`（保持 JWT 校验）。
 4. 部署 `travel-channel-oauth --no-verify-jwt`（公开回调）。
 5. 管理员登录 → 设置 → AI 渠道管理：
@@ -192,5 +222,7 @@ node node_modules/typescript/bin/tsc -p tsconfig.round7.json
 - MyTour 被停用时，FlyBest 不会绕过它去解析酒店身份，会返回 needs_input；管理员需要同时保持 helper 可用。
 - OAuth 令牌仍保存在服务端专用表，列值依赖 Supabase 数据库权限、RLS（无客户端策略）和静态加密；没有额外 KMS/Vault 应用层加密，这是本轮沿用既有取舍，需上线安全评审确认。
 - FlyBest 佣金实际字段需真实授权后核对；当前解析器只接受结构化字段，不会套用其他渠道比例或从自然语言猜。
+- FlyBest 当前不支持携带儿童查询（未核实供应商字段）；系统会在查酒店身份和刷新 OAuth 前停止并提示，不会生成只算成人的报价。后续若供应商确认字段，需要补真实字段映射和回归。
+- `preference_configured` 依赖管理员保存时写入 `updated_by` 区分旧偏好与遥测行；升级前仅由遥测/测试写入、从未被管理员保存过的行会被当作未设置，管理员如曾用旧版本隐藏设置但数据库没有 `updated_by`，需重新保存一次。
 - Directrate 积分仍仅内部参考，不进入对客报价和最低价组；Ctrip 问道原文仅内部可见。
 - 真实模型调用新工具、真实付费渠道金额、真实 OAuth 和供应商计费单位尚未验证，不以本地模拟通过代替真实验收。

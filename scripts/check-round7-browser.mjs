@@ -572,8 +572,77 @@ window.open=function(){return null;};
   const customerRendered = await viewer.evaluate(customer => window.renderAssistantTravelResults([customer]), customerHotel);
   assert.match(customerRendered, /对客参考/);
   assert.match(customerRendered, /双早/);
-  for (const forbidden of ['预计佣金', 'channel_id', 'data-travel-price-quote', '积分房', '自然语言摘要', '沙盒', '净价渠道', 'RollingGo', 'Trivago', 'latency_ms']) {
+  assert.match(customerRendered, /海外公开价/, 'legacy customer-safe history must display the latest public channel name');
+  assert.equal(customerRendered.includes('公开住宿价渠道一'), false, 'legacy internal channel labels must not reach customer cards');
+  for (const forbidden of ['预计佣金', 'channel_id', 'data-travel-price-quote', '积分房', '自然语言摘要', '沙盒', '净价渠道', '公开住宿价渠道一', 'RollingGo', 'Trivago', 'latency_ms']) {
     assert.equal(customerRendered.includes(forbidden), false, `customer comparison card must not expose internal field/text: ${forbidden}`);
+  }
+
+  // Old customer-safe history: map every legacy label, remove Directrate rows
+  // and offers, and drop any comparable group that may have used a hidden
+  // channel's price as its "lowest".
+  const safeOffer = customerHotel.rows[0].offers[0];
+  const legacyRow = (extra) => ({
+    status: 'ok', message: '', retrieved_at: '2026-12-31T02:55:21.000Z',
+    offers: [{ ...safeOffer, price_per_night: 1000, total_price: 2000, price_per_room_per_night: 1000, price_all_rooms_per_night: 1000 }],
+    ...extra,
+  });
+  const legacyCustomerHistory = {
+    ...customerHotel,
+    customer_pricing: true,
+    customer_sanitized: true,
+    rows: [
+      legacyRow({ channel_id: 'rollinggo', channel_label: '奢隐主渠道' }),
+      legacyRow({ channel_id: 'trivago', channel_label: '公开住宿价渠道一' }),
+      legacyRow({ channel_label: '净价渠道' }),
+      legacyRow({ channel_label: '权益价渠道二' }),
+      legacyRow({ channel_label: '独立授权渠道一' }),
+      {
+        channel_id: 'directrate', channel_label: '积分渠道', status: 'ok', message: '', retrieved_at: '2026-12-31T02:55:24.000Z',
+        offers: [{
+          price_kind: 'points', currency: 'CNY', points_per_night: 56000, points_total: 112000, cash_copay: 0, award_type: 'standard',
+          cents_per_point: 1.02, room_name: '标准大床房', meal_plan: '', cancel_policy: '', refundable: null,
+          inventory_status: 'known', inventory_remaining: 2, is_on_request: null, price_note: '积分房',
+        }],
+      },
+    ],
+    comparable_groups: [
+      {
+        basis: '隐藏组 A', currency: 'CNY', lowest_price_per_night: 900,
+        offers: [
+          { channel_label: '公开住宿价渠道一', price_per_night: 900, total_price: 1800, room_name: '豪华大床房', meal_plan: '含早' },
+          { channel_label: '积分渠道', price_per_night: 850, total_price: 1700, room_name: '豪华大床房', meal_plan: '含早' },
+        ],
+      },
+      {
+        basis: '可见组 B', currency: 'CNY', lowest_price_per_night: 1000,
+        offers: [
+          { channel_label: '净价渠道', price_per_night: 1000, total_price: 2000, room_name: '豪华大床房', meal_plan: '含早' },
+          { channel_label: '权益价渠道二', price_per_night: 1050, total_price: 2100, room_name: '豪华大床房', meal_plan: '含早' },
+        ],
+      },
+    ],
+  };
+  const legacyRendered = await viewer.evaluate(customer => window.renderAssistantTravelResults([customer]), legacyCustomerHistory);
+  for (const label of ['奢隐', '海外公开价', '海外优惠价', '高端权益价', '携程问道']) {
+    assert.equal(legacyRendered.includes(label), true, `legacy customer history must map to ${label}`);
+  }
+  for (const forbidden of ['奢隐主渠道', '公开住宿价渠道一', '净价渠道', '权益价渠道二', '独立授权渠道一', '积分渠道', 'Directrate', 'directrate', '56,000 分', '56,000', '隐藏组 A']) {
+    assert.equal(legacyRendered.includes(forbidden), false, `legacy customer history must not expose ${forbidden}`);
+  }
+  assert.match(legacyRendered, /可见组 B/);
+  assert.match(legacyRendered, /组内最低 ¥1,000\/晚/);
+  assert.equal(legacyRendered.includes('850'), false, 'a hidden Directrate price must not remain as a comparable lowest price');
+
+  const directrateOnlyCustomer = {
+    ...customerHotel,
+    rows: [legacyCustomerHistory.rows.at(-1)],
+    comparable_groups: [],
+  };
+  const directrateOnlyRendered = await viewer.evaluate(customer => window.renderAssistantTravelResults([customer]), directrateOnlyCustomer);
+  assert.match(directrateOnlyRendered, /当前没有可用的对客酒店报价渠道/);
+  for (const forbidden of ['Directrate', 'directrate', '积分渠道', '积分房', '56,000', '标准大床房']) {
+    assert.equal(directrateOnlyRendered.includes(forbidden), false, `a Directrate-only customer result must not leave any hint or placeholder: ${forbidden}`);
   }
   const text = await viewer.locator('#assistantHost').innerText();
   assert.match(text, /Rosewood Guangzhou/);
@@ -581,6 +650,7 @@ window.open=function(){return null;};
   assert.match(text, /豪华大床房/);
   assert.match(text, /56,000 分/);
   assert.match(text, /公开住宿价渠道一/);
+  assert.match(text, /积分渠道/, 'internal cards keep the real Directrate channel label for employees/admins');
   const desktopOverflow = await viewer.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.equal(desktopOverflow, 0, 'desktop comparison cards must not overflow horizontally');
   await viewer.screenshot({ path: resolve(screenshotDir, 'channel-comparison-desktop.png'), fullPage: true });

@@ -48,6 +48,57 @@ export function travelPricingRule(channelId: string, kind: TravelChannelKind): T
   return RULES.find(rule => rule.channelId === channelId && rule.kind === kind) || null;
 }
 
+/**
+ * Latest customer-facing channel names (round 7 rework 02).
+ * Internal channel ids and internal labels never change; customer-facing
+ * content uses exactly these names and never appends supplier English names,
+ * channel ids or parenthetical explanations.
+ */
+export const CUSTOMER_TRAVEL_CHANNEL_LABELS: Readonly<Record<string, string>> = {
+  rollinggo: '奢隐',
+  liteapi: '海外优惠价',
+  trivago: '海外公开价',
+  flybest: '高端权益价',
+  ctrip: '携程问道',
+  // Channels not mentioned by rework 02 keep their prior neutral labels.
+  skiplagged: '公开住宿价渠道二',
+  kiwi: '机票渠道',
+  viator: '活动渠道',
+};
+
+/**
+ * Customer-facing label. Directrate is completely hidden from customer
+ * content, so it deliberately returns null.
+ */
+export function customerTravelChannelLabel(channelId: string, fallback?: string): string | null {
+  if (channelId === 'directrate') return null;
+  return CUSTOMER_TRAVEL_CHANNEL_LABELS[channelId] ?? fallback ?? null;
+}
+
+const CUSTOMER_TEXT_UNSAFE = /commission|佣金|返佣|返利|返点|抽成|抽佣|扣佣|净价|采购价|底价|成本|利润|渠道价|代理价|同行价|批发价|内部价|供应商|内部使用|confidential|internal\s*use|supplier|net\s*rate|net\s*price|agent\s*rate|wholesale|b2b|\bcost\b|\bprofit\b|\bmargin\b|\bmarkup\b/i;
+const CUSTOMER_TEXT_PERCENT = /%|\bpercent\b/i;
+const CUSTOMER_TEXT_SUPPLIER_BRAND = /RollingGo|道旅|Trivago|Skiplagged|LiteAPI|Nuitée|Nuitee|FlyBest|Directrate|携程问道|Trip\.com|Expedia|Booking\.com|Agoda|Sabre|MyTour|SVAMI|Virtuoso/i;
+
+/**
+ * Customer-visible offer text must not carry commission rates, cost/margin
+ * wording or supplier/channel names. If a supplier free-text field is unsafe
+ * we cannot reliably split it, so the caller uses a safe placeholder. Internal
+ * views keep the original supplier text and structured commission fields.
+ */
+export function isCustomerTravelTextUnsafe(value: unknown, options: { allowPercent?: boolean } = {}): boolean {
+  const text = String(value ?? '').normalize('NFKC');
+  if (!text.trim()) return false;
+  return CUSTOMER_TEXT_UNSAFE.test(text)
+    || CUSTOMER_TEXT_SUPPLIER_BRAND.test(text)
+    || (!options.allowPercent && CUSTOMER_TEXT_PERCENT.test(text));
+}
+
+export function customerTravelText(value: unknown, fallback: string, options: { allowPercent?: boolean } = {}): string {
+  const text = String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+  if (!text || isCustomerTravelTextUnsafe(text, options)) return fallback;
+  return text.slice(0, 240);
+}
+
 export function travelChannelCustomerEligible(channelId: string, kind: TravelChannelKind): boolean {
   const rule = travelPricingRule(channelId, kind);
   return Boolean(rule && rule.customerMode !== 'excluded');

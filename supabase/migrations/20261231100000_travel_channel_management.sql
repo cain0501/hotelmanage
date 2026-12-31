@@ -12,6 +12,10 @@ create table if not exists public.travel_channel_settings (
   -- implicitly enable a paid channel or add it to default comparison.
   enabled boolean not null default false,
   is_default boolean not null default false,
+  -- Telemetry/test writes also create rows. Only an explicit admin save sets
+  -- this marker; without it enabled/is_default are ignored by the server
+  -- fallback, preserving "unset" versus "explicitly disabled".
+  preference_configured boolean not null default false,
   last_test_status text not null default 'never' check (last_test_status in ('never', 'success', 'failed')),
   last_test_message text not null default '',
   last_test_latency_ms integer check (last_test_latency_ms is null or last_test_latency_ms >= 0),
@@ -69,6 +73,14 @@ alter table public.travel_channel_oauth_states
   add column if not exists auth_version integer not null default 1 check (auth_version >= 1);
 alter table public.travel_channel_oauth_tokens
   add column if not exists auth_version integer not null default 0 check (auth_version >= 0);
+alter table public.travel_channel_settings
+  add column if not exists preference_configured boolean not null default false;
+-- Upgrade path from the first rework: explicit admin saves wrote updated_by,
+-- while telemetry/test upserts did not. Preserve those real preferences; rows
+-- created only by diagnostics remain "unset" and keep their catalogue default.
+update public.travel_channel_settings
+  set preference_configured = true
+  where updated_by is not null;
 
 create or replace function public.travel_channel_set_updated_at()
 returns trigger language plpgsql security invoker set search_path = public
@@ -230,7 +242,9 @@ for each row execute function public.assistant_tool_calls_redact_travel();
 -- rows become the same placeholder used by the trigger.
 update public.assistant_messages
   set metadata = metadata
-  where role = 'assistant' and metadata ? 'travel_results';
+  where role = 'assistant'
+    and jsonb_typeof(metadata -> 'travel_results') = 'array'
+    and jsonb_array_length(metadata -> 'travel_results') > 0;
 
 update public.assistant_tool_calls
   set result = result
@@ -246,7 +260,8 @@ update public.assistant_conversations conversation
   where exists (
     select 1 from public.assistant_messages message
     where message.conversation_id = conversation.id
-      and message.metadata ? 'travel_results'
+      and jsonb_typeof(message.metadata -> 'travel_results') = 'array'
+      and jsonb_array_length(message.metadata -> 'travel_results') > 0
   ) or exists (
     select 1 from public.assistant_tool_calls call
     where call.conversation_id = conversation.id

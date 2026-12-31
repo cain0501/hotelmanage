@@ -227,7 +227,7 @@ async function callAdmin(backend, env, token, body, fetchImpl) {
   const env = makeEnv();
   const backend = makeBackend({
     tables: {
-      travel_channel_settings: [{ channel_id: 'trivago', enabled: false, is_default: false }],
+      travel_channel_settings: [{ channel_id: 'trivago', preference_configured: true, enabled: false, is_default: false }],
     },
   });
   const fetch = makeFetchRouter();
@@ -255,7 +255,7 @@ async function callAdmin(backend, env, token, body, fetchImpl) {
 
   const enabledBackend = makeBackend({
     tables: {
-      travel_channel_settings: [{ channel_id: 'trivago', enabled: true, is_default: true }],
+      travel_channel_settings: [{ channel_id: 'trivago', preference_configured: true, enabled: true, is_default: true }],
     },
   });
   const enabledTest = await callAdmin(enabledBackend, env, 'admin-token', { action: 'test', channelId: 'trivago' }, makeFetchRouter().fetchImpl);
@@ -266,7 +266,7 @@ async function callAdmin(backend, env, token, body, fetchImpl) {
 
   const telemetryBackend = makeBackend({
     tables: {
-      travel_channel_settings: [{ channel_id: 'trivago', enabled: true, is_default: true }],
+      travel_channel_settings: [{ channel_id: 'trivago', preference_configured: true, enabled: true, is_default: true }],
     },
   });
   await recordTravelChannelObservations(telemetryBackend.adminClient, [{

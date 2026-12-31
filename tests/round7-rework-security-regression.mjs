@@ -234,7 +234,7 @@ function assertNoSecrets(label, text) {
 
   const adminDisabled = await runTravelHotelComparison({ ...baseInput, channels: ['trivago'] }, {
     env: env({}),
-    rows: [{ channel_id: 'trivago', enabled: false, is_default: false }],
+    rows: [{ channel_id: 'trivago', preference_configured: true, enabled: false, is_default: false }],
     fetchImpl: failFetch,
   });
   assert.equal(calls, 0, 'admin-disabled channel must make zero external calls');
@@ -259,7 +259,7 @@ function assertNoSecrets(label, text) {
 
   const legacyDisabled = await runTravelHotelComparison({ ...baseInput, channels: ['rollinggo'] }, {
     env: env({ TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'rollinggo_synthetic_key' }),
-    rows: [{ channel_id: 'rollinggo', enabled: false, is_default: false }],
+    rows: [{ channel_id: 'rollinggo', preference_configured: true, enabled: false, is_default: false }],
     fetchImpl: failFetch,
   });
   assert.equal(calls, 0, 'admin-disabled legacy RollingGo must make zero external calls');
@@ -267,7 +267,7 @@ function assertNoSecrets(label, text) {
 
   const settingsReadFailed = await runTravelHotelComparison({ ...baseInput, channels: ['trivago'] }, {
     env: env({}),
-    rows: [{ channel_id: 'trivago', enabled: true, is_default: true }],
+    rows: [{ channel_id: 'trivago', preference_configured: true, enabled: true, is_default: true }],
     settingsReady: false,
     fetchImpl: failFetch,
   });
@@ -280,8 +280,8 @@ function assertNoSecrets(label, text) {
   }, {
     env: env({}),
     rows: [
-      { channel_id: 'flybest', enabled: true, is_default: true },
-      { channel_id: 'mytour', enabled: false, is_default: false },
+      { channel_id: 'flybest', preference_configured: true, enabled: true, is_default: true },
+      { channel_id: 'mytour', preference_configured: true, enabled: false, is_default: false },
     ],
     flybestToken: { accessToken: 'synthetic-flybest-token', expiresAt: '2099-01-01T00:00:00.000Z' },
     fetchImpl: failFetch,
@@ -302,8 +302,8 @@ function assertNoSecrets(label, text) {
   const notSelected = await runTravelHotelComparison({ ...baseInput, channels: ['trivago'] }, {
     env: env({ TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'rollinggo_synthetic_key' }),
     rows: [
-      { channel_id: 'trivago', enabled: true, is_default: true },
-      { channel_id: 'flybest', enabled: true, is_default: true },
+      { channel_id: 'trivago', preference_configured: true, enabled: true, is_default: true },
+      { channel_id: 'flybest', preference_configured: true, enabled: true, is_default: true },
     ],
     flybestToken: { accessToken: 'synthetic-flybest-token', expiresAt: '2099-01-01T00:00:00.000Z' },
     oauthClient,

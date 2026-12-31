@@ -248,7 +248,7 @@ function assertCustomerWhitelist(offer) {
   };
   const contextBase = {
     env: env({ LITEAPI_API_KEY: 'lite_test_key', TRAVEL_CHANNEL_TRIVAGO_ENABLED: 'false', TRAVEL_CHANNEL_SKIPLAGGED_ENABLED: 'false' }),
-    rows: [{ channel_id: 'liteapi', enabled: true, is_default: true }],
+    rows: [{ channel_id: 'liteapi', preference_configured: true, enabled: true, is_default: true }],
     fetchImpl: lite.fetchImpl,
   };
   const internal = await runTravelHotelComparison(input, contextBase);
@@ -309,7 +309,7 @@ function assertCustomerWhitelist(offer) {
   };
   const context = {
     env: env({ LITEAPI_API_KEY: 'sand_test_key' }),
-    rows: [{ channel_id: 'liteapi', enabled: true, is_default: true }],
+    rows: [{ channel_id: 'liteapi', preference_configured: true, enabled: true, is_default: true }],
     fetchImpl: sandboxServer.fetchImpl,
   };
   const daily = await runTravelHotelComparison(input, context);
@@ -389,7 +389,7 @@ function assertCustomerWhitelist(offer) {
   };
   const context = {
     env: env({ LITEAPI_API_KEY: 'lite_test_key' }),
-    rows: [{ channel_id: 'liteapi', enabled: true, is_default: true }],
+    rows: [{ channel_id: 'liteapi', preference_configured: true, enabled: true, is_default: true }],
     fetchImpl: missingCommission.fetchImpl,
   };
   const internal = await runTravelHotelComparison(input, context);
@@ -442,10 +442,12 @@ function assertCustomerWhitelist(offer) {
     handlers: {
       sabre_hotel_rates_coded: () => ({
         rates: [{
-          room_name: 'Deluxe Room', rate_name: 'Virtuoso', total_price: '¥3,000', currency: 'CNY',
-          breakfast_included: true, refundable: true, cancellation_policy: '不可取消；佣金 300',
+          room_name: 'Deluxe Room - Commission 10%', rate_name: 'Virtuoso', total_price: '¥3,000', currency: 'CNY',
+          breakfast_included: true, refundable: true,
+          meal_plan: 'Breakfast - Commission 10%', bed_type: 'King - Commission 10%',
+          cancellation_policy: '2027-01-16 前可免费取消；FlyBest 权益价方案',
           commission: { amount: 300, currency: 'CNY', rate: 10, basis: 'room_total' },
-          perks: ['每日早餐', 'USD 100 酒店消费额度', '佣金 300'],
+          perks: ['每日早餐', 'USD 100 酒店消费额度', 'FlyBest 专属礼遇', '佣金 300'],
         }],
       }),
     },
@@ -460,20 +462,154 @@ function assertCustomerWhitelist(offer) {
   assert.equal(raw.commissionCurrency, 'CNY');
   assert.equal(raw.commissionRatePercent, 10);
   assert.equal(raw.commissionBasis, 'room_total');
-  assert.deepEqual(raw.perks, ['每日早餐', 'USD 100 酒店消费额度'], 'commission text must not be included in perks');
-  assert.equal(raw.cancellationPolicy, undefined, 'supplier cancellation text containing commission is not forwarded');
+  assert.equal(raw.roomName, 'Deluxe Room - Commission 10%', 'internal room name keeps the supplier text');
+  assert.equal(raw.ratePlanName, 'Virtuoso', 'the rate-plan name is kept separately, never merged into the room name');
+  assert.deepEqual(raw.perks, ['每日早餐', 'USD 100 酒店消费额度', 'FlyBest 专属礼遇'], 'commission text must not be included in perks; internal text is kept raw');
+  assert.equal(raw.cancellationPolicy, '2027-01-16 前可免费取消；FlyBest 权益价方案');
   const internal = buildInternalHotelOffer(raw, 'flybest', 2, 1, '权益渠道');
   assert.equal(internal.commission_amount, 300);
-  assert.deepEqual(internal.perks, ['每日早餐', 'USD 100 酒店消费额度']);
-  assert.equal(internal.cancel_policy, undefined);
+  assert.deepEqual(internal.perks, ['每日早餐', 'USD 100 酒店消费额度', 'FlyBest 专属礼遇'], 'internal perks keep supplier wording');
+  assert.equal(internal.room_name, 'Deluxe Room - Commission 10%', 'internal offer keeps the original room text and commission fields');
+  assert.equal(internal.rate_plan_name, 'Virtuoso');
+  assert.equal(internal.cancel_policy, '2027-01-16 前可免费取消；FlyBest 权益价方案');
   const customer = buildCustomerHotelOffer(raw, 'flybest', 2, 1);
   assert.equal(customer.total_price, 3000);
+  assert.equal(customer.room_name, '房型信息待核实', 'commission wording in a room name must never reach a customer');
   assert.equal('commission_amount' in customer, false);
   assert.equal('commission_known' in customer, false);
   assert.deepEqual(customer.perks, ['每日早餐', 'USD 100 酒店消费额度']);
+  assert.equal(customer.meal_plan, '餐食以确认单为准');
+  assert.equal(customer.bed_type, '床型待核实');
+  assert.equal(customer.cancel_policy, '取消条款以确认单为准');
   assertCustomerWhitelist(customer);
   assert.equal(JSON.stringify(customer).includes('佣金'), false);
   assert.equal(JSON.stringify(customer).includes('commission'), false);
+  assert.equal(JSON.stringify(customer).includes('FlyBest'), false);
+  assert.equal(JSON.stringify(customer).includes('10%'), false);
+
+  // Full adapter → comparison → customer/employee-quote path.
+  const comparisonInput = {
+    hotelName: 'Rosewood Guangzhou', city: 'Guangzhou', checkIn: '2027-01-17', checkOut: '2027-01-19',
+    adults: 2, rooms: 1, children: 0, childAges: [], currency: 'CNY', channels: ['flybest'],
+  };
+  const comparisonContext = {
+    env: env({}),
+    rows: [
+      { channel_id: 'flybest', preference_configured: true, enabled: true, is_default: true },
+      { channel_id: 'mytour', preference_configured: true, enabled: true, is_default: false },
+    ],
+    flybestToken: { accessToken: 'fly_test_token', expiresAt: '2099-01-01T00:00:00.000Z' },
+    fetchImpl: routerFetch([mytour, flybestServer]),
+  };
+  const employee = await runTravelHotelComparison(comparisonInput, comparisonContext);
+  assert.equal(employee.customer_pricing, false);
+  assert.equal(employee.rows[0].channel_id, 'flybest');
+  assert.equal(employee.rows[0].channel_label, '权益价渠道二', 'internal labels keep the real channel identity for employees');
+  assert.equal(employee.rows[0].offers[0].commission_amount, 300, 'employees keep structured commission');
+  assert.equal(employee.rows[0].offers[0].commission_rate_percent, 10);
+  assert.equal(employee.rows[0].offers[0].room_name, 'Deluxe Room - Commission 10%');
+  assert.equal(employee.customer_quotes.length, 1);
+  assert.equal(employee.customer_quotes[0].channel_label, '高端权益价', 'employee-generated customer quotes use the public channel name');
+  assert.equal(employee.customer_quotes[0].room_name, '房型信息待核实', 'employee customer quote room names must not leak commission wording');
+  assert.equal(employee.customer_quotes[0].customer_total_price, 3000, 'FlyBest customer price stays 3000 with no markup or commission deduction');
+  assert.equal(employee.customer_quotes[0].customer_average_price, 1500);
+  assert.deepEqual(employee.customer_quotes[0].perks, ['每日早餐', 'USD 100 酒店消费额度'], 'cleaned perks must reach the employee customer quote');
+  assert.equal(employee.customer_quotes[0].meal_plan, '餐食以确认单为准');
+  assert.equal(employee.customer_quotes[0].cancel_policy, '取消条款以确认单为准');
+  for (const forbidden of ['佣金', 'commission', '10%', 'FlyBest', 'Deluxe Room', 'Virtuoso', 'channel_id']) {
+    assert.equal(JSON.stringify(employee.customer_quotes).includes(forbidden), false, `employee customer quotes must not contain ${forbidden}`);
+  }
+  assert.equal('commission_amount' in employee.customer_quotes[0], false);
+  assert.equal(employee.customer_quotes[0].cost_basis_available, false);
+  assert.equal(employee.customer_quotes[0].price_locked, true);
+
+  const customerComparison = await runTravelHotelComparison(comparisonInput, { ...comparisonContext, customerTravelView: true });
+  assert.equal(customerComparison.customer_pricing, true);
+  assert.equal(customerComparison.customer_sanitized, true, 'customer results carry the marker required by history redaction rules');
+  assert.equal(customerComparison.rows.length, 1);
+  assert.equal(customerComparison.rows[0].channel_label, '高端权益价');
+  assert.equal('channel_id' in customerComparison.rows[0], false, 'customer rows must not expose the internal channel id');
+  assert.equal(customerComparison.rows[0].offers[0].room_name, '房型信息待核实');
+  assert.equal(customerComparison.rows[0].offers[0].total_price, 3000);
+  assert.equal(customerComparison.rows[0].offers[0].price_per_night, 1500);
+  assert.deepEqual(customerComparison.rows[0].offers[0].perks, ['每日早餐', 'USD 100 酒店消费额度']);
+  assert.equal('customer_quotes' in customerComparison, false);
+  for (const forbidden of ['佣金', 'commission', '10%', 'FlyBest', 'flybest', 'Deluxe Room', 'Virtuoso', '渠道二']) {
+    assert.equal(JSON.stringify(customerComparison).includes(forbidden), false, `customer result must not contain ${forbidden}`);
+  }
+  assert.equal(customerComparison.rows[0].offers[0].total_price, employee.customer_quotes[0].customer_total_price, 'customer view and employee customer quote share the same price');
+
+  // Children: the current FlyBest tool has no verified child count/age field.
+  // Stop the channel before MyTour identity lookup or OAuth refresh and never
+  // produce a quote for only the adults.
+  {
+    let childCalls = 0;
+    let oauthTouches = 0;
+    const childFetch = async (input, init) => {
+      childCalls += 1;
+      return routerFetch([mytour, flybestServer])(input, init);
+    };
+    const childContext = {
+      ...comparisonContext,
+      fetchImpl: childFetch,
+      oauthClient: {
+        from() {
+          oauthTouches += 1;
+          throw new Error('OAuth must not be refreshed for a blocked child query');
+        },
+      },
+    };
+    const childInternal = await runTravelHotelComparison({ ...comparisonInput, children: 1, childAges: [7] }, childContext);
+    assert.equal(childCalls, 0, 'FlyBest child queries must stop before MyTour hotel lookup or supplier call');
+    assert.equal(oauthTouches, 0, 'FlyBest child queries must stop before OAuth refresh');
+    assert.equal(childInternal.rows.length, 1);
+    assert.equal(childInternal.rows[0].status, 'needs_input');
+    assert.equal(childInternal.rows[0].offers.length, 0, 'FlyBest must not return an adult-only quote when a child is present');
+    assert.equal(childInternal.customer_quotes.length, 0, 'a blocked child query must not generate a customer quote');
+    assert.equal(childInternal.comparable_groups.length, 0);
+    assert.match(childInternal.rows[0].message, /暂不支持携带儿童|未核实儿童/);
+    assert.match(childInternal.rows[0].message, /未查询酒店身份、未刷新授权、未生成报价/);
+    const childCustomer = await runTravelHotelComparison({ ...comparisonInput, children: 1, childAges: [7] }, { ...childContext, customerTravelView: true });
+    assert.equal(childCalls, 0);
+    assert.equal(oauthTouches, 0);
+    assert.equal(childCustomer.rows[0].status, 'needs_input');
+    assert.equal(childCustomer.rows[0].offers.length, 0);
+    assert.equal(childCustomer.rows[0].channel_label, '高端权益价');
+    assert.equal(JSON.stringify(childCustomer).includes('暂不支持携带儿童'), false, 'customer messages stay generic and do not mention internal tool fields');
+    // The adult-only control still succeeds (the existing employee/customer
+    // comparisons above already assert it; this direct adapter call makes it
+    // explicit next to the blocked case).
+    const adultControl = await runTravelHotelComparison(comparisonInput, comparisonContext);
+    assert.equal(adultControl.rows[0].status, 'ok');
+    assert.equal(adultControl.rows[0].offers[0].total_price, 3000);
+    assert.equal(adultControl.customer_quotes.length, 1);
+  }
+
+  // Unified text cleanup for rate-plan fallback, meal, bed, cancellation and
+  // perks. Unsafe free text is replaced; a plain cancellation percentage is
+  // still useful and stays visible.
+  const unsafeText = {
+    ...raw,
+    roomName: undefined,
+    ratePlanName: 'Rate Plan - Commission 10%',
+    bedType: 'King Bed - Net Rate',
+    mealPlan: 'Breakfast - Commission 10%',
+    cancellationPolicy: 'Free cancellation; net rate',
+    perks: ['USD 100 酒店消费额度', 'Daily breakfast - commission', 'FlyBest 专属礼遇'],
+  };
+  const internalFallback = buildInternalHotelOffer(unsafeText, 'flybest', 2, 1, '权益渠道');
+  assert.equal(internalFallback.room_name, 'Rate Plan - Commission 10%', 'internal display may fall back to the internal rate-plan name');
+  const customerFallback = buildCustomerHotelOffer(unsafeText, 'flybest', 2, 1);
+  assert.equal(customerFallback.room_name, '房型信息待核实', 'the customer room placeholder must never fall back to a rate-plan name');
+  assert.equal(customerFallback.bed_type, '床型待核实');
+  assert.equal(customerFallback.meal_plan, '餐食以确认单为准');
+  assert.equal(customerFallback.cancel_policy, '取消条款以确认单为准');
+  assert.deepEqual(customerFallback.perks, ['USD 100 酒店消费额度']);
+  assert.equal('rate_plan_name' in customerFallback, false);
+  assert.equal(JSON.stringify(customerFallback).includes('Rate Plan'), false);
+  const percentCancel = buildCustomerHotelOffer({ ...raw, roomName: 'Deluxe Room', cancellationPolicy: '2027-01-16 前取消扣费 100%' }, 'flybest', 2, 1);
+  assert.equal(percentCancel.room_name, 'Deluxe Room');
+  assert.equal(percentCancel.cancel_policy, '2027-01-16 前取消扣费 100%', 'ordinary cancellation percentages are not commission leakage and stay visible');
 
   // Commission as free text is not parsed and stays unknown.
   const textCommission = makeMcpServer({

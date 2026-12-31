@@ -40,6 +40,9 @@ import {
   customerActivityPrice,
   customerFlightPrice,
   customerHotelTotal,
+  customerTravelChannelLabel,
+  customerTravelText,
+  isCustomerTravelTextUnsafe,
   roundTravelMoney,
   stayMoneyViews,
   travelChannelCustomerEligible,
@@ -152,6 +155,7 @@ export type ComparisonOffer = {
   total_is_estimate?: boolean;
   tax_included?: boolean | null;
   room_name?: string;
+  rate_plan_name?: string;
   bed_type?: string;
   meal_plan?: string;
   cancel_policy?: string;
@@ -209,6 +213,7 @@ export type CustomerQuotePlan = {
   customer_average_price: number;
   meal_plan: string;
   cancel_policy: string;
+  perks?: string[];
   retrieved_at: string;
   inventory_status: 'known' | 'unknown';
   inventory_remaining: number | null;
@@ -367,9 +372,11 @@ const CHANNEL_ALIASES: Record<string, string> = {
   '道旅': 'rollinggo',
   '主渠道': 'rollinggo',
   '奢隐主渠道': 'rollinggo',
+  '奢隐': 'rollinggo',
   'rollinggo道旅': 'rollinggo',
   trivago: 'trivago',
   '公开住宿价渠道一': 'trivago',
+  '海外公开价': 'trivago',
   skiplagged: 'skiplagged',
   '公开住宿价渠道二': 'skiplagged',
   mytour: 'mytour',
@@ -379,8 +386,10 @@ const CHANNEL_ALIASES: Record<string, string> = {
   'svami/mytour': 'mytour',
   flybest: 'flybest',
   '权益价渠道二': 'flybest',
+  '高端权益价': 'flybest',
   liteapi: 'liteapi',
   '净价渠道': 'liteapi',
+  '海外优惠价': 'liteapi',
   'liteapi/nuitee': 'liteapi',
   nuitee: 'liteapi',
   'nuitée': 'liteapi',
@@ -665,7 +674,7 @@ function safePerksForCustomer(perks: string[] | undefined): string[] | undefined
   const safe = perks
     .map(item => String(item || '').trim().slice(0, 120))
     .filter(Boolean)
-    .filter(item => !/commission|佣金|返佣|返利|抽成|净价|成本|profit|margin|cost/i.test(item));
+    .filter(item => !isCustomerTravelTextUnsafe(item));
   return safe.length ? Array.from(new Set(safe)).slice(0, 12) : undefined;
 }
 
@@ -744,7 +753,8 @@ export function buildInternalHotelOffer(
     price_all_rooms_per_night: views?.allRoomsNightPrice,
     total_is_estimate: offer.totalIsEstimate === true,
     tax_included: offer.taxIncluded ?? null,
-    room_name: offer.roomName,
+    room_name: offer.roomName || offer.ratePlanName || '房型名称未返回',
+    ...(offer.ratePlanName ? { rate_plan_name: offer.ratePlanName } : {}),
     bed_type: offer.bedType,
     meal_plan: offer.mealPlan,
     cancel_policy: offer.cancellationPolicy,
@@ -800,10 +810,10 @@ export function buildCustomerHotelOffer(
     price_per_room_per_night: views.roomNightPrice,
     price_all_rooms_per_night: views.allRoomsNightPrice,
     tax_included: offer.taxIncluded ?? null,
-    room_name: offer.roomName,
-    bed_type: offer.bedType,
-    meal_plan: offer.mealPlan,
-    cancel_policy: safeCustomerText(offer.cancellationPolicy),
+    room_name: customerTravelText(offer.roomName, '房型信息待核实'),
+    bed_type: offer.bedType ? customerTravelText(offer.bedType, '床型待核实') : undefined,
+    meal_plan: offer.mealPlan ? customerTravelText(offer.mealPlan, '餐食以确认单为准') : undefined,
+    cancel_policy: offer.cancellationPolicy ? customerTravelText(offer.cancellationPolicy, '取消条款以确认单为准', { allowPercent: true }) : undefined,
     cancel_deadline: offer.cancelDeadline,
     refundable: offer.refundable ?? null,
     perks: safePerksForCustomer(offer.perks),
@@ -968,6 +978,16 @@ async function runHotelAdapter(
         fetchImpl,
       });
     case 'flybest': {
+      // The current FlyBest Sabre tool has no verified child-count/age field.
+      // Never silently drop children: stop this channel before any MyTour
+      // identity call or OAuth refresh and return no quote.
+      if ((input.children || 0) > 0 || (input.childAges?.length || 0) > 0) {
+        return needsInputResult(
+          'flybest',
+          nowMs(),
+          'FlyBest 权益房接口当前未核实儿童人数和年龄字段，暂不支持携带儿童查询；未查询酒店身份、未刷新授权、未生成报价。',
+        );
+      }
       if (rooms > 1) {
         const startedAt = nowMs();
         return needsInputResult('flybest', startedAt, 'FlyBest 权益房接口当前只按单间入住人数查询，不能确认多间房总价；请改为 1 间房或单独核对。');
@@ -1066,7 +1086,9 @@ export async function runTravelHotelComparison(
     })(),
   };
   for (const view of selectedViews) {
-    const label = view.label;
+    const label = customerView
+      ? (customerTravelChannelLabel(view.id, view.label) || view.label)
+      : view.label;
     const preflight = selectedViewResultMessage(view, 'hotel');
     if (preflight) {
       const preflightStatus = activePriceCapability(view, 'hotel') ? rowStatusForView(view) : 'not_applicable';
@@ -1170,7 +1192,8 @@ export async function runTravelHotelComparison(
             price_nature: 'customer_reference',
             cost_basis_available: false,
             price_locked: true,
-            channel_label: label,
+            channel_label: customerTravelChannelLabel(view.id, label) || label,
+            ...(customerOffer.perks && customerOffer.perks.length ? { perks: customerOffer.perks } : {}),
           });
         }
       }
@@ -1535,12 +1558,15 @@ export async function runTravelFlightComparison(
   const observations: TravelChannelObservation[] = [];
   const tasks: Array<Promise<void>> = [];
   for (const view of selectedViews) {
+    const label = customerView
+      ? (customerTravelChannelLabel(view.id, view.label) || view.label)
+      : view.label;
     const preflight = selectedViewResultMessage(view, 'flight');
     if (preflight) {
       const preflightStatus = activePriceCapability(view, 'flight') ? rowStatusForView(view) : 'not_applicable';
       rows.push({
         ...(customerView ? {} : { channel_id: view.id }),
-        channel_label: view.label,
+        channel_label: label,
         status: preflightStatus,
         message: customerView ? customerRowMessage(preflightStatus) : preflight,
         retrieved_at: now().toISOString(),
@@ -1565,7 +1591,7 @@ export async function runTravelFlightComparison(
           : result.status === 'error' ? 'unavailable' : result.status;
         rows.push({
           channel_id: view.id,
-          channel_label: view.label,
+          channel_label: label,
           status,
           message: customerRowMessage(status, result.offers.length > 0),
           retrieved_at: result.retrievedAt,
@@ -1576,7 +1602,7 @@ export async function runTravelFlightComparison(
       const shaped = result.offers.map(buildInternalFlight);
       rows.push({
         channel_id: view.id,
-        channel_label: view.label,
+        channel_label: label,
         status: result.status,
         message: neutralized(result.message || '', view.label) || '',
         retrieved_at: result.retrievedAt,
@@ -1726,12 +1752,15 @@ export async function runTravelActivityComparison(
   const observations: TravelChannelObservation[] = [];
   const tasks: Array<Promise<void>> = [];
   for (const view of selectedViews) {
+    const label = customerView
+      ? (customerTravelChannelLabel(view.id, view.label) || view.label)
+      : view.label;
     const preflight = selectedViewResultMessage(view, 'activity');
     if (preflight) {
       const preflightStatus = activePriceCapability(view, 'activity') ? rowStatusForView(view) : 'not_applicable';
       rows.push({
         ...(customerView ? {} : { channel_id: view.id }),
-        channel_label: view.label,
+        channel_label: label,
         status: preflightStatus,
         message: customerView ? customerRowMessage(preflightStatus) : preflight,
         retrieved_at: now().toISOString(),
@@ -1768,7 +1797,7 @@ export async function runTravelActivityComparison(
           : result.status === 'error' ? 'unavailable' : result.status;
         rows.push({
           channel_id: view.id,
-          channel_label: view.label,
+          channel_label: label,
           status,
           message: customerRowMessage(status, result.offers.length > 0),
           retrieved_at: result.retrievedAt,
@@ -1779,7 +1808,7 @@ export async function runTravelActivityComparison(
       const shaped = result.offers.map(buildInternalActivity).filter((item): item is ActivityComparisonRow['experiences'][number] => item !== null);
       rows.push({
         channel_id: view.id,
-        channel_label: view.label,
+        channel_label: label,
         status: result.status,
         message: neutralized(result.message || '', view.label) || '',
         retrieved_at: result.retrievedAt,

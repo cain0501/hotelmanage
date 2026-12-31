@@ -150,6 +150,40 @@ function commissionSum(value: unknown): { amount: number; currency?: string } | 
   return null;
 }
 
+const LITEAPI_SUPPLIER_NET_KEYS = [
+  'netPrice', 'net_price', 'netRate', 'net_rate', 'netAmount', 'net_amount',
+  'netTotal', 'net_total', 'priceNet', 'price_net', 'netPriceAmount', 'net_price_amount', 'net',
+];
+
+/**
+ * Some LiteAPI responses already contain a supplier-stated net amount. In
+ * that case it is the trusted net and we must not subtract commission again.
+ * Only explicit net-named structured/number fields are accepted.
+ */
+function liteApiSupplierNet(
+  roomType: Record<string, unknown>,
+  rate: Record<string, unknown>,
+  fallbackCurrency?: string,
+): { amount?: number; currency?: string } {
+  for (const container of [rate, roomType]) {
+    for (const key of LITEAPI_SUPPLIER_NET_KEYS) {
+      if (!(key in container)) continue;
+      const value = container[key];
+      if (value === null || value === undefined || value === '') continue;
+      const parsed = isRecord(value)
+        ? firstAmount(value)
+        : typeof value === 'string'
+          ? parseLocalizedAmount(value)
+          : firstAmount(value);
+      if (parsed.amount === undefined || !(parsed.amount > 0)) continue;
+      const currency = parsed.currency
+        || asString(container.currency) || asString(container.priceCurrency) || fallbackCurrency;
+      return { amount: parsed.amount, ...(currency ? { currency: String(currency).toUpperCase() } : {}) };
+    }
+  }
+  return {};
+}
+
 const roundMoney = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
 
 function liteApiHotelList(payload: Record<string, unknown>): Record<string, unknown>[] {
@@ -252,13 +286,18 @@ function liteApiOfferFromRoomType(
   const commissionKnown = commissionDeclared && !commissionCurrencyConflict;
   const commissionCurrencyVerified = commissionTotal === 0
     || Boolean(commissionCurrency && grossCurrency && commissionCurrency === grossCurrency);
-  const netKnown = commissionKnown
+  const supplierNet = liteApiSupplierNet(roomType, first, grossCurrency || commissionCurrency);
+  const supplierNetKnown = typeof supplierNet.amount === 'number' && supplierNet.amount > 0 && Boolean(supplierNet.currency);
+  const computedNetKnown = commissionKnown
     && Boolean(grossCurrency)
     && commissionCurrencyVerified
     && commissionTotal >= 0
     && commissionTotal <= grossTotal;
-  const netTotal = netKnown ? roundMoney(grossTotal - commissionTotal) : undefined;
-  const currency = grossCurrency || commissionCurrency || undefined;
+  const netKnown = supplierNetKnown || computedNetKnown;
+  const netTotal = supplierNetKnown
+    ? roundMoney(supplierNet.amount as number)
+    : computedNetKnown ? roundMoney(grossTotal - commissionTotal) : undefined;
+  const currency = supplierNet.currency || grossCurrency || commissionCurrency || undefined;
   const pricePerNight = netTotal === undefined
     ? undefined
     : roundMoney(netTotal / Math.max(1, nights) / Math.max(1, rooms));
@@ -303,7 +342,9 @@ function liteApiOfferFromRoomType(
     providerHotelId: hotelId,
     priceNote: [
       'LiteAPI 渠道价',
-      netKnown
+      supplierNetKnown
+        ? `含佣总价 ${roundMoney(grossTotal)}${grossCurrency ? ` ${grossCurrency}` : ''}，供应商已返回净价 ${netTotal}${currency ? ` ${currency}` : ''}，未再次扣佣；${commissionKnown ? `佣金 ${roundMoney(commissionTotal)}` : '佣金未提供'}`
+        : netKnown
         ? `含佣总价 ${roundMoney(grossTotal)}${currency ? ` ${currency}` : ''}，佣金 ${roundMoney(commissionTotal)}，已按总价扣佣一次估算净价 ${netTotal}`
         : commissionKnown
           ? '已返回佣金金额，但币种或扣佣依据不完整，未推算净价或对客售价'
@@ -893,7 +934,11 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
     totalIsEstimate,
     priceBasis: 'perks_rate',
     taxIncluded: null,
-    roomName: room || rateName || '权益价方案',
+    // Internal room name; the rate plan name is kept separately and is never
+    // used as customer-facing room text (it may contain commission or
+    // supplier-program wording).
+    roomName: room,
+    ...(rateName ? { ratePlanName: rateName } : {}),
     bedType: cleanSupplierText(record.bed_type ?? record.bedType, 100),
     mealPlan: normalizeMealLabel(meal) || (breakfast ? '含早餐' : undefined),
     cancellationPolicy,

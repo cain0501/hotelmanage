@@ -71,12 +71,12 @@ const now = new Date('2026-12-31T03:00:00.000Z');
     TRAVEL_PROVIDER: 'rollinggo', ROLLINGGO_API_KEY: 'x', LITEAPI_API_KEY: 'sand_x', DIRECTRATE_API_KEY: 'dr_x', CTRIP_WENDAO_TOKEN: 'ct_x',
   }), { authorized: { flybest: true } });
   const rows = [
-    { channel_id: 'trivago', enabled: false, is_default: false, updated_at: '2026-12-30T00:00:00Z' },
-    { channel_id: 'liteapi', enabled: true, is_default: false },
-    { channel_id: 'directrate', enabled: true, is_default: true, last_test_status: 'success', last_test_message: 'ok', last_test_latency_ms: 321, last_test_at: '2026-12-30T01:00:00Z', last_success_at: '2026-12-30T01:00:00Z', last_query_status: 'failed', last_query_message: 'quota', last_query_latency_ms: 45, last_query_at: '2026-12-30T02:00:00Z' },
-    { channel_id: 'mytour', enabled: true, is_default: true },
-    { channel_id: 'flybest', enabled: true, is_default: true, auth_expires_at: '2027-01-10T00:00:00Z' },
-    { channel_id: 'ctrip', enabled: true, is_default: true, auth_expires_at: '2026-12-01T00:00:00Z' },
+    { channel_id: 'trivago', preference_configured: true, enabled: false, is_default: false, updated_at: '2026-12-30T00:00:00Z' },
+    { channel_id: 'liteapi', preference_configured: true, enabled: true, is_default: false },
+    { channel_id: 'directrate', preference_configured: true, enabled: true, is_default: true, last_test_status: 'success', last_test_message: 'ok', last_test_latency_ms: 321, last_test_at: '2026-12-30T01:00:00Z', last_success_at: '2026-12-30T01:00:00Z', last_query_status: 'failed', last_query_message: 'quota', last_query_latency_ms: 45, last_query_at: '2026-12-30T02:00:00Z' },
+    { channel_id: 'mytour', preference_configured: true, enabled: true, is_default: true },
+    { channel_id: 'flybest', preference_configured: true, enabled: true, is_default: true, auth_expires_at: '2027-01-10T00:00:00Z' },
+    { channel_id: 'ctrip', preference_configured: true, enabled: true, is_default: true, auth_expires_at: '2026-12-01T00:00:00Z' },
   ];
   const views = mergeTravelChannelSettings(statuses, rows, now);
   const byId = new Map(views.map(channel => [channel.id, channel]));
@@ -96,7 +96,7 @@ const now = new Date('2026-12-31T03:00:00.000Z');
   assert.equal(byId.get('flybest').authExpiresAt, '2027-01-10T00:00:00Z');
   assert.equal(byId.get('ctrip').authExpiry.status, 'expired');
   const testOnly = mergeTravelChannelSettings(statuses, [{
-    channel_id: 'trivago', enabled: true, is_default: true, last_test_status: 'failed', last_test_message: 'network', last_test_latency_ms: 10, last_test_at: '2026-12-30T03:00:00Z',
+    channel_id: 'trivago', preference_configured: true, enabled: true, is_default: true, last_test_status: 'failed', last_test_message: 'network', last_test_latency_ms: 10, last_test_at: '2026-12-30T03:00:00Z',
   }], now);
   assert.equal(testOnly.find(channel => channel.id === 'trivago').connection, 'test_failed');
 

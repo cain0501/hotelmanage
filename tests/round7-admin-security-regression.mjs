@@ -82,7 +82,7 @@ assert.match(migration, /assistant_messages_redact_internal_travel/, 'assistant 
 assert.match(migration, /assistant_tool_calls_redact_travel/, 'tool-call history must redact raw travel results');
 assert.match(migration, /travel_history_json_has_internal/, 'history redaction must detect nested internal keys');
 assert.match(migration, /customer_sanitized/, 'only server-rebuilt customer results may survive history redaction');
-assert.match(migration, /update public\.assistant_messages[\s\S]{0,120}metadata \? 'travel_results'/, 'existing travel history must be rewritten once');
+assert.match(migration, /update public\.assistant_messages[\s\S]{0,160}jsonb_typeof\(metadata -> 'travel_results'\) = 'array'[\s\S]{0,80}jsonb_array_length\(metadata -> 'travel_results'\) > 0/, 'existing non-empty travel history must be rewritten once and empty arrays/free text left untouched');
 assert.match(migration, /last_query_status/, 'actual query telemetry must be persisted separately from connection tests');
 assert.match(migration, /last_query_success_at/, 'last successful query time must be stored');
 assert.match(migration, /travel_channel_oauth_states/, 'OAuth state table must exist');

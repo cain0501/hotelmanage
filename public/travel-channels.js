@@ -917,14 +917,57 @@
 
   const LEGACY_TRAVEL_KINDS=new Set(['hotel_reference_search','hotel_rate_plans','hotel_static_info','hotel_search_tags']);
   const CHANNEL_COMPARE_KINDS=['hotel_channel_comparison','flight_channel_comparison','activity_channel_comparison'];
+  const CUSTOMER_TRAVEL_LABELS={rollinggo:'奢隐',liteapi:'海外优惠价',trivago:'海外公开价',flybest:'高端权益价',ctrip:'携程问道'};
+  const CUSTOMER_LEGACY_LABELS={ '主渠道':'奢隐','奢隐主渠道':'奢隐','公开住宿价渠道一':'海外公开价','净价渠道':'海外优惠价','权益价渠道二':'高端权益价','独立授权渠道一':'携程问道' };
+  function customerVisibleChannelLabel(row){
+    const id=String(row?.channel_id||'');
+    if(id==='directrate')return null;
+    if(CUSTOMER_TRAVEL_LABELS[id])return CUSTOMER_TRAVEL_LABELS[id];
+    const label=String(row?.channel_label||'');
+    if(label==='积分渠道')return null;
+    return CUSTOMER_LEGACY_LABELS[label]||label;
+  }
+  // Server results are already mapped. This display-only normalization keeps
+  // old customer-safe history on the latest public names and removes any
+  // legacy Directrate row without re-pricing anything.
+  function normalizeCustomerTravelResult(result){
+    if(!result||result.customer_pricing!==true)return result;
+    if(result.channel_id==='directrate'||result.channel_label==='积分渠道')return null;
+    const copy={...result};
+    if(typeof result.channel_label==='string'){
+      const label=customerVisibleChannelLabel(result);
+      if(label===null)return null;
+      copy.channel_label=label;
+    }
+    copy.rows=(Array.isArray(result.rows)?result.rows:[]).map(row=>{
+      const label=customerVisibleChannelLabel(row);
+      return label===null?null:{...row,channel_label:label};
+    }).filter(Boolean);
+    if(Array.isArray(result.comparable_groups)){
+      copy.comparable_groups=result.comparable_groups.map(group=>{
+        const rawOffers=Array.isArray(group.offers)?group.offers:[];
+        const offers=rawOffers.map(offer=>{
+          const label=customerVisibleChannelLabel(offer);
+          return label===null?null:{...offer,channel_label:label};
+        }).filter(Boolean);
+        // If a hidden channel was part of a group, its advertised lowest may
+        // have come from that channel. Drop the whole group instead of making
+        // a possibly wrong lowest-price claim from the remaining offers.
+        if(offers.length!==rawOffers.length)return null;
+        return offers.length?{...group,offers}:null;
+      }).filter(Boolean);
+    }
+    return copy;
+  }
   if(typeof window.renderAssistantTravelResults==='function'){
     const previousRenderTravel=window.renderAssistantTravelResults;
     window.renderAssistantTravelResults=function(results){
       if(!Array.isArray(results)||!results.length)return '';
-      const legacy=results.filter(item=>item&&typeof item==='object'&&LEGACY_TRAVEL_KINDS.has(String(item.kind||'')));
+      const normalizedResults=results.map(normalizeCustomerTravelResult).filter(Boolean);
+      const legacy=normalizedResults.filter(item=>item&&typeof item==='object'&&LEGACY_TRAVEL_KINDS.has(String(item.kind||'')));
       const legacyHtml=legacy.length?previousRenderTravel(legacy):'';
       const latest=new Map();
-      for(const item of results){
+      for(const item of normalizedResults){
         if(!item||typeof item!=='object')continue;
         const kind=String(item.kind||'');
         if(CHANNEL_COMPARE_KINDS.includes(kind))latest.set(kind,item);

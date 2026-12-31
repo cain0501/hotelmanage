@@ -10,6 +10,8 @@ export type TravelChannelTestStatus = 'never' | 'success' | 'failed';
 
 export type TravelChannelSettingRow = {
   channel_id: string;
+  /** True only when an admin explicitly saved enabled/isDefault preferences. */
+  preference_configured?: boolean | null;
   enabled?: boolean | null;
   is_default?: boolean | null;
   last_test_status?: string | null;
@@ -97,6 +99,7 @@ export function normalizeTravelChannelRows(input: unknown): TravelChannelSetting
     .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object' && !Array.isArray(row))
     .map((row) => ({
       channel_id: String(row.channel_id || '').trim(),
+      preference_configured: parseBool(row.preference_configured),
       enabled: parseBool(row.enabled),
       is_default: parseBool(row.is_default),
       last_test_status: typeof row.last_test_status === 'string' ? row.last_test_status : null,
@@ -133,7 +136,7 @@ export async function loadTravelChannelSettings(
   try {
     const { data, error } = await clientLike
       .from(TRAVEL_CHANNEL_SETTINGS_TABLE)
-      .select('channel_id,enabled,is_default,last_test_status,last_test_message,last_test_latency_ms,last_test_at,last_success_at,last_query_status,last_query_message,last_query_latency_ms,last_query_at,last_query_success_at,quota_remaining,quota_total,quota_unit,quota_note,auth_expires_at,updated_by,created_at,updated_at');
+      .select('channel_id,preference_configured,enabled,is_default,last_test_status,last_test_message,last_test_latency_ms,last_test_at,last_success_at,last_query_status,last_query_message,last_query_latency_ms,last_query_at,last_query_success_at,quota_remaining,quota_total,quota_unit,quota_note,auth_expires_at,updated_by,created_at,updated_at');
     if (error) {
       if (isMissingRelationError(error)) {
         return { rows: [], schemaReady: false, error: '尚未应用旅行渠道迁移，已暂停自动旅行查询。' };
@@ -167,16 +170,20 @@ export function mergeTravelChannelSettings(
   return statuses.map((status) => {
     const row = byId.get(status.id);
     const baseAvailable = status.state === 'available' && status.enabled;
+    const hasPreference = row?.preference_configured === true;
     // Absent preference is NOT consent for paid or billing-unclear channels.
     // Only channels explicitly marked free/default-on in the catalogue inherit
     // enabled=true when no admin row exists.
-    const enabled = baseAvailable ? (row?.enabled ?? status.defaultEnabled) : false;
-    const disabledByAdmin = baseAvailable && row?.enabled === false;
+    const enabled = baseAvailable
+      ? (hasPreference ? (row?.enabled ?? status.defaultEnabled) : status.defaultEnabled)
+      : false;
+    const disabledByAdmin = baseAvailable && hasPreference && row?.enabled === false;
     const state = baseAvailable
       ? (enabled ? 'available' : 'disabled')
       : status.state;
     const reason = disabledByAdmin ? `管理员已在渠道管理中停用。${status.reason}` : status.reason;
-    const isDefault = baseAvailable && enabled && !status.isHelper && (row?.is_default ?? status.isDefault);
+    const isDefault = baseAvailable && enabled && !status.isHelper
+      && (hasPreference ? (row?.is_default ?? status.isDefault) : status.isDefault);
     const testStatus: TravelChannelTestStatus = row?.last_test_status === 'success'
       ? 'success'
       : row?.last_test_status === 'failed'
@@ -279,6 +286,7 @@ export function upsertPreferenceRows(
   const byId = new Map(currentRows.map(row => [row.channel_id, row]));
   return changes.map(change => ({
     channel_id: change.id,
+    preference_configured: true,
     enabled: change.enabled,
     is_default: change.enabled && change.isDefault,
     updated_by: actorUserId,

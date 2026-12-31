@@ -113,3 +113,16 @@
 - 本地验证：Node 单测 56/56、四组 SQL 检查、原有全量浏览器 E2E、第 7 轮浏览器检查、Round 6/7 TypeScript 与 Edge shim 类型检查全部通过。返工后再次执行免 Key 真实只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour 最终全部成功；重试中曾遇到公共接口 429 限流）。
 - 尚未真实验证：LiteAPI/Directrate/Ctrip 真实密钥调用、FlyBest 真实 OAuth 与真实佣金字段、供应商计费单位、真实模型调用新工具、生产迁移/部署。只能用模拟通过的结论不能代替这些真实联调。
 - 详细逐项说明、限制与复跑命令见 `docs/round7-travel-channel-integration.md`；复审交接见 `docs/round7-review-handoff.md`。
+
+## 2026-12-31 更新：第七轮第二次返工
+
+按 `docs/round7-rework-02.md` 完成第二轮整改，未变更要求沿用 `docs/round7-rework-01.md`：
+
+- 对客渠道名称：服务端统一映射为 道旅 RollingGo→奢隐、LiteAPI/Nuitée→海外优惠价、Trivago→海外公开价、FlyBest→高端权益价、携程问道→携程问道；Directrate 对普通用户完全隐藏（不调用、不显示名称/积分/估值/占位行/不可用提示、不计入展示渠道数）。内部渠道标识、内部标签和原价/佣金/积分权限不变；覆盖旧单渠道入口、多渠道比价、AI 回复、卡片、表格、可比组、历史回放及客户报价预览/复制/导出。
+- 定价：RollingGo 渠道参考总价 +7%；LiteAPI 可信净总价 +7%，显式供应商净价直接使用、不再扣佣（含佣 1100−佣金 100→净 1000→客户 1070）；Trivago 公开价与 FlyBest 房价不加价，FlyBest 保留权益；同一报价重开/复制/导出不二次加价；Skiplagged、机票、Viator 沿用原规则。
+- FlyBest 对客文本：房型名、套餐名回退、餐食、床型、权益、取消条款统一清理，无法可靠分离用安全占位；内部结构化佣金保留。`Deluxe Room - Commission 10%`、3000 房价、300 佣金夹具通过适配器到对客结果验证；USD 100 酒店消费额度进入员工客户报价、预览、复制、导出和图片。
+- FlyBest 儿童：不支持携带儿童时在 MyTour 身份查询/OAuth 刷新之前停止并提示，不生成报价或客户报价；纯成人查询保持正常。
+- 偏好与迁移：新增 `preference_configured` 区分“未设置”和“明确关闭”，遥测/测试首次写入不再把渠道自动停用；管理员旧偏好按 `updated_by` 回填；历史摘要仅在非空 `travel_results` 或实际旅行工具记录时清理，空数组/缺键/普通会话保留，迁移重跑幂等。
+- 数据库 OAuth 工具可用性：AI 工具可用性判断纳入数据库 FlyBest 授权状态；有效数据库令牌在无环境令牌时也能让模型得到并实际调用 `compare_travel_hotels`，授权解除或停用后隐藏并拒绝强制调用，保持懒刷新。
+- 本地验证：Node 单测 58/58、四组隔离 SQL、两套 TypeScript 与 Edge shim、两组 Edge headless 浏览器模拟全部通过。第二次返工未执行真实 OAuth、真实供应商或真实模型联调；此前免 Key 公共只读结果仅作为第一次返工留存证据。
+- 详细逐项说明、限制与复跑命令见 `docs/round7-travel-channel-integration.md`；第二次返工交接见 `docs/round7-review-handoff.md`。

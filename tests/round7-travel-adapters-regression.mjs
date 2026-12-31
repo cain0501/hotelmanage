@@ -491,7 +491,7 @@ function trivagoPayload(price = '¥100', options = {}) {
   };
   const result = await runTravelHotelComparison(baseInput, {
     env: env({}),
-    rows: [{ channel_id: 'skiplagged', enabled: false, is_default: false }],
+    rows: [{ channel_id: 'skiplagged', preference_configured: true, enabled: false, is_default: false }],
     fetchImpl: routerFetch([trivago]),
     observe: async items => observations.push(...items),
   });
@@ -512,7 +512,7 @@ function trivagoPayload(price = '¥100', options = {}) {
   assert.doesNotMatch(JSON.stringify(result), /Trivago|Skiplagged|LiteAPI|FlyBest|Directrate|携程问道|RollingGo|道旅/, 'normal comparison results must keep upstream brands out of display text');
 
   const customer = await runTravelHotelComparison(baseInput, {
-    env: env({}), rows: [{ channel_id: 'skiplagged', enabled: false, is_default: false }], fetchImpl: routerFetch([trivago]), customerTravelView: true,
+    env: env({}), rows: [{ channel_id: 'skiplagged', preference_configured: true, enabled: false, is_default: false }], fetchImpl: routerFetch([trivago]), customerTravelView: true,
   });
   assert.equal(customer.customer_pricing, true);
   assert.equal(customer.rows[0].offers[0].price_per_night, 100, 'Trivago customer view is zero markup');
@@ -600,9 +600,9 @@ function trivagoPayload(price = '¥100', options = {}) {
 // ---------- Channel selection policy ----------
 {
   const views = mergeTravelChannelSettings(travelChannelStatuses(env({})), [
-    { channel_id: 'skiplagged', enabled: false, is_default: false },
-    { channel_id: 'directrate', enabled: true, is_default: true },
-    { channel_id: 'mytour', enabled: true, is_default: true },
+    { channel_id: 'skiplagged', preference_configured: true, enabled: false, is_default: false },
+    { channel_id: 'directrate', preference_configured: true, enabled: true, is_default: true },
+    { channel_id: 'mytour', preference_configured: true, enabled: true, is_default: true },
   ]);
   const defaults = selectChannelsForKind(views, 'hotel', undefined);
   assert.equal(defaults.mode, 'default');
