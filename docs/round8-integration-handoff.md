@@ -1,9 +1,9 @@
-# 第八轮服务端 + UI 本地集成交接
+# 第八轮服务端 + UI 集成交接
 
 更新时间：2026-12-31（Asia/Shanghai）。
 
 > **给 GPT/Codex 的提示**
-> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的本地验证分支状态。它没有合并 `main`，没有部署，也没有修改生产数据。
+> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的状态。经负责人授权，本分支已推送并合入 `main`，用于更新 GitHub Pages 前端网站以便测试；生产后端函数、数据库迁移和生产数据仍未部署/修改。
 > 分支为 `round8-integration`（本地），工作目录同样是 `E:\hotelmanage-ui`。原 `round8-ui` 与 `round8-pricing` 分支保留不动。
 
 ## 1. 集成分支与提交
@@ -12,7 +12,7 @@
 - 合入：`round8-pricing@c662ed4`（含后端实现、分身自审修复 `e07b9e5` 和服务端交接文档）。
 - 合并提交：`6c9123f` `merge: combine round8 backend and UI for integration`（无冲突）。
 - 本集成交接文档与后续协议适配的提交：`fix: integrate round8 UI with updated backend contract`（在 `round8-integration` 上）。
-- **未 push、未合并 main、未部署**。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 与 `round8-integration` 为本地分支。
+- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**后端函数、数据库迁移和生产数据未部署/未修改。**
 - `round8-integration` 基于 `round8-ui`，因此包含完整 UI 改动与所有服务端改动；两个原分支没有删除或改写。
 
 ## 2. 合并后补充的后端契约适配
@@ -83,12 +83,12 @@ $env:ROUND8_BRANCH = 'round8-integration'
 
 1. 后端第八轮实现与分身自审修复（`round8-pricing` 的两个提交）。
 2. UI 第八轮实现、20 张截图、UI 交接单（`round8-ui@418dabb`）。
-3. 两端已在本地 `round8-integration` 合并，70/70 单测、三套 typecheck、四组 SQL、三套浏览器回归全部通过。
+3. 两端已在 `round8-integration` 合并，70/70 单测、三套 typecheck、四组 SQL、三套浏览器回归全部通过；该分支已推送并合入 `main`，用于前端网站测试。
 4. 新协议的客户 `match_summary`、`on_request` 参考标记、供应商截断提示已在 UI 侧适配并有测试。
 
 上线前仍需完成/确认：
 
-1. **合并与发布**：`round8-integration` 目前只在本地；是否合并到 `main`、是否 push、是否部署生产，需要负责人/Codex 决定并执行。本轮没有做任何这些动作。`round8-ui` 已在 origin；`round8-pricing` 仍仅本地。
+1. **前端网站发布**：负责人已授权把 `round8-integration` 合并到 `main` 并推送，GitHub Pages 将发布 `public/` 前端；打开 [网站](https://cain0501.github.io/hotelmanage/) 登录即可测试新界面。生产后端函数、数据库迁移仍未部署，所以线上新查价接口仍会走旧对话回退；完整后端联调和生产发布仍需 Codex/负责人确认。
 2. **真实后端联调**：真实 JWT/CORS、`travel_quote` SSE 在 Edge/Cloudflare 下的缓冲与断开、真实渠道调用次数、真实 OAuth/API Key、真实模型与历史消息隔离。UI 在接口 404/405 或不支持 mode 时会回退旧对话路径，但真实后端必须部署并保持字段约定。
 3. **生产迁移**：`20261231120000_round8_hotel_intelligence.sql` 尚未应用；生产 `hotel_profiles` 的 RLS/角色权限、触发器行为需核实。新资格/代码字段只能由 service-role 管理接口写入，不能由浏览器直写。
 4. **真实素材**：真实字体、真实酒店/房型图片及其 CSP/授权链接、真实 CDN 失败回退未验证。
