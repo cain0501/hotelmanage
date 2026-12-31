@@ -16,6 +16,8 @@
   const byId = id => document.getElementById(id);
   const numberFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
   const prefersReducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const RATE_TABLE_DEFAULT_ROOMS = 3;
+  const roundMoney = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
   const ICONS = {
     pin: '<path d="M12 21s6-5.1 6-11a6 6 0 1 0-12 0c0 5.9 6 11 6 11Z"/><circle cx="12" cy="10" r="2.2"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/>',
@@ -756,23 +758,365 @@
     </footer>`;
   }
 
+  function buildRateChannelGroups(result, filters = {}) {
+    const rows = Array.isArray(result?.rows) ? result.rows : [];
+    const all = M.rowOffers(result).filter(item => M.offerMatchesFilters(item.view, filters));
+    const output = [];
+    rows.forEach((row, rowIndex) => {
+      const items = all.filter(item => item.rowIndex === rowIndex);
+      if (!items.length) return;
+      const rooms = [];
+      const roomMap = new Map();
+      for (const item of items) {
+        const view = item.view;
+        const key = `${String(view.roomName || '').trim().toLowerCase()}|${view.bedClass || 'unknown'}|${String(view.bedType || '').trim().toLowerCase()}`;
+        if (!roomMap.has(key)) {
+          const room = {
+            key, roomName: view.roomName, bedClass: view.bedClass, bedType: view.bedType,
+            bedLabel: view.bedLabel, items: [],
+          };
+          roomMap.set(key, room);
+          rooms.push(room);
+        }
+        roomMap.get(key).items.push(item);
+      }
+      const first = items[0].view;
+      const rowId = first.rowId || `row-${rowIndex}`;
+      output.push({
+        key: `rate:${rowId}`, rowId, rowIndex,
+        channelLabel: first.channelLabel || M.channelLabelText(row?.channel_label || row?.channel_id || '渠道', result?.customer_pricing === true),
+        channelId: first.channelId,
+        isPoints: items.every(item => item.view.isPoints),
+        rooms, allItems: items,
+      });
+    });
+    return output;
+  }
+
+  function rateCreditText(perks) {
+    const list = Array.isArray(perks) ? perks : [];
+    const credit = list.find(perk => /额度|消费|credit/i.test(perk));
+    if (!credit) return '';
+    const symbols = { USD: '$', CNY: '¥', RMB: '¥', HKD: 'HK$', SGD: 'S$', JPY: '¥', EUR: '€', GBP: '£', AUD: 'A$', CAD: 'C$' };
+    const symbol = credit.match(/(?:US\$|HK\$|S\$|A\$|C\$|[$¥£€])\s*\d[\d,]*(?:\.\d+)?/);
+    if (symbol) return symbol[0].replace(/\s+/g, '');
+    const code = credit.match(/\b(USD|CNY|RMB|HKD|SGD|JPY|EUR|GBP|AUD|CAD)\s*(\d[\d,]*(?:\.\d+)?)/i);
+    return code ? `${symbols[code[1].toUpperCase()] || code[1].toUpperCase()}${code[2]}` : '';
+  }
+
+  function rateBenefitText(view) {
+    const text = (Array.isArray(view.perks) ? view.perks : []).join(' ');
+    if (!/双早|双人早餐|二人早餐|两份早餐|双份早餐/.test(text)) return '';
+    const credit = rateCreditText(view.perks);
+    return credit ? `双早 + ${credit}` : '双早';
+  }
+
+  function ratePlanLabel(view) {
+    const name = view.ratePlanName || '';
+    if (!name) return '';
+    let kind = '';
+    if (view.priceKind === 'perks' && view.priceBasisLabel !== '权益价') kind = '权益价';
+    else if (view.priceKind === 'cash' && view.priceBasisLabel === '公开价') kind = '公开价';
+    return kind && !name.includes(kind) ? `${name} · ${kind}` : name;
+  }
+
+  function rateCancelText(view) {
+    if (view.cancellationClass === 'non_refundable') return view.cancellationLabel || view.cancelPolicy || '不可退';
+    if (view.cancellationClass === 'unknown' && !view.cancelPolicy) return '—';
+    return view.cancelPolicy || view.cancellationLabel || '退改未返回';
+  }
+
+  function rateCancelTone(view) {
+    if (view.cancellationClass === 'free_cancel') return 'is-free';
+    if (view.cancellationClass === 'non_refundable') return 'is-no';
+    return 'is-neutral';
+  }
+
+  function rateMoneyText(value, currency, fallback = '待核') {
+    return value === null || value === undefined ? fallback : M.formatMoney(value, currency);
+  }
+
+  function rateKv(label, valueHtml) {
+    return `<div class="r8-rate-kv"><span>${esc(label)}</span><b>${valueHtml}</b></div>`;
+  }
+
+  function ratePointsMetrics(view, query) {
+    const info = view.internal || {};
+    const benchmark = typeof info.pointsBenchmarkPer10k === 'number' && Number.isFinite(info.pointsBenchmarkPer10k)
+      ? info.pointsBenchmarkPer10k
+      : null;
+    const benchmarkCurrency = info.pointsBenchmarkCurrency || info.pointsValueCurrency || view.currency || 'CNY';
+    const pointsTotal = view.points !== null && view.points !== undefined
+      ? view.points
+      : (view.pointsPerNight !== null && view.pointsPerNight !== undefined && query
+        ? view.pointsPerNight * query.nights * query.rooms
+        : null);
+    const pointsValue = benchmark !== null && pointsTotal !== null
+      ? roundMoney((pointsTotal / 10000) * benchmark)
+      : null;
+    const copay = info.pointsCopay === null || info.pointsCopay === undefined ? null : info.pointsCopay;
+    const fees = info.pointsFees === null || info.pointsFees === undefined ? null : info.pointsFees;
+    const cash = info.pointsCashTotal === null || info.pointsCashTotal === undefined ? null : info.pointsCashTotal;
+    const componentsKnown = copay !== null && fees !== null;
+    const estimatedCost = pointsValue !== null
+      ? roundMoney(pointsValue + (componentsKnown ? copay + fees : 0))
+      : null;
+    const difference = estimatedCost !== null && componentsKnown && cash !== null
+      ? roundMoney(estimatedCost - cash)
+      : null;
+    const ratio = difference !== null && cash > 0 ? estimatedCost / cash : null;
+    return {
+      benchmark, benchmarkCurrency, pointsTotal, pointsValue, copay, fees, cash,
+      componentsKnown, estimatedCost, difference, ratio,
+      actualValuePer10k: info.pointsValuePer10k, actualValueCurrency: info.pointsValueCurrency || view.currency,
+    };
+  }
+
+  function renderRatePointsDetail(view, query, currency) {
+    const p = ratePointsMetrics(view, query);
+    const info = view.internal || {};
+    const program = info.pointsProgram ? M.programLabel(info.pointsProgram) : '积分计划未返回';
+    const price = `<div class="r8-rate-detail-block">
+      <div class="r8-rate-detail-label">积分测算</div>
+      ${rateKv('每晚积分', esc(view.pointsPerNight !== null ? `${M.formatNumber(view.pointsPerNight)} 分/晚` : '待核'))}
+      ${rateKv('全程积分', esc(p.pointsTotal !== null ? `${M.formatNumber(p.pointsTotal)} 分` : '待核'))}
+      ${rateKv('积分计划', esc(program))}
+      ${rateKv('积分估值', p.benchmark !== null ? `每万分 ${esc(M.formatMoney(p.benchmark, p.benchmarkCurrency))}` : '未返回')}
+      ${rateKv('测算价格', p.estimatedCost !== null ? `${esc(M.formatMoney(p.estimatedCost, p.benchmarkCurrency))} / 全程` : '暂无法测算')}
+      ${p.estimatedCost !== null && !p.componentsKnown ? '<div class="r8-rate-detail-text">现金补款或额外费用未返回，测算价格暂仅含积分估值。</div>' : ''}
+    </div>`;
+    let compareBody = '';
+    compareBody += rateKv('同条件现金', p.cash !== null ? `${esc(M.formatMoney(p.cash, currency))} / 全程` : '未返回');
+    compareBody += rateKv('现金补款', p.copay !== null ? esc(M.formatMoney(p.copay, currency)) : '未返回');
+    compareBody += rateKv('额外费用', p.fees !== null ? esc(M.formatMoney(p.fees, currency)) : '未返回');
+    if (p.difference !== null) {
+      const direction = p.difference > 0 ? `积分高 ${M.formatMoney(Math.abs(p.difference), currency)}` : p.difference < 0 ? `现金高 ${M.formatMoney(Math.abs(p.difference), currency)}` : '持平';
+      const finalWord = p.difference > 0 ? '同条件现金更划算' : p.difference < 0 ? '积分更划算' : '两者接近';
+      const ratioText = p.ratio !== null ? `积分测算约为同条件现金的 ${p.ratio.toFixed(2)} 倍；` : '';
+      compareBody += rateKv('差额', esc(direction));
+      compareBody += `<div class="r8-rate-detail-text r8-rate-conclusion">${esc(`${ratioText}按该估值，${finalWord}。`)}</div>`;
+    } else {
+      let reason = '同条件现金未返回，暂无法对比。';
+      if (p.cash !== null && !p.componentsKnown) reason = '现金补款或额外费用未返回，暂不判断是否划算。';
+      else if (p.cash !== null && p.pointsValue === null) reason = '该积分计划或币种缺少估值基准，暂无法对比。';
+      compareBody += `<div class="r8-rate-detail-text">${esc(reason)}</div>`;
+    }
+    if (p.actualValuePer10k !== null && p.actualValuePer10k !== undefined) {
+      compareBody += `<div class="r8-rate-detail-text">按同条件现金折算：每万分 ${esc(M.formatMoney(p.actualValuePer10k, p.actualValueCurrency))}。</div>`;
+    }
+    const compare = `<div class="r8-rate-detail-block r8-rate-cash-compare">
+      <div class="r8-rate-detail-label">同条件现金对比</div>
+      ${compareBody}
+    </div>`;
+    return { price, compare };
+  }
+
+  function renderRateDetail(group, item, options) {
+    const view = item.view;
+    const { customer, strictIds, query } = options;
+    const info = view.internal || {};
+    const isPoints = view.isPoints;
+    const badges = [];
+    const addBadge = (label, tone = 'outline') => {
+      const value = String(label || '').trim();
+      if (!value || badges.some(badge => badge.label === value)) return;
+      badges.push({ label: value, tone });
+    };
+    if (isPoints) addBadge('积分', 'soft');
+    else if (view.priceKind === 'perks') addBadge('权益价', 'soft');
+    else if (view.isReferenceText) addBadge('摘要参考', 'outline');
+    else if (view.priceBasisLabel) addBadge(view.priceBasisLabel, 'outline');
+    if (view.priceKind === 'perks' && view.priceBasisLabel && view.priceBasisLabel !== '权益价') addBadge(view.priceBasisLabel, 'outline');
+    if (strictIds.has(view.id)) addBadge('组内最低', 'strict');
+    if (view.isSandbox) addBadge('沙盒价 · 不可报价', 'warn');
+    addBadge(view.taxLabel, view.taxIncluded === true ? 'soft' : view.taxIncluded === false ? 'warn' : 'outline');
+    addBadge(view.inventoryLabel, 'outline');
+    if (view.totalIsEstimate) addBadge('约价', 'outline');
+    const badgeHtml = badges.map(badge => `<span class="r8-badge r8-badge-${badge.tone}">${esc(badge.label)}</span>`).join('');
+    const perksBlock = view.perks.length
+      ? `<div class="r8-rate-detail-block"><div class="r8-rate-detail-label">权益</div><div class="r8-perks">${renderPerks(view.perks)}</div></div>`
+      : '';
+    let priceBlock = '';
+    let compareBlock = '';
+    if (isPoints) {
+      const points = renderRatePointsDetail(view, query, view.currency);
+      priceBlock = points.price;
+      compareBlock = points.compare;
+    } else if (view.isReferenceText) {
+      priceBlock = `<div class="r8-rate-detail-block"><div class="r8-rate-detail-label">价格与费用</div><div class="r8-rate-detail-text">价格与条款见摘要，未返回结构化金额。</div></div>`;
+    } else {
+      const total = view.total !== null ? `${view.totalIsEstimate ? '<span class="r8-rate-approx">约</span>' : ''}${esc(M.formatMoney(view.total, view.currency))}` : '待核';
+      const night = view.perRoomNight !== null ? esc(M.formatMoney(view.perRoomNight, view.currency)) : '待核';
+      priceBlock = `<div class="r8-rate-detail-block">
+        <div class="r8-rate-detail-label">价格与费用</div>
+        ${rateKv('全程总价', total)}
+        ${rateKv('每间每晚', night)}
+        ${!customer && info.commissionPretaxTotal !== null && info.commissionPretaxTotal !== undefined ? rateKv('税前基础房费', esc(M.formatMoney(info.commissionPretaxTotal, view.currency))) : ''}
+        ${rateKv('税费', esc(view.taxLabel))}
+      </div>`;
+    }
+    const cancelPolicy = view.cancelPolicy && view.cancelPolicy !== view.cancellationLabel
+      ? `<div class="r8-rate-detail-text">${esc(view.cancelPolicy)}</div>` : '';
+    const cancelBlock = `<div class="r8-rate-detail-block">
+      <div class="r8-rate-detail-label">取消与确认</div>
+      ${rateKv('取消规则', esc(view.cancellationLabel))}
+      ${cancelPolicy}
+      ${rateKv('库存', esc(view.inventoryLabel))}
+      ${rateKv('确认状态', esc(view.onRequestLabel))}
+    </div>`;
+    let internalBlock = '';
+    if (!customer) {
+      const summary = commissionSummary(view);
+      let internalBody = '';
+      if (summary) {
+        internalBody += rateKv('预计佣金', esc(summary.amountLine.replace(/^预计佣金\s*/, '')));
+        internalBody += `<div class="r8-rate-detail-text">${esc(summary.detail)}</div>`;
+        if (!/不是平台承诺或已到账/.test(summary.detail)) {
+          internalBody += '<div class="r8-rate-detail-text">仅为预估，不是平台承诺或已到账。</div>';
+        }
+      }
+      if (view.priceBasisLabel && isPoints) internalBody += rateKv('价格口径', esc(view.priceBasisLabel));
+      if (isPoints) internalBody += '<div class="r8-rate-detail-text">积分房仅内部参考；不进入客户报价，也不参与现金最低价。</div>';
+      if (!internalBody) internalBody = '<div class="r8-rate-detail-text">内部参考，不进入客户报价。</div>';
+      internalBlock = `<div class="r8-rate-detail-block r8-rate-internal">
+        <div class="r8-rate-detail-label">内部口径</div>
+        ${internalBody}
+        <div class="r8-rate-private-line">内部信息，不进入客户报价。</div>
+      </div>`;
+    }
+    const footnotes = [];
+    if (view.priceNote) footnotes.push(view.priceNote);
+    if (view.referenceText && !footnotes.includes(view.referenceText)) footnotes.push(view.referenceText);
+    const footnoteHtml = footnotes.length
+      ? footnotes.map(note => `<div class="r8-rate-footnote">${icon('info', 'r8-icon r8-inline-icon')}<span>${esc(note)}</span></div>`).join('')
+      : '';
+    return `<div class="r8-rate-panel${customer ? ' is-customer' : ''}" data-r8-rate-panel="${esc(view.id)}">
+      <div class="r8-rate-panel-head">
+        <div>
+          <span class="r8-rate-panel-kicker">方案详情 · ${esc(view.channelLabel)}</span>
+          <strong class="r8-rate-panel-title">${esc([ratePlanLabel(view), view.roomName].filter(Boolean).join(' · '))}</strong>
+          <span class="r8-rate-panel-sub">${esc(view.bedLabel)}${view.bedType && view.bedType !== view.bedLabel ? ` · ${esc(view.bedType)}` : ''}</span>
+        </div>
+        <button type="button" class="r8-rate-panel-close" data-r8-rate-details="${esc(view.id)}">收起</button>
+      </div>
+      <div class="r8-rate-panel-badges">${badgeHtml}</div>
+      <div class="r8-rate-detail-grid">${perksBlock}${priceBlock}${compareBlock}${cancelBlock}${internalBlock}</div>
+      ${footnoteHtml}
+    </div>`;
+  }
+
+  function renderRateRow(group, item, options) {
+    const view = item.view;
+    const { scope, result, customer, viewState, strictIds, selectedId, query } = options;
+    const isSelected = selectedId === view.id;
+    const detailsKey = `offer:${view.id}`;
+    const open = viewState.detailsOpen.has(detailsKey);
+    const points = view.isPoints;
+    const canSelect = !customer && !view.isReferenceText && !points;
+    const plan = ratePlanLabel(view);
+    const benefit = rateBenefitText(view);
+    const nightPrimary = viewState.unit === 'night';
+    const currencyNote = view.currency ? '' : '<span class="r8-rate-currency">币种待确认</span>';
+    let nightText = '待核';
+    let totalText = '待核';
+    if (points) {
+      nightText = view.pointsPerNight !== null ? `${M.formatNumber(view.pointsPerNight)} 分/晚` : '待核';
+      totalText = view.points !== null ? `${M.formatNumber(view.points)} 分` : '—';
+    } else if (view.isReferenceText) {
+      nightText = '见摘要';
+      totalText = '—';
+    } else {
+      nightText = view.perRoomNight !== null ? `${esc(M.formatMoney(view.perRoomNight, view.currency))}` : '待核';
+      totalText = view.total !== null
+        ? `${view.totalIsEstimate ? '<span class="r8-rate-approx">约</span>' : ''}${esc(M.formatMoney(view.total, view.currency))}`
+        : '待核';
+    }
+    const selection = isSelected ? `${icon('check', 'r8-icon r8-button-icon')}<span>已选</span>` : '<span>选择</span>';
+    const actions = customer ? '' : `<td class="r8-rate-actions">
+      <button type="button" class="r8-rate-detail-button" data-r8-rate-details="${esc(view.id)}" data-r8-focus="rate-details:${esc(view.id)}" aria-expanded="${open ? 'true' : 'false'}">${open ? '收起' : '详情'}</button>
+      ${canSelect ? `<button type="button" class="r8-select-button r8-rate-select${isSelected ? ' is-selected' : ''}" data-r8-select-offer="${esc(view.id)}" data-r8-focus="select:${esc(view.id)}" aria-pressed="${isSelected ? 'true' : 'false'}">${selection}</button>` : ''}
+    </td>`;
+    const detailRow = open
+      ? `<tr class="r8-rate-detail-row" data-r8-rate-detail-row="${esc(view.id)}"><td class="r8-rate-detail-cell" colspan="${customer ? 6 : 7}">${renderRateDetail(group, item, { customer, strictIds, query })}</td></tr>`
+      : '';
+    return `<tr class="r8-rate-row${isSelected ? ' is-selected' : ''}${open ? ' is-open' : ''}${points ? ' is-points' : ''}${strictIds.has(view.id) ? ' is-strict-lowest' : ''}" data-r8-rate-row data-r8-offer-id="${esc(view.id)}" data-r8-row-id="${esc(view.rowId)}">
+        <td class="r8-rate-channel">${esc(view.channelLabel)}</td>
+        <td class="r8-rate-room">
+          <span class="r8-rate-room-name">${esc(view.roomName)}</span>
+          ${plan ? `<span class="r8-rate-plan">${esc(plan)}</span>` : ''}
+          ${benefit ? `<span class="r8-rate-benefit">${esc(benefit)}</span>` : ''}
+          ${view.isSandbox ? '<span class="r8-flag is-sandbox r8-rate-row-flag">沙盒价 · 不可报价</span>' : ''}
+          ${strictIds.has(view.id) ? '<span class="r8-badge r8-badge-strict r8-rate-strict">组内最低</span>' : ''}
+        </td>
+        <td class="r8-rate-meal">${esc(view.breakfastLabel)}</td>
+        <td class="r8-rate-num r8-rate-avg${nightPrimary ? ' is-primary' : ''}">${nightText}${currencyNote}</td>
+        <td class="r8-rate-num r8-rate-total${nightPrimary ? '' : ' is-primary'}">${totalText}${currencyNote}</td>
+        <td class="r8-rate-cancel ${rateCancelTone(view)}">${esc(rateCancelText(view))}</td>
+        ${actions}
+      </tr>${detailRow}`;
+  }
+
+  function renderRateBlock(group, options) {
+    const { scope, result, customer, viewState, strictIds, selectedId, query } = options;
+    const expanded = viewState.extrasOpen.has(group.key);
+    const visibleRooms = expanded ? group.rooms : group.rooms.slice(0, RATE_TABLE_DEFAULT_ROOMS);
+    const extraRooms = Math.max(0, group.rooms.length - RATE_TABLE_DEFAULT_ROOMS);
+    const bodyId = `r8-rate-rows-${group.rowIndex}`;
+    const colgroup = customer
+      ? '<col class="r8-col-channel" /><col class="r8-col-room" /><col class="r8-col-meal" /><col class="r8-col-avg" /><col class="r8-col-total" /><col class="r8-col-cancel" />'
+      : '<col class="r8-col-channel" /><col class="r8-col-room" /><col class="r8-col-meal" /><col class="r8-col-avg" /><col class="r8-col-total" /><col class="r8-col-cancel" /><col class="r8-col-actions" />';
+    const head = customer
+      ? '<tr><th scope="col">渠道</th><th scope="col">房型</th><th scope="col">餐食</th><th scope="col" class="r8-rate-head-num">均价</th><th scope="col" class="r8-rate-head-num">总价</th><th scope="col">取消规则</th></tr>'
+      : '<tr><th scope="col">渠道</th><th scope="col">房型 / 方案</th><th scope="col">餐食</th><th scope="col" class="r8-rate-head-num">均价</th><th scope="col" class="r8-rate-head-num">总价</th><th scope="col">取消规则</th><th scope="col" class="r8-rate-head-actions">操作</th></tr>';
+    const rowsHtml = visibleRooms.flatMap(room => room.items).map(item => renderRateRow(group, item, { scope, result, customer, viewState, strictIds, selectedId, query })).join('');
+    const moreHtml = extraRooms > 0
+      ? `<tr class="r8-rate-more-row"><td colspan="${customer ? 6 : 7}">
+          <button type="button" class="r8-rate-more" data-r8-extras="${esc(group.key)}" data-r8-focus="extras:${esc(group.key)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-controls="${bodyId}">
+            ${icon('chevron', `r8-icon r8-chevron${expanded ? ' is-open' : ''}`)}
+            <span class="r8-rate-more-label">${expanded ? '收起房型' : `展示剩下的 ${extraRooms} 个房型`}</span>
+            <span class="r8-rate-more-hint">当前共 ${group.rooms.length} 个房型 · ${group.allItems.length} 个方案</span>
+          </button>
+        </td></tr>`
+      : '';
+    return `<section class="r8-rate-block" aria-label="${esc(group.channelLabel)} 报价">
+        <div class="r8-rate-block-head">
+          <span class="r8-rate-block-name">${esc(group.channelLabel)}</span>
+          ${group.isPoints ? '<span class="r8-badge r8-badge-soft">积分</span>' : ''}
+          <span class="r8-rate-block-count">${group.rooms.length} 个房型 · ${group.allItems.length} 个方案</span>
+        </div>
+        <table class="r8-rate-table">
+          <caption>${esc(group.channelLabel)} 房型与价格参考</caption>
+          <colgroup>${colgroup}</colgroup>
+          <thead>${head}</thead>
+          <tbody id="${bodyId}">
+            ${rowsHtml}
+            ${moreHtml}
+          </tbody>
+        </table>
+      </section>`;
+  }
+
+  function renderRateGroups(groups, options) {
+    return `<div class="r8-rate-groups">${groups.map(group => renderRateBlock(group, options)).join('')}</div>`;
+  }
+
   function renderDynamic(result, query, scope, viewState, options) {
-    const { customer, internal, allGroups, groups, allOffers, strictIds, selected, liveView } = options;
+    const { customer, internal, strictIds, selected, liveView } = options;
     const querying = liveView?.phase === 'querying';
     if (liveView && !liveView.query) return '';
     const filtered = filtersActive(viewState.filters);
-    const filteredOffers = groups.reduce((sum, group) => sum + group.allItems.length, 0);
-    const totalOffers = allOffers.length;
-    const hasOffers = totalOffers > 0;
-    const displayedIds = new Set(groups.flatMap(group => group.allItems.map(item => item.view.id)));
+    const allRateGroups = buildRateChannelGroups(result, {});
+    const rateGroups = buildRateChannelGroups(result, viewState.filters);
+    const totalOffers = allRateGroups.reduce((sum, group) => sum + group.allItems.length, 0);
+    const totalRooms = allRateGroups.reduce((sum, group) => sum + group.rooms.length, 0);
+    const filteredOffers = rateGroups.reduce((sum, group) => sum + group.allItems.length, 0);
+    const filteredRooms = rateGroups.reduce((sum, group) => sum + group.rooms.length, 0);
+    const hasOffers = allRateGroups.length > 0;
+    const displayedIds = new Set(rateGroups.flatMap(group => group.allItems.map(item => item.view.id)));
     const selectedHidden = Boolean(selected.selectedId && selected.selectedItem && hasOffers && !displayedIds.has(selected.selectedId));
-    const activeChannelCount = new Set(allOffers.map(item => item.view.rowId)).size;
-    const activeGroupCount = allGroups.length;
-    const filteredChannels = new Set(groups.flatMap(group => group.allItems.map(item => item.view.rowId))).size;
-    const channelWord = M.pointsOffers(result).length ? '现金渠道' : '渠道';
     const countText = filtered
-      ? `筛选结果：${filteredOffers} 个方案 · ${filteredChannels} 家${channelWord}${groups.length ? ` · ${groups.length} 种房型` : ''}`
-      : `共 ${activeChannelCount} 家${channelWord} · ${activeGroupCount} 种房型 · ${totalOffers} 个方案`;
+      ? `筛选结果：${rateGroups.length} 个渠道 · ${filteredOffers} 个方案 · ${filteredRooms} 个房型（筛选前 ${allRateGroups.length} 个渠道 · ${totalOffers} 个方案 · ${totalRooms} 个房型）`
+      : `${allRateGroups.length} 个渠道 · ${totalOffers} 个方案 · ${totalRooms} 个房型`;
     const rowSummaries = (Array.isArray(result.rows) ? result.rows : [])
       .map(row => row?.match_summary)
       .filter(summary => summary && typeof summary === 'object');
@@ -785,30 +1129,20 @@
     let html = '';
     if (hasOffers) {
       html += renderControls(result, query, scope, viewState, {});
-      html += `<div class="r8-result-meta"><div class="r8-result-count" role="status">${esc(countText)}</div>${filtered ? `<div class="r8-filter-note">筛选只影响当前展示：早餐、床型或退改信息未返回的方案不会出现在对应筛选条件下；顶部“筛选前”数字是完整结果。</div>` : ''}${truncated ? `<div class="r8-truncated-note">${upstreamTruncated ? '供应商提示其返回方案已截断，以下不是该渠道的全部方案。' : '返回结果可能已截断，当前展示为接口返回的部分方案。'}</div>` : ''}</div>`;
+      html += `<div class="r8-result-meta r8-rate-meta">
+        <div class="r8-rate-section-title"><h4>价格参考</h4><span class="r8-rate-view-badge">${customer ? '对客参考' : '内部参考'}</span></div>
+        <div class="r8-result-count" role="status">${esc(countText)}</div>
+        ${filtered ? `<div class="r8-filter-note">筛选只影响当前展示：早餐、床型或退改信息未返回的方案不会出现在对应筛选条件下；顶部“筛选前”数字是完整结果。</div>` : ''}
+        ${truncated ? `<div class="r8-truncated-note">${upstreamTruncated ? '供应商提示其返回方案已截断，以下不是该渠道的全部方案。' : '返回结果可能已截断，当前展示为接口返回的部分方案。'}</div>` : ''}
+      </div>`;
       if (selectedHidden) html += `<div class="r8-selection-hidden">${icon('info', 'r8-icon r8-inline-icon')}<span>已选方案被当前筛选隐藏，选择仍然保留。</span><button type="button" class="r8-text-button" data-r8-clear-filters data-r8-focus="clear-hidden:${esc(scope)}">清空条件</button></div>`;
-      if (query.room_keyword && allOffers.length) {
+      if (query.room_keyword && totalOffers) {
         const keyword = query.room_keyword.toLowerCase();
-        const matched = allOffers.some(item => [item.view.roomName, item.view.bedType, item.view.bedLabel, item.view.bedClass].join(' ').toLowerCase().includes(keyword));
+        const matched = M.rowOffers(result).some(item => [item.view.roomName, item.view.bedType, item.view.bedLabel, item.view.bedClass].join(' ').toLowerCase().includes(keyword));
         if (!matched || summaryKeywordMiss) html += `<div class="r8-keyword-miss" role="status">${icon('info', 'r8-icon r8-inline-icon')}<span>未找到与“${esc(query.room_keyword)}”匹配的房型，以下是其他房型，不能视为指定房型报价。</span></div>`;
       }
-      if (groups.length) {
-        const [first, ...others] = groups;
-        html += renderRoomGroup(first, { scope, result, customer, viewState, strictIds, selectedId: selected.selectedId });
-        if (others.length) {
-          const otherOfferCount = others.reduce((sum, group) => sum + group.representatives.length + group.extras.length, 0);
-          const firstChannelLabels = new Set(first.allItems.map(item => item.view.channelLabel).filter(Boolean));
-          const hiddenChannels = Array.from(new Set(others
-            .flatMap(group => group.allItems.map(item => item.view.channelLabel))
-            .filter(label => label && !firstChannelLabels.has(label))));
-          const hiddenChannelNote = hiddenChannels.length
-            ? `（含 ${hiddenChannels.slice(0, 3).join('、')}${hiddenChannels.length > 3 ? ' 等' : ''}）`
-            : '';
-          html += `<div class="r8-other-rooms">
-            <button type="button" class="r8-other-toggle" data-r8-other-rooms data-r8-focus="other-rooms:${esc(scope)}" aria-expanded="${viewState.otherRoomsOpen ? 'true' : 'false'}">${icon('chevron', `r8-icon r8-chevron${viewState.otherRoomsOpen ? ' is-open' : ''}`)}<span>${esc(viewState.otherRoomsOpen ? '收起其他房型' : `其他 ${others.length} 个房型${hiddenChannelNote}`)}</span><span class="r8-other-count">${otherOfferCount} 个方案</span></button>
-            ${viewState.otherRoomsOpen ? others.map(group => renderRoomGroup(group, { scope, result, customer, viewState, strictIds, selectedId: selected.selectedId, secondary: true })).join('') : ''}
-          </div>`;
-        }
+      if (rateGroups.length) {
+        html += renderRateGroups(rateGroups, { scope, result, customer, viewState, strictIds, selectedId: selected.selectedId, query });
       } else {
         html += renderFilterEmptyState(scope, viewState.filters);
       }
@@ -820,10 +1154,10 @@
       html += failures;
       html += renderNoOffersState(result, customer, scope);
     }
-    html += renderPointsPanel(result);
     html += renderStrictGroups(result, viewState);
     html += renderReference(result, scope, viewState, viewState.filters);
-    html += renderSelection(result, query, scope, viewState, selected, { customer, groups });
+    if (!M.pointsOffers(result).length) html += renderPointsPanel(result);
+    html += renderSelection(result, query, scope, viewState, selected, { customer });
     html += renderFoot(result, scope, viewState);
     return html;
   }
@@ -837,15 +1171,12 @@
     const liveView = options.liveView || null;
     const internal = !customer;
     const strictIds = M.strictLowestIds(result);
-    const allGroups = M.groupOffers(result);
-    const groups = M.filterGroups(allGroups, viewState.filters);
-    const allOffers = M.rowOffers(result).filter(item => !item.view.isPoints);
     const selected = selectionStatus(scope, result, viewState);
     ui.registry.set(scope, { scope, result, context, liveView, live: Boolean(liveView) });
     const progress = liveView ? renderProgress(liveView) : '';
     const hero = !liveView || liveView.query ? renderHero(result, query, scope, viewState, { customer, liveView }) : '';
     const dynamic = renderDynamic(result, query, scope, viewState, {
-      customer, internal, allGroups, groups, allOffers, strictIds, selected, liveView,
+      customer, internal, strictIds, selected, liveView,
     });
     return `<section class="r8-quote-board ${customer ? 'is-customer' : 'is-internal'}" data-r8-board="${esc(scope)}" data-r8-mode="${customer ? 'customer' : 'internal'}" aria-label="酒店查价：${esc(M.hotelName(result))}">
       <div class="r8-progress-host" data-r8-progress>${progress}</div>
@@ -1752,6 +2083,16 @@
       const unit = target.closest('[data-r8-unit]');
       if (unit) { viewState.unit = unit.dataset.r8Unit === 'stay' ? 'stay' : 'night'; refreshBoard(scope, `unit:${viewState.unit}:${scope}`); return; }
       if (target.closest('[data-r8-clear-filters]')) { viewState.filters = { meal: 'all', freeCancel: false, bed: 'all' }; refreshBoard(scope, `clear-filters:${scope}`); return; }
+      const rateDetails = target.closest('[data-r8-rate-details]');
+      if (rateDetails) {
+        const offerId = rateDetails.dataset.r8RateDetails || '';
+        if (offerId) {
+          const key = `offer:${offerId}`;
+          if (viewState.detailsOpen.has(key)) viewState.detailsOpen.delete(key); else viewState.detailsOpen.add(key);
+          refreshBoard(scope, `rate-details:${offerId}`);
+        }
+        return;
+      }
       const extras = target.closest('[data-r8-extras]');
       if (extras) {
         const key = extras.dataset.r8Extras || '';
@@ -1772,6 +2113,18 @@
       if (target.closest('[data-r8-image-open]')) { openImageDialog(target.closest('[data-r8-image-open]')); return; }
       if (target.closest('[data-r8-requery]')) { openRequery(board, target.closest('[data-r8-requery]')); return; }
       if (target.closest('[data-r8-retry-channel]')) { handleRetryChannel(target.closest('[data-r8-retry-channel]')); return; }
+      if (!target.closest('button, summary, a, input, select, label')) {
+        const rateRow = target.closest('[data-r8-rate-row]');
+        if (rateRow) {
+          const offerId = rateRow.dataset.r8OfferId || '';
+          if (offerId) {
+            const key = `offer:${offerId}`;
+            if (viewState.detailsOpen.has(key)) viewState.detailsOpen.delete(key); else viewState.detailsOpen.add(key);
+            refreshBoard(scope, `rate-details:${offerId}`);
+          }
+          return;
+        }
+      }
       return;
     }
     if (target.closest('[data-r8-image-open]')) { openImageDialog(target.closest('[data-r8-image-open]')); }

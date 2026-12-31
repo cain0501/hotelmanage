@@ -181,7 +181,7 @@ const pointsOffer = pointsInternal.events.at(-1).result.rows.find(row => row.cha
 assert.equal(pointsOffer.price_kind, 'points');
 assert.equal(pointsOffer.points_total, 53500);
 assert.equal(pointsOffer.points_value_per_10k, 332);
-assert.equal(pointsOffer.points_benchmark_per_10k, 400);
+assert.equal(pointsOffer.points_benchmark_per_10k, 410);
 assert.equal(pointsOffer.points_benchmark_currency, 'CNY');
 assert.equal(pointsOffer.points_advantage, false);
 assert.equal(pointsOffer.points_cash_total, 1776.2);

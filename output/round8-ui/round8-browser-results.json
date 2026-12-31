@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-31T16:11:03.153Z",
+  "generatedAt": "2026-12-31T19:17:45.718Z",
   "branch": "main",
   "fixtures": {
     "directory": "tests/fixtures/round8",
@@ -14,20 +14,20 @@
       "timeout-mixed-customer",
       "timeout-mixed-internal"
     ],
-    "note": "Eight unmodified protocol fixtures replayed with request_id/conversation_id bound to the current test request; no supplier call."
+    "note": "Eight protocol fixtures replayed with request_id/conversation_id bound to the current test request; the points fixture uses the 2027-01-01 agreed Marriott benchmark of 410; no supplier call."
   },
   "method": "Headless Microsoft Edge via playwright-core against the real public/index.html, app.js and stylesheets. Supabase client, ai-accounting fetch stream and browser clock are deterministic in-page test doubles. Timestamps are performance.now() around a stream enqueue and the first DOM state that makes the row selectable / final card visible; Playwright polling and page round-trips are included, so these are upper-bound UI latency samples on a local synthetic network.",
   "clock": "2026-12-31T15:20:00.000Z",
   "timing": {
     "firstRow": {
-      "simulatedFetchToFirstResultMs": 433.8,
-      "firstResultArrivalToSelectableMs": 18.9
+      "simulatedFetchToFirstResultMs": 430.5,
+      "firstResultArrivalToSelectableMs": 18
     },
     "finalResult": {
-      "finalResultArrivalToSavedCardMs": 19.8
+      "finalResultArrivalToSavedCardMs": 18.6
     },
     "timeout": {
-      "abortedAfterMs": 914.1
+      "abortedAfterMs": 899.4
     }
   },
   "screenshots": [
@@ -50,7 +50,9 @@
     "13-mobile360-final-result.png",
     "13b-mobile360-customer-preview.png",
     "14-mobile360-timeout-incomplete.png",
-    "15-desktop-multi-hotel-candidate.png"
+    "15-desktop-multi-hotel-candidate.png",
+    "16-desktop-rate-table-room-paging.png",
+    "16b-desktop-rate-table-room-paging-expanded.png"
   ],
   "networkAssertions": [
     "filters and per-night / whole-stay switches: zero ai-accounting calls",

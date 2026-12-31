@@ -139,7 +139,7 @@ const pointsOffer = {
 };
 
 // A08: same-condition cash 1,776.20 − copay 0 − fees 0 over 53,500 points =
-// ~CNY 332 per 10,000 points, below the Marriott 400 reference benchmark.
+// ~CNY 332 per 10,000 points, below the Marriott 410 reference benchmark.
 {
   const offer = buildInternalHotelOffer(pointsOffer, 'directrate', NIGHTS, ROOMS, '积分渠道');
   assert.equal(offer.price_kind, 'points');
@@ -151,7 +151,7 @@ const pointsOffer = {
   assert.equal(offer.points_copay, 0);
   assert.equal(offer.points_fees, 0);
   assert.equal(offer.points_program, 'marriott');
-  assert.equal(offer.points_benchmark_per_10k, 400);
+  assert.equal(offer.points_benchmark_per_10k, 410);
   assert.equal(offer.points_benchmark_currency, 'CNY');
   assert.equal(offer.points_advantage, false);
   assert.equal(offer.points_value_basis, 'same_condition_cash_minus_copay_and_fees');
@@ -177,6 +177,13 @@ const pointsOffer = {
   assert.equal(ihg.points_value_per_10k, 370);
   assert.equal(ihg.points_benchmark_per_10k, 330);
   assert.equal(ihg.points_advantage, true);
+
+  const hilton = buildInternalHotelOffer({
+    ...pointsOffer, pointsPerNight: 25000, pointsTotal: 50000, lowestCash: 1000, cashCopay: 0, cashFees: 0, awardProgram: 'hilton',
+  }, 'directrate', NIGHTS, ROOMS, '积分渠道');
+  assert.equal(hilton.points_value_per_10k, 200);
+  assert.equal(hilton.points_benchmark_per_10k, 250);
+  assert.equal(hilton.points_advantage, false);
 
   const usd = buildInternalHotelOffer({
     ...pointsOffer, lowestCash: 1776.2, lowestCashCurrency: 'USD', cashCopay: 0, cashFees: 0,

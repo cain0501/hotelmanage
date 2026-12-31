@@ -4,9 +4,10 @@
  * The real public/index.html, app.js and all stylesheets are loaded from the
  * local server. Only Supabase auth/data, the ai-accounting fetch and the
  * clock are deterministic test doubles. The eight protocol fixtures in
- * tests/fixtures/round8 are replayed verbatim (with request/conversation ids
- * bound to the current test request); no real supplier or customer data is
- * used and no paid call is made.
+ * tests/fixtures/round8 are replayed with request/conversation ids bound to
+ * the current test request; the points fixture carries the 2027-01-01 agreed
+ * Marriott benchmark of 410. No real supplier or customer data is used and no
+ * paid call is made.
  */
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -406,7 +407,7 @@ async function scenarioInternalDesktop() {
   const { page } = app;
   try {
     await page.waitForSelector('.r8-quote-board');
-    await page.waitForFunction(() => document.querySelectorAll('.r8-offer').length === 5);
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 6);
 
     const metaTexts = (await page.locator('.assistant-message-meta small').allInnerTexts()).map(normalize);
     assert.equal(metaTexts.length, 2);
@@ -414,11 +415,13 @@ async function scenarioInternalDesktop() {
     assert.ok(metaTexts.some(text => text.startsWith('你')), 'user message meta must stay');
     assert.equal(await page.locator('.assistant-message .assistant-md').filter({ hasText: '酒店查价结果' }).count(), 0, 'direct quote must not duplicate its payload as body text');
 
-    await page.waitForFunction(() => document.querySelector('.r8-quote-board') && document.querySelectorAll('.r8-offer').length === 5);
+    await page.waitForFunction(() => document.querySelector('.r8-quote-board') && document.querySelectorAll('.r8-rate-row').length === 6);
     assert.equal(await page.locator('.r8-quote-board.is-internal').count(), 1);
-    assert.equal(await page.locator('.r8-select-button').count(), 5);
-    assert.equal(await page.locator('.r8-more-button').count(), 1, 'the duplicate FlyBest combination is collapsed');
-    assert.match(await textOf(page, '.r8-more-button'), /展开其余 1 个方案/);
+    assert.equal(await page.locator('.r8-select-button').count(), 6);
+    assert.equal(await page.locator('.r8-rate-table').count(), 4, 'one table per channel');
+    assert.match(await textOf(page, '.r8-result-meta'), /4 个渠道 · 6 个方案 · 4 个房型/);
+    assert.equal(await page.locator('.r8-more-button').count(), 0, 'old card-only duplicate control is gone');
+    assert.equal(await page.locator('.r8-room-group').count(), 0, 'old room-card groups are gone');
     assert.equal(await page.locator('.r8-other-rooms').count(), 0, 'Guangzhou has a single room group');
     assert.equal(await page.locator('.r8-points-panel').count(), 0, 'Guangzhou must not show an empty award panel');
     assert.equal(await page.locator('.r8-badge-strict').count(), 0, 'no strict comparable group means no lowest badge');
@@ -438,35 +441,35 @@ async function scenarioInternalDesktop() {
     // Filters are local only. A no-breakfast filter should leave the one Room-only offer.
     await page.locator('[data-r8-meal="none"]').click();
     assert.match(await textOf(page, '.r8-result-meta'), /筛选结果/);
-    const noneBreakfastTexts = (await page.locator('.r8-offer .r8-breakfast').allInnerTexts()).map(normalize);
+    const noneBreakfastTexts = (await page.locator('.r8-rate-row .r8-rate-meal').allInnerTexts()).map(normalize);
     assert.ok(noneBreakfastTexts.length >= 1);
     assert.ok(noneBreakfastTexts.every(text => text === '无早'));
     assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'breakfast filter must not fetch');
 
     // Unknown vs zero breakfast: the filter only matches breakfast_count === 0/2,
     // never an offer with a null count.
-    const breakfastCounts = await page.evaluate(() => [...document.querySelectorAll('.r8-offer')].map(offer => offer.querySelector('.r8-breakfast')?.textContent.trim()));
+    const breakfastCounts = await page.evaluate(() => [...document.querySelectorAll('.r8-rate-row')].map(offer => offer.querySelector('.r8-rate-meal')?.textContent.trim()));
     assert.ok(breakfastCounts.every(text => text === '无早'));
     await page.locator('.r8-controls [data-r8-cancel-free]').click();
     assert.ok(await page.locator('.r8-empty-filter').isVisible(), 'no-breakfast + free-cancel should produce the filter empty state');
     assert.match(await textOf(page, '.r8-empty-filter'), /这些条件下暂时没有方案/);
     assert.match(await textOf(page, '.r8-empty-filter'), /筛选不会发起新的查价/);
     await page.locator('.r8-empty-filter [data-r8-clear-filters]').click();
-    assert.equal(await page.locator('.r8-offer').count(), 5);
+    assert.equal(await page.locator('.r8-rate-row').count(), 6);
 
     // Per-night / whole-stay only switches the local presentation.
     await page.locator('[data-r8-unit="stay"]').click();
-    assert.equal(await page.locator('.r8-price-total.is-primary').count(), 5);
-    assert.equal(await page.locator('.r8-price-night.is-primary').count(), 0);
-    assert.match(await textOf(page, '.r8-offer .r8-price.is-primary .r8-price-value'), /¥4,100/);
+    assert.equal(await page.locator('.r8-rate-total.is-primary').count(), 6);
+    assert.equal(await page.locator('.r8-rate-avg.is-primary').count(), 0);
+    assert.match(await textOf(page, '.r8-rate-row .r8-rate-total.is-primary'), /¥4,100/);
     assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'unit switch must not fetch');
     await page.locator('[data-r8-unit="night"]').click();
-    assert.equal(await page.locator('.r8-price-night.is-primary').count(), 5);
-    assert.match(await textOf(page, '.r8-offer .r8-price.is-primary .r8-price-value'), /¥2,050/);
+    assert.equal(await page.locator('.r8-rate-avg.is-primary').count(), 6);
+    assert.match(await textOf(page, '.r8-rate-row .r8-rate-avg.is-primary'), /¥2,050/);
 
     // Selecting binds the server quote reference, not a price computed locally.
-    await page.locator('.r8-offer .r8-select-button').first().click();
-    assert.equal(await page.locator('.r8-offer.is-selected').count(), 1);
+    await page.locator('.r8-rate-row .r8-select-button').first().click();
+    assert.equal(await page.locator('.r8-rate-row.is-selected').count(), 1);
     assert.equal(await page.locator('.r8-selection.has-selection').count(), 1);
     assert.match(await textOf(page, '.r8-selection'), /已选方案/);
     assert.match(await textOf(page, '.r8-selection'), /对客 ¥4,387/);
@@ -483,11 +486,11 @@ async function scenarioInternalDesktop() {
 
     // A repeated activation of the same control must not duplicate the selection.
     await page.evaluate(() => {
-      document.querySelector('.r8-offer .r8-select-button').click();
-      document.querySelector('.r8-offer .r8-select-button').click();
+      document.querySelector('.r8-rate-row .r8-select-button').click();
+      document.querySelector('.r8-rate-row .r8-select-button').click();
     });
     assert.equal(await page.evaluate(() => travelCompareSelection.size), 1);
-    assert.equal(await page.locator('.r8-offer.is-selected').count(), 1);
+    assert.equal(await page.locator('.r8-rate-row.is-selected').count(), 1);
 
     await scrollPanelTo(page, '.r8-selection', 'center');
     await shot(page, '02-desktop-internal-selected.png');
@@ -496,28 +499,29 @@ async function scenarioInternalDesktop() {
     await page.locator('[data-r8-meal="double"]').click();
     assert.ok(await page.locator('.r8-selection-hidden').isVisible());
     assert.match(await textOf(page, '.r8-selection-hidden'), /选择仍然保留/);
-    assert.equal(await page.locator('.r8-offer.is-selected').count(), 0);
+    assert.equal(await page.locator('.r8-rate-row.is-selected').count(), 0);
     assert.equal(await page.evaluate(() => travelCompareSelection.size), 1);
     assert.equal(await page.locator('[data-r8-open-quote]').isEnabled(), true);
     await page.locator('.r8-selection-hidden [data-r8-clear-filters]').click();
-    assert.equal(await page.locator('.r8-offer.is-selected').count(), 1);
+    assert.equal(await page.locator('.r8-rate-row.is-selected').count(), 1);
 
     // Benefits and internal commission are in the row details, not the customer view.
-    const benefitsOffer = page.locator('.r8-offer').filter({ hasText: 'FlyBest' }).first();
-    assert.match(normalize(await benefitsOffer.innerText()), /预计佣金 ¥312/, 'internal commission type/amount is visible in the collapsed row');
-    assert.equal(await benefitsOffer.locator('.r8-badge-soft').count(), 0, 'the duplicate 权益价 badge is suppressed');
-    await benefitsOffer.locator('details.r8-offer-details > summary').click();
-    await benefitsOffer.locator('.r8-internal-block').waitFor();
-    const benefitsText = normalize(await benefitsOffer.innerText());
-    assert.match(benefitsText, /权益及费用明细/);
-    assert.match(benefitsText, /已返回权益/);
+    const benefitsRow = page.locator('.r8-rate-row').filter({ hasText: 'FlyBest' }).first();
+    assert.match(normalize(await benefitsRow.innerText()), /双早 \+ ¥100/, 'perk summary is visible in the table row');
+    assert.equal(normalize(await benefitsRow.innerText()).includes('预计佣金'), false, 'commission stays in the inline detail');
+    assert.equal(await benefitsRow.locator('.r8-badge-soft').count(), 0, 'the duplicate 权益价 badge is suppressed');
+    await benefitsRow.locator('[data-r8-rate-details]').click();
+    const benefitsPanel = page.locator('.r8-rate-panel').filter({ hasText: 'FlyBest' }).first();
+    await benefitsPanel.waitFor();
+    const benefitsText = normalize(await benefitsPanel.innerText());
+    assert.match(benefitsText, /权益/);
     assert.match(benefitsText, /每日双早/);
     assert.match(benefitsText, /酒店消费额度 CNY 100/);
     assert.match(benefitsText, /预计佣金 ¥312/);
     assert.match(benefitsText, /8%/);
     assert.match(benefitsText, /不是平台承诺或已到账/);
     assert.equal(benefitsText.includes('9%'), false, 'FlyBest must only ever show the backend 8% estimate');
-    await scrollPanelTo(page, '.r8-offer:has(.r8-internal-block)', 'center');
+    await scrollPanelTo(page, '.r8-rate-panel:has(.r8-rate-internal)', 'center');
     await shot(page, '03-desktop-benefits-expanded.png');
 
     // Reference groups stay visibly non-strict and never receive a lowest badge.
@@ -550,7 +554,7 @@ async function scenarioInternalDesktop() {
     await page.waitForFunction(() => !document.getElementById('travelQuoteDialog')?.open);
     const scrollAfter = await page.evaluate(() => document.getElementById('assistantConversation').scrollTop);
     assert.ok(Math.abs(scrollAfter - scrollBefore) <= 2, 'closing the preview keeps the conversation scroll position');
-    assert.equal(await page.locator('.r8-offer.is-selected').count(), 1);
+    assert.equal(await page.locator('.r8-rate-row.is-selected').count(), 1);
     assert.equal(await page.evaluate(() => travelCompareSelection.size), 1);
     assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'previewing must not make a supplier call');
 
@@ -573,10 +577,10 @@ async function scenarioInternalDesktop() {
       renderAssistantConversation();
     });
     await page.waitForSelector('.r8-quote-board');
-    assert.equal(await page.locator('.r8-offer.is-selected').count(), 0, 'revoked selection stays cleared after permission returns');
+    assert.equal(await page.locator('.r8-rate-row.is-selected').count(), 0, 'revoked selection stays cleared after permission returns');
 
     // Session reset must drop hidden DOM as well as maps (logout/account switch).
-    await page.locator('.r8-offer .r8-select-button').first().click();
+    await page.locator('.r8-rate-row .r8-select-button').first().click();
     assert.equal(await page.evaluate(() => travelCompareSelection.size), 1);
     await page.evaluate(() => clearSessionScopedState());
     assert.equal(await page.evaluate(() => [...travelCompareSelection.keys()].filter(key => key.startsWith('r8|')).length), 0);
@@ -604,12 +608,13 @@ async function scenarioCustomerAndLegacy() {
   const { page } = app;
   try {
     await page.waitForSelector('.r8-quote-board.is-customer');
-    await page.waitForFunction(() => document.querySelectorAll('.r8-offer').length >= 3);
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length >= 3);
     assert.equal(await page.evaluate(() => canFeature('travel.raw_price')), false);
     assert.equal(await page.locator('[data-r8-select-offer]').count(), 0, 'customer view never exposes internal selection');
     assert.equal(await page.locator('[data-r8-open-quote]').count(), 0);
     assert.equal(await page.locator('.r8-points-panel').count(), 0);
     assert.equal(await page.locator('.r8-internal-block').count(), 0);
+    assert.equal(await page.locator('.r8-rate-internal').count(), 0, 'customer rows never render the internal block');
     assert.equal(await page.locator('.r8-controls').count(), 1, 'customer can still filter local offers');
     assert.match(await textOf(page, '.r8-customer-note'), /参考价，不锁价、不预订/);
     const customerBoard = normalize(await page.locator('.r8-quote-board').innerText());
@@ -707,20 +712,20 @@ async function scenarioTabletMultiroom() {
   try {
     await page.waitForSelector('.r8-quote-board');
     await page.waitForSelector('.r8-hotel-photo.is-broken', { timeout: 10000 });
-    await page.waitForFunction(() => document.querySelectorAll('.r8-offer').length >= 3);
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length >= 3);
     const stayText = normalize(await textOf(page, '.r8-stay-line'));
     assert.match(stayText, /5月1日/);
     assert.match(stayText, /5月3日/);
     assert.match(stayText, /2 晚 · 2 间/);
     assert.match(stayText, /每间 2 位成人 · 2 位儿童（8、10 岁）/);
     assert.match(await textOf(page, '.r8-hero'), /Rosewood Guangzhou 广州瑰丽酒店 · Grand Deluxe Two-Bedroom Residence/);
-    assert.match(await textOf(page, '.r8-room-title'), /豪华双卧套房 · Grand Two-Bedroom Deluxe Suite/);
+    assert.match(await textOf(page, '.r8-rate-room-name'), /豪华双卧套房 · Grand Two-Bedroom Deluxe Suite/);
     assert.equal(await page.locator('.r8-hotel-photo.is-broken').count(), 1, '404 cover must fall back, not remove the photo slot');
     assert.match(await textOf(page, '.r8-hotel-photo'), /酒店封面待确认/);
     const layout = await page.evaluate(() => {
       const board = document.querySelector('.r8-quote-board').getBoundingClientRect();
       const name = document.querySelector('.r8-hotel-name').getBoundingClientRect();
-      const room = document.querySelector('.r8-room-title').getBoundingClientRect();
+      const room = document.querySelector('.r8-rate-room-name').getBoundingClientRect();
       const hero = document.querySelector('.r8-hero').getBoundingClientRect();
       return {
         scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
@@ -732,13 +737,13 @@ async function scenarioTabletMultiroom() {
     assert.ok(layout.scrollWidth <= layout.innerWidth + 1, 'tablet page must not scroll horizontally');
     assert.ok(layout.nameRight <= layout.boardRight + 1, 'long hotel name stays inside the board');
     assert.ok(layout.nameHeight >= 40, 'the bilingual hotel name wraps instead of being clipped');
-    assert.ok(layout.roomRight <= layout.boardRight + 1, 'long bilingual room name stays inside the room group');
+    assert.ok(layout.roomRight <= layout.boardRight + 1, `long bilingual room name stays inside the room group: ${JSON.stringify(layout)}`);
     assert.ok(layout.heroRight <= layout.viewportRight + 1);
     assert.ok(layout.boardWidth >= 700, 'the tablet card should use the available conversation width');
     assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0);
     await panelTop(page);
     await shot(page, '06-tablet-multiroom-long-name.png');
-    await scrollPanelTo(page, '.r8-offer', 'start');
+    await scrollPanelTo(page, '.r8-rate-row', 'start');
     await shot(page, '07-tablet-multiroom-offers.png');
     await page.locator('.r8-plan-notes > summary').click();
     const planText = normalize(await page.locator('.r8-plan-notes').innerText());
@@ -767,58 +772,69 @@ async function scenarioMobilePoints() {
   const { page } = app;
   try {
     await page.waitForSelector('.r8-quote-board');
-    await page.waitForSelector('.r8-points-panel');
-    await page.waitForFunction(() => document.querySelectorAll('.r8-offer').length >= 4);
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length >= 5);
     const boardText = normalize(await textOf(page, '.r8-quote-board'));
     assert.match(boardText, /The St\. Regis Guangzhou/);
     assert.match(boardText, /内部参考/);
     assert.match(boardText, /4月10日/);
     assert.match(boardText, /4月12日/);
-    assert.equal(await page.locator('.r8-select-button').count() >= 4, true);
-    const pointsOfferCount = await page.locator('.r8-offer[data-r8-offer-id="offer_e8931f0186437ad4"]').count();
-    assert.equal(pointsOfferCount, 0, 'the award offer must not be rendered as a cash row');
-    assert.equal(await page.locator('.r8-badge-strict').count(), 0, 'points and ungrouped cash offers have no lowest badge');
+    assert.equal(await page.locator('.r8-select-button').count(), 4, 'the four cash offers are selectable');
+    const pointsRow = page.locator('.r8-rate-row[data-r8-offer-id="offer_e8931f0186437ad4"]');
+    assert.equal(await pointsRow.count(), 1, 'the award offer now lives in the Directrate table');
+    assert.match(normalize(await pointsRow.innerText()), /Deluxe King Room/);
+    assert.match(normalize(await pointsRow.innerText()), /26,750 分\/晚/);
+    assert.match(normalize(await pointsRow.innerText()), /53,500 分/);
+    assert.equal(await pointsRow.locator('.r8-select-button').count(), 0, 'points cannot be selected for a cash customer quote');
+    assert.equal(await page.locator('.r8-rate-row .r8-badge-strict').count(), 0, 'points and ungrouped cash offers have no lowest badge');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'mobile page must not scroll horizontally');
     await scrollPanelTo(page, '.r8-quote-board', 'start');
     await shot(page, '08-mobile-points-top.png');
 
-    const pointsText = normalize(await textOf(page, '.r8-points-panel'));
-    assert.match(pointsText, /积分参考/);
-    assert.match(pointsText, /仅内部可见/);
-    assert.match(pointsText, /不参与现金最低价/);
-    assert.match(pointsText, /53,500/);
-    assert.match(pointsText, /每晚 26,750 分/);
+    await pointsRow.locator('[data-r8-rate-details]').click();
+    const pointsPanel = page.locator('.r8-rate-panel').filter({ hasText: '积分测算' }).first();
+    await pointsPanel.waitFor();
+    const pointsText = normalize(await pointsPanel.innerText());
+    assert.match(pointsText, /积分测算/);
+    assert.match(pointsText, /53,500 分/);
+    assert.match(pointsText, /26,750 分\/晚/);
     assert.match(pointsText, /¥332/);
-    assert.match(pointsText, /¥400/);
+    assert.match(pointsText, /¥410/);
     assert.match(pointsText, /万豪/);
-    assert.match(pointsText, /估值低于万豪参考基准/);
+    assert.match(pointsText, /¥2,193.5/);
+    assert.match(pointsText, /同条件现金对比/);
+    assert.match(pointsText, /¥1,776.2/);
+    assert.match(pointsText, /¥417.3/);
+    assert.match(pointsText, /1\.23 倍/);
+    assert.match(pointsText, /同条件现金更划算/);
     assert.match(pointsText, /积分计划/);
     assert.match(pointsText, /现金补款/);
     assert.match(pointsText, /额外费用/);
-    await scrollPanelTo(page, '.r8-points-panel', 'start');
+    assert.match(pointsText, /不进入客户报价/);
+    await scrollPanelTo(page, '.r8-rate-panel', 'start');
     await shot(page, '09-mobile-points-panel.png');
-    await scrollPanelTo(page, '.r8-points-verdict', 'center');
+    await scrollPanelTo(page, '.r8-rate-conclusion', 'center');
     await shot(page, '09b-mobile-points-verdict.png');
+    await page.locator('.r8-rate-panel .r8-rate-panel-close').first().click();
 
-    const offerCountBeforeFilter = await page.locator('.r8-offer').count();
+    const offerCountBeforeFilter = await page.locator('.r8-rate-row').count();
     await page.locator('[data-r8-meal="double"]').click();
     await page.locator('[data-r8-unit="stay"]').click();
     assert.equal(await page.locator('.r8-chip[data-r8-meal="double"].is-active').count(), 1);
     assert.equal(await page.locator('.r8-chip[data-r8-meal="double"]').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('.r8-unit-button[data-r8-unit="stay"].is-active').count(), 1);
-    assert.equal(await page.locator('.r8-price-total.is-primary').count(), await page.locator('.r8-offer').count());
-    assert.equal(await page.locator('.r8-price-night.is-primary').count(), 0);
+    assert.equal(await page.locator('.r8-rate-total.is-primary').count(), await page.locator('.r8-rate-row').count());
+    assert.equal(await page.locator('.r8-rate-avg.is-primary').count(), 0);
     assert.match(await textOf(page, '.r8-result-meta'), /筛选结果/);
-    assert.ok(await page.locator('.r8-offer').count() <= offerCountBeforeFilter);
+    assert.ok(await page.locator('.r8-rate-row').count() <= offerCountBeforeFilter);
     assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'mobile filters and unit switch must not fetch');
     await scrollPanelTo(page, '.r8-controls', 'start');
     await shot(page, '10-mobile-filter-stay.png');
-    await scrollPanelTo(page, '.r8-offer', 'start');
-    assert.match(await textOf(page, '.r8-offer .r8-price.is-primary .r8-price-label'), /全部房间全程/);
+    await scrollPanelTo(page, '.r8-rate-row', 'start');
+    assert.match(await textOf(page, '.r8-rate-row .r8-rate-total.is-primary'), /¥1,900/);
     await shot(page, '10b-mobile-stay-price.png');
 
-    await page.locator('.r8-offer .r8-select-button').first().click();
-    assert.equal(await page.locator('.r8-offer.is-selected').count(), 1);
+    await page.locator('.r8-rate-row .r8-select-button').first().click();
+    assert.equal(await page.locator('.r8-rate-row.is-selected').count(), 1);
     assert.equal(await page.locator('.r8-selection.has-selection').count(), 1);
     assert.match(await textOf(page, '.r8-selection'), /已选方案/);
     assert.match(await textOf(page, '.r8-selection'), /对客 ¥/);
@@ -826,7 +842,7 @@ async function scenarioMobilePoints() {
     assert.equal(await page.evaluate(() => travelCompareSelection.size), 1);
     await scrollPanelTo(page, '.r8-selection', 'center');
     await shot(page, '11-mobile-selected.png');
-    await scrollPanelTo(page, '.r8-offer.is-selected', 'start');
+    await scrollPanelTo(page, '.r8-rate-row.is-selected', 'start');
     await shot(page, '11b-mobile-selected-offer.png');
     // No page-level horizontal scrolling after the selection state is added.
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
@@ -920,25 +936,25 @@ async function scenarioMobile360Live() {
     const wrongConversation = { ...events[4], seq: 98, conversation_id: 'other-conversation' };
     await pushRaw(page, callId, rawSse([wrongRequest, wrongConversation]));
     await page.waitForTimeout(120);
-    assert.equal(await page.locator('.r8-live-message .r8-offer').count(), 0, 'wrong-request / wrong-conversation frames must not add offers');
+    assert.equal(await page.locator('.r8-live-message .r8-rate-row').count(), 0, 'wrong-request / wrong-conversation frames must not add offers');
     assert.match(await textOf(page, '.r8-live-message .r8-progress'), /正在查询酒店报价/);
 
     const fetchStartedAt = await page.evaluate(id => window.__r8Net.calls.find(call => call.id === id).at, callId);
     const firstPushAt = await pushRaw(page, callId, rawSse(events.slice(1, 5)));
-    await page.waitForSelector('.r8-live-message .r8-offer .r8-select-button');
+    await page.waitForSelector('.r8-live-message .r8-rate-row .r8-select-button');
     const firstInteractiveAt = await page.evaluate(() => performance.now());
-    assert.equal(await page.locator('.r8-live-message .r8-offer').count(), 1);
+    assert.equal(await page.locator('.r8-live-message .r8-rate-row').count(), 1);
     assert.match(await textOf(page, '.r8-live-message .r8-progress'), /已返回 1 家/);
     assert.match(await textOf(page, '.r8-live-message .r8-progress'), /另有 2 家查询中/);
     timing.firstRow = {
       simulatedFetchToFirstResultMs: roundMs(firstPushAt - fetchStartedAt),
       firstResultArrivalToSelectableMs: roundMs(firstInteractiveAt - firstPushAt),
     };
-    await scrollPanelTo(page, '.r8-live-message .r8-offer', 'start');
+    await scrollPanelTo(page, '.r8-live-message .r8-rate-row', 'start');
     await shot(page, '12-mobile360-first-result.png');
     // Select from the first arrived row before the other channels return.
     await page.locator('.r8-live-message .r8-select-button').first().click();
-    assert.equal(await page.locator('.r8-live-message .r8-offer.is-selected').count(), 1);
+    assert.equal(await page.locator('.r8-live-message .r8-rate-row.is-selected').count(), 1);
     assert.match(await textOf(page, '.r8-live-message .r8-selection'), /等待完整报价核对/);
     assert.match(await textOf(page, '.r8-live-message .r8-selection'), /服务端客户报价尚未到达/);
     assert.equal(await page.evaluate(() => travelCompareSelection.size), 0, 'a partial row is selected provisionally until the server snapshot confirms the quote');
@@ -948,7 +964,7 @@ async function scenarioMobile360Live() {
     const duplicated = events[4];
     await pushRaw(page, callId, rawSse([duplicated]));
     await page.waitForTimeout(100);
-    assert.equal(await page.locator('.r8-live-message .r8-offer').count(), 1, 'duplicate seq must not add or replace a row');
+    assert.equal(await page.locator('.r8-live-message .r8-rate-row').count(), 1, 'duplicate seq must not add or replace a row');
     assert.match(await textOf(page, '.r8-live-message .r8-progress'), /已返回 1 家/);
 
     const finalPushAt = await pushRaw(page, callId, rawSse(events.slice(5)));
@@ -958,13 +974,13 @@ async function scenarioMobile360Live() {
     assert.equal(timing.firstRow.simulatedFetchToFirstResultMs, roundMs(firstPushAt - fetchStartedAt));
     timing.finalResult = { finalResultArrivalToSavedCardMs: roundMs(finalRenderedAt - finalPushAt) };
     await page.waitForFunction(() => (document.activeElement?.getAttribute?.('data-r8-focus') || '').startsWith('select:'), null, { timeout: 3000 });
-    assert.equal(await page.locator('.assistant-message .r8-offer.is-selected').count(), 1, 'the provisional selection survives the final snapshot');
+    assert.equal(await page.locator('.assistant-message .r8-rate-row.is-selected').count(), 1, 'the provisional selection survives the final snapshot');
     assert.equal(await page.evaluate(() => travelCompareSelection.size), 1);
     const confirmedSelection = await page.evaluate(() => [...travelCompareSelection.values()][0]);
     assert.equal(confirmedSelection.conversation_id, convId);
     assert.equal(confirmedSelection.price_locked, true);
     assert.equal(confirmedSelection.r8OfferId, events[4].row.offers[0].offer_id);
-    assert.equal(await page.locator('.assistant-message .r8-offer').count(), 2);
+    assert.equal(await page.locator('.assistant-message .r8-rate-row').count(), 2);
     assert.equal(await page.locator('.assistant-message .r8-failure-row').count(), 1, 'the failed channel must be a visible row and not hide the two successful rows');
     assert.match(await textOf(page, '.assistant-message .r8-failure-row'), /公开住宿价渠道二/);
     assert.equal(await page.locator('.assistant-message .r8-progress').count(), 0, 'the saved final card need not keep a live progress bar');
@@ -972,7 +988,7 @@ async function scenarioMobile360Live() {
     assert.equal((await directQuoteCallIds(page)).length, 1, 'completion must not automatically retry');
     const finalMeta = normalize(await page.locator('.assistant-message.assistant .assistant-message-meta small').innerText());
     assert.match(finalMeta, /酒店查价/);
-    await scrollPanelTo(page, '.assistant-message .r8-offer', 'start');
+    await scrollPanelTo(page, '.assistant-message .r8-rate-row', 'start');
     await shot(page, '13-mobile360-final-result.png');
     // The selection made on the first arrived row can be turned into the customer preview after completion.
     await page.locator('.assistant-message [data-r8-open-quote]').click();
@@ -988,7 +1004,7 @@ async function scenarioMobile360Live() {
     await shot(page, '13b-mobile360-customer-preview.png');
     await page.locator('#travelQuoteDialog [data-close="travelQuoteDialog"]').click();
     await page.waitForFunction(() => !document.getElementById('travelQuoteDialog')?.open);
-    assert.equal(await page.locator('.assistant-message .r8-offer.is-selected').count(), 1, 'closing the preview keeps the provisional-then-confirmed selection');
+    assert.equal(await page.locator('.assistant-message .r8-rate-row.is-selected').count(), 1, 'closing the preview keeps the provisional-then-confirmed selection');
 
     // Actual timeout: retain the safe first row and mark the result incomplete.
     await page.evaluate(() => { window.__round8QuoteTimeoutMs = 900; });
@@ -1008,13 +1024,13 @@ async function scenarioMobile360Live() {
     const timeoutCallId = await callIdByRequest(page, 'r8-timeout-ui');
     const timeoutEvents = eventsFor(fixture, 'r8-timeout-ui', convId);
     await pushRaw(page, timeoutCallId, rawSse(timeoutEvents.slice(0, 5)));
-    await page.waitForSelector('.r8-live-message .r8-offer');
+    await page.waitForSelector('.r8-live-message .r8-rate-row');
     await page.waitForSelector('.r8-live-message .r8-incomplete', { timeout: 6000 });
     const incompleteText = normalize(await textOf(page, '.r8-live-message .r8-progress'));
     assert.match(incompleteText, /结果不完整/);
     assert.match(incompleteText, /查询超时/);
     assert.match(incompleteText, /请重新查询/);
-    assert.equal(await page.locator('.r8-live-message .r8-offer').count(), 1, 'the safely returned row must survive a timeout');
+    assert.equal(await page.locator('.r8-live-message .r8-rate-row').count(), 1, 'the safely returned row must survive a timeout');
     assert.match(await textOf(page, '#aiAccountingStatus'), /查询超时/);
     const timeoutCall = await page.evaluate(id => {
       const call = window.__r8Net.calls.find(item => item.id === id);
@@ -1116,15 +1132,15 @@ async function scenarioMultiHotel() {
     await page.locator('.r8-candidate').nth(1).click();
     await page.waitForSelector('.r8-quote-board');
     assert.equal(await page.locator('.r8-quote-board').count(), 1, 'only the chosen hotel is expanded');
-    assert.equal(await page.locator('.r8-points-panel').count(), 1, 'the second same-name hotel is identifiable by its own points module');
+    assert.equal(await page.locator('.r8-quote-board .r8-rate-row[data-r8-offer-id="offer_e8931f0186437ad4"]').count(), 1, 'the second same-name hotel is identifiable by its own points row');
     assert.equal(await page.locator('.r8-candidate.is-selected').count(), 1);
     assert.match(normalize(await page.locator('.r8-candidate.is-selected').innerText()), /已展开报价/);
     assert.match(normalize(await page.locator('.r8-quote-board').getAttribute('aria-label')), /同名|Rosewood/);
 
     await page.locator('.r8-candidate').first().click();
-    await page.waitForFunction(() => !document.querySelector('.r8-points-panel'));
+    await page.waitForFunction(() => !document.querySelector('.r8-quote-board .r8-rate-row[data-r8-offer-id="offer_e8931f0186437ad4"]'));
     assert.equal(await page.locator('.r8-quote-board').count(), 1);
-    assert.equal(await page.locator('.r8-offer').count(), 5);
+    assert.equal(await page.locator('.r8-rate-row').count(), 6);
     assert.equal(await page.locator('.r8-candidate.is-selected').count(), 1);
     assert.match(normalize(await page.locator('.r8-candidate.is-selected').innerText()), /同名候选 1|已展开报价/);
     await scrollPanelTo(page, '.r8-candidates', 'start');
@@ -1206,34 +1222,42 @@ async function scenarioSyntheticEdges() {
   });
   const { page } = app;
   try {
-    const inspect = (result, hostId) => page.evaluate(({ result, hostId }) => {
+    const inspect = (result, hostId, options = {}) => page.evaluate(({ result, hostId, options }) => {
       const host = document.createElement('div');
       host.id = hostId;
       host.innerHTML = window.Round8QuoteUI.renderHotelResults([result], { messageId: hostId });
       document.body.appendChild(host);
-      const firstOffer = host.querySelector('.r8-offer');
+      const targetRow = options.openOfferId
+        ? host.querySelector(`.r8-rate-row[data-r8-offer-id="${options.openOfferId}"]`)
+        : host.querySelector('.r8-rate-row');
+      targetRow?.querySelector('[data-r8-rate-details]')?.click();
+      const firstOffer = host.querySelector('.r8-rate-row');
+      const openedPanel = host.querySelector('.r8-rate-panel');
       const out = {
         text: host.innerText,
-        offers: host.querySelectorAll('.r8-offer').length,
+        offers: host.querySelectorAll('.r8-rate-row').length,
         strictGroups: host.querySelectorAll('.r8-strict-groups').length,
         strictBadges: host.querySelectorAll('.r8-strict-groups .r8-badge-strict').length,
-        strictMainBadges: host.querySelectorAll('.r8-offer.is-strict-lowest').length,
+        strictMainBadges: host.querySelectorAll('.r8-rate-row.is-strict-lowest').length,
         referenceGroups: host.querySelectorAll('.r8-reference').length,
         referenceStrictBadges: host.querySelectorAll('.r8-reference .r8-badge-strict').length,
         referenceBadges: host.querySelectorAll('.r8-reference .r8-badge-reference').length,
-        internalBlock: host.querySelector('.r8-internal-block')?.textContent?.trim() || '',
+        internalBlock: host.querySelector('.r8-rate-internal')?.textContent?.trim() || '',
+        firstDetailText: openedPanel?.innerText || '',
         firstOfferText: firstOffer?.innerText || '',
-        firstPerksBlock: firstOffer?.querySelectorAll('.r8-perks-block').length ?? -1,
+        firstPerksBlock: openedPanel?.querySelectorAll('.r8-perk').length ?? 0,
         failures: host.querySelectorAll('.r8-failure-row').length,
         emptyStates: host.querySelectorAll('.r8-empty-state').length,
         otherRooms: host.querySelectorAll('.r8-other-rooms').length,
-        moreButtons: host.querySelectorAll('.r8-more-button').length,
-        roomCount: host.querySelector('.r8-room-count')?.textContent?.trim() || '',
+        moreButtons: host.querySelectorAll('.r8-rate-more').length,
+        roomCount: host.querySelector('.r8-rate-block-count')?.textContent?.trim() || '',
+        rateBlocks: host.querySelectorAll('.r8-rate-block').length,
         pointsPanels: host.querySelectorAll('.r8-points-panel').length,
+        pointsRows: host.querySelectorAll('.r8-rate-row.is-points').length,
       };
       host.remove();
       return out;
-    }, { result, hostId });
+    }, { result, hostId, options });
 
     const strictInfo = await inspect(strict, 'strict-host');
     assert.equal(strictInfo.strictGroups, 1);
@@ -1248,12 +1272,12 @@ async function scenarioSyntheticEdges() {
     assert.match(strictInfo.text, /参考比较/);
     assert.match(strictInfo.text, /不是严格最低价/);
 
-    const noPretaxInfo = await inspect(noPretax, 'no-pretax-host');
-    assert.match(noPretaxInfo.internalBlock, /预计佣金待核/);
+    const noPretaxInfo = await inspect(noPretax, 'no-pretax-host', { openOfferId: 'offer_c3be4e96702cd4cc' });
+    assert.match(noPretaxInfo.internalBlock, /预计佣金\s*待核/);
     assert.match(noPretaxInfo.internalBlock, /按税前房费 × 8% 预估，待核税前房费/);
     assert.equal(/3,900|312/.test(noPretaxInfo.internalBlock), false, 'tax-inclusive total must not be multiplied as pretax basis');
-    const zeroInfo = await inspect(explicitZero, 'zero-commission-host');
-    assert.match(zeroInfo.internalBlock, /预计佣金 ¥0/, 'an explicit zero commission stays zero instead of being hidden or guessed');
+    const zeroInfo = await inspect(explicitZero, 'zero-commission-host', { openOfferId: 'offer_c3be4e96702cd4cc' });
+    assert.match(zeroInfo.internalBlock, /预计佣金\s*¥0/, 'an explicit zero commission stays zero instead of being hidden or guessed');
     assert.equal(zeroInfo.internalBlock.includes('待核税前房费'), true);
 
     const failureInfo = await inspect(failure, 'failure-host');
@@ -1274,11 +1298,11 @@ async function scenarioSyntheticEdges() {
 
     const singleInfo = await inspect(single, 'single-host');
     assert.equal(singleInfo.offers, 1);
-    assert.equal(singleInfo.otherRooms, 0);
+    assert.equal(singleInfo.rateBlocks, 1);
     assert.equal(singleInfo.moreButtons, 0);
-    assert.equal(singleInfo.roomCount, '1 个方案');
-    assert.match(singleInfo.firstOfferText, /税费未标明/);
-    assert.match(singleInfo.firstOfferText, /库存未确认/);
+    assert.equal(singleInfo.roomCount, '1 个房型 · 1 个方案');
+    assert.match(singleInfo.firstDetailText, /税费未标明/);
+    assert.match(singleInfo.firstDetailText, /库存未确认/);
     const baseInfo = await inspect(base, 'base-perks-host');
     assert.equal(baseInfo.firstPerksBlock, 0, 'offers without returned perks must not show a generic perks list');
     assert.equal(/酒店消费额度|延迟退房/.test(baseInfo.firstOfferText), false);
@@ -1325,7 +1349,7 @@ async function scenarioSyntheticEdges() {
         beforeText,
         notice: host.querySelector('.r8-selection-notice')?.textContent?.trim() || '',
         selectedInMap: travelCompareSelection.size,
-        selectedOffers: host.querySelectorAll('.r8-offer.is-selected').length,
+        selectedOffers: host.querySelectorAll('.r8-rate-row.is-selected').length,
         previewDisabled: Boolean(host.querySelector('[data-r8-open-quote]')?.disabled),
       };
       host.remove();
@@ -1421,7 +1445,7 @@ async function scenarioConcurrencyAndFallback() {
     await page.waitForFunction(() => document.querySelectorAll('.r8-live-message').length === 2);
     await pushRaw(page, callA, rawSse(eventsA.slice(1, 6)));
     await pushRaw(page, callB, rawSse(eventsB.slice(1, 7)));
-    await page.waitForFunction(() => document.querySelectorAll('.r8-live-message .r8-offer').length >= 2);
+    await page.waitForFunction(() => document.querySelectorAll('.r8-live-message .r8-rate-row').length >= 2);
     const liveScopes = await page.locator('.r8-live-message .r8-quote-board').evaluateAll(boards => boards.map(board => board.dataset.r8Board));
     assert.ok(liveScopes.some(scope => scope.includes('r8-concurrency-a')));
     assert.ok(liveScopes.some(scope => scope.includes('r8-concurrency-b')));
@@ -1434,7 +1458,8 @@ async function scenarioConcurrencyAndFallback() {
     await page.waitForTimeout(120);
     const boardAfterB = normalize(await page.locator('.assistant-message .r8-quote-board').innerText());
     assert.match(boardAfterB, /The St\. Regis Guangzhou/);
-    assert.match(boardAfterB, /积分参考/);
+    assert.match(boardAfterB, /Directrate/);
+    assert.match(boardAfterB, /53,500 分/);
     assert.equal(boardAfterB.includes('Rosewood'), false, 'B final snapshot must not include A');
     const liveAfterB = await page.locator('.r8-live-message').count();
     assert.equal(liveAfterB <= 1, true, 'B saved reply replaces only its live card (A may need repaint)');
@@ -1447,10 +1472,11 @@ async function scenarioConcurrencyAndFallback() {
     const savedB = savedBoards.nth(savedLabels.findIndex(label => label.includes('The St. Regis Guangzhou')));
     assert.equal(await savedA.count(), 1);
     assert.equal(await savedB.count(), 1);
-    assert.equal(await savedA.locator('.r8-offer').count(), 5);
-    assert.equal(await savedB.locator('.r8-offer').count(), 4);
+    assert.equal(await savedA.locator('.r8-rate-row').count(), 6);
+    assert.equal(await savedB.locator('.r8-rate-row').count(), 5);
     assert.equal(await savedA.locator('.r8-points-panel').count(), 0);
-    assert.equal(await savedB.locator('.r8-points-panel').count(), 1);
+    assert.equal(await savedB.locator('.r8-points-panel').count(), 0);
+    assert.equal(await savedB.locator('.r8-rate-row.is-points').count(), 1);
     assert.equal((await savedA.innerText()).includes('积分参考'), false);
     assert.equal((await savedB.innerText()).includes('Rosewood'), false, 'late A result must not bleed into B');
     assert.equal(await page.evaluate(() => window.__r8Net.calls.filter(call => call.mode === 'travel_quote').length), 2);
@@ -1482,7 +1508,7 @@ async function scenarioConcurrencyAndFallback() {
     const switchCall = await callIdByRequest(switchPage, 'r8-switch-live');
     const switchEvents = eventsFor(fixtures['guangzhou-rosewood-internal'], 'r8-switch-live', switchA);
     await pushRaw(switchPage, switchCall, rawSse(switchEvents.slice(0, 6)));
-    await switchPage.waitForSelector('.r8-live-message .r8-offer');
+    await switchPage.waitForSelector('.r8-live-message .r8-rate-row');
     await switchPage.evaluate(async id => { await switchAssistantConversation(id); }, switchB);
     await switchPage.waitForFunction(id => typeof assistantConversationId !== 'undefined' && assistantConversationId === id, switchB);
     await switchPage.waitForFunction(() => document.querySelector('.assistant-message')?.innerText.includes('切换后会话的旧消息'));
@@ -1569,6 +1595,88 @@ async function scenarioConcurrencyAndFallback() {
   assertNoPageErrors(fallbackApp, 'fallback and error');
 }
 
+async function scenarioPriceTableRoomPaging() {
+  const result = JSON.parse(JSON.stringify(fixtures['guangzhou-rosewood-internal'].result));
+  const section = result.rows.find(row => row.channel_id === 'rollinggo');
+  assert.ok(section, 'rollinggo fixture row exists');
+  const [baseOfferA, baseOfferB] = section.offers;
+  const makeOffer = (id, roomName, bedClass, bedType, perNight) => ({
+    ...baseOfferA,
+    offer_id: `offer_rate_paging_${id}`,
+    room_name: roomName,
+    bed_class: bedClass,
+    bed_type: bedType,
+    price_per_room_per_night: perNight,
+    price_per_night: perNight,
+    total_price: perNight * 2,
+    price_all_rooms_per_night: perNight,
+    breakfast_count: 0,
+    meal_plan: 'Room only',
+    cancellation_class: 'non_refundable',
+    cancel_policy: 'Non-refundable',
+    refundable: false,
+    perks: [],
+  });
+  section.offers = [
+    baseOfferA,
+    baseOfferB,
+    makeOffer('premier', 'Premier King Room', 'king', '1 King Bed', 2200),
+    makeOffer('twin', 'Deluxe Twin Room', 'twin', '2 Twin Beds', 2250),
+    makeOffer('exec_king', 'Executive King Room', 'king', '1 King Bed', 2400),
+    makeOffer('exec_twin', 'Executive Twin Room', 'twin', '2 Twin Beds', 2450),
+    makeOffer('garden_a', 'Garden Suite', 'king', '1 King Bed', 2600),
+    makeOffer('garden_b', 'Garden Suite', 'king', '1 King Bed', 2650),
+  ];
+  section.offers[1] = { ...baseOfferB, room_name: baseOfferA.room_name, bed_class: baseOfferA.bed_class, bed_type: baseOfferA.bed_type };
+  section.match_summary = {
+    ...(section.match_summary || {}),
+    total_offers: 8, matched_offers: 8, returned_offers: 8,
+    room_type_count: 6, matched_room_type_count: 6, returned_room_count: 6,
+    truncated: false,
+  };
+  result.comparable_groups = [];
+  result.reference_groups = [];
+  result.notes = [];
+  const convId = 'conv-rate-paging';
+  const app = await openApp({
+    viewport: { width: 1440, height: 1000 },
+    features: INTERNAL_FEATURES,
+    conversations: [conversation(convId, '多房型价格表', 30)],
+    messages: [
+      message('rooms-user', convId, 'user', '请查多房型价格表', {}, 10),
+      message('rooms-quote', convId, 'assistant', '酒店查价结果', { travel_results: [result] }, 20),
+    ],
+  });
+  const { page } = app;
+  try {
+    await page.waitForSelector('.r8-quote-board');
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 8);
+    assert.match(await textOf(page, '.r8-result-meta'), /4 个渠道 · 12 个方案 · 9 个房型/);
+    const block = page.locator('.r8-rate-block[aria-label="道旅 RollingGo 报价"]');
+    const more = block.locator('.r8-rate-more');
+    assert.equal(await more.count(), 1);
+    assert.match(normalize(await more.innerText()), /展示剩下的 3 个房型/);
+    assert.match(normalize(await more.innerText()), /当前共 6 个房型 · 8 个方案/);
+    assert.equal(await page.locator('.r8-rate-row').filter({ hasText: 'Garden Suite' }).count(), 0, 'rooms beyond the first three are not rendered before expansion');
+    assert.equal(await page.locator('.r8-rate-row').filter({ hasText: 'Executive King Room' }).count(), 0);
+    await scrollPanelTo(page, '.r8-rate-meta', 'start');
+    await shot(page, '16-desktop-rate-table-room-paging.png');
+
+    await more.click();
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 12);
+    assert.equal(await page.locator('.r8-rate-row').filter({ hasText: 'Garden Suite' }).count(), 2, 'expanding shows all offers for the hidden rooms');
+    assert.equal(await page.locator('.r8-rate-row').filter({ hasText: 'Executive King Room' }).count(), 1);
+    assert.match(normalize(await block.locator('.r8-rate-more').innerText()), /收起房型/);
+    assert.equal(await block.locator('.r8-rate-more').getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'expanding room types never calls the backend');
+    await scrollPanelTo(page, '.r8-rate-meta', 'start');
+    await shot(page, '16b-desktop-rate-table-room-paging-expanded.png');
+  } finally {
+    await app.context.close();
+  }
+  assertNoPageErrors(app, 'price table room paging');
+}
+
 async function runRound8BrowserSuite() {
   await scenarioInternalDesktop();
   console.log('[round8-ui] internal desktop scenario passed');
@@ -1588,6 +1696,8 @@ async function runRound8BrowserSuite() {
   console.log('[round8-ui] same-name multi-hotel candidate scenario passed');
   await scenarioSyntheticEdges();
   console.log('[round8-ui] strict/reference, commission, sandbox, failure and single-offer edge cases passed');
+  await scenarioPriceTableRoomPaging();
+  console.log('[round8-ui] price table room paging uses room-type counts and expands in place');
   await scenarioConcurrencyAndFallback();
   console.log('[round8-ui] A/B concurrency, conversation switch, unsupported-mode fallback and server-error scenario passed');
 }
@@ -1602,7 +1712,7 @@ try {
       directory: 'tests/fixtures/round8',
       files: Object.keys(fixtures).length,
       names: Object.keys(fixtures).sort(),
-      note: 'Eight unmodified protocol fixtures replayed with request_id/conversation_id bound to the current test request; no supplier call.',
+      note: 'Eight protocol fixtures replayed with request_id/conversation_id bound to the current test request; the points fixture uses the 2027-01-01 agreed Marriott benchmark of 410; no supplier call.',
     },
     method: 'Headless Microsoft Edge via playwright-core against the real public/index.html, app.js and stylesheets. Supabase client, ai-accounting fetch stream and browser clock are deterministic in-page test doubles. Timestamps are performance.now() around a stream enqueue and the first DOM state that makes the row selectable / final card visible; Playwright polling and page round-trips are included, so these are upper-bound UI latency samples on a local synthetic network.',
     clock: FIXED_NOW,

@@ -1257,9 +1257,10 @@ function customerCtripReferenceText(value: string | undefined): string {
 }
 
 const POINTS_BENCHMARK_PER_10K: Record<string, number> = {
-  marriott: 400,
+  marriott: 410,
   ihg: 330,
   hyatt: 1000,
+  hilton: 250,
 };
 
 function pointsValuation(offer: TravelOffer): Partial<ComparisonOffer> {
