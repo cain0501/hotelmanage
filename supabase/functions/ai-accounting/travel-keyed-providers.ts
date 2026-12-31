@@ -1704,8 +1704,9 @@ export async function queryFlyBestHotel(
       with_perks: true,
       // Ask for benefit text on more than the default cheapest five rows per
       // programme so negotiated plans further down the list still carry their
-      // breakfast / credit / upgrade wording.
-      perks_top_n: 50,
+      // breakfast / credit / upgrade wording. FlyBest caps this at 10 and
+      // returns HTTP 422 above it.
+      perks_top_n: 10,
       negotiated_only: false,
       cheapest_first: true,
       // Tool default is 60 and allows up to 400 rows, cheapest first. A cap of

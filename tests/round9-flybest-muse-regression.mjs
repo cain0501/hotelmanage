@@ -207,7 +207,7 @@ const ratesText = [
         assert.equal(args.hotel_code, '326781');
         assert.equal(args.hotel_name, 'Park Hyatt Kyoto');
         assert.equal(args.with_perks, true);
-        assert.equal(args.perks_top_n, 50);
+        assert.equal(args.perks_top_n, 10);
         assert.equal(args.negotiated_only, false);
         return textPayload(ratesText);
       },
