@@ -207,6 +207,8 @@
     const activeRows = M.activeChannels(result);
     const offerRows = activeRows.filter(row => Array.isArray(row.offers) && row.offers.length);
     const withOffers = offerRows.length;
+    const pointsOfferCount = offerRows.filter(row =>
+      row.offers.every(offer => offer?.price_kind === 'points')).length;
     const offerChannelNames = Array.from(new Set(offerRows
       .map(row => M.channelLabelText(String(row.channel_label || row.channel_id || '渠道').trim(), customer))
       .filter(Boolean)));
@@ -255,7 +257,7 @@
         </div>
         <div class="r8-hero-meta">
           <span>${icon('clock', 'r8-icon r8-inline-icon')}${retrieved ? `取价 ${esc(retrieved)}` : '取价时间待返回'}</span>
-          <span>${activeRows.length ? esc(`${filterPrefix}${withOffers} 家渠道有报价${offerChannelNames.length ? `：${offerChannelNames.join('、')}` : ''}`) : '等待渠道报价'}</span>
+          <span>${activeRows.length ? esc(`${filterPrefix}${withOffers} 家渠道有报价${pointsOfferCount ? '（含积分）' : ''}${offerChannelNames.length ? `：${offerChannelNames.join('、')}` : ''}`) : '等待渠道报价'}</span>
           ${query.room_keyword ? `<span class="r8-keyword">房型关键词：${esc(query.room_keyword)}</span>` : ''}
         </div>
         <div class="r8-hotel-info-panel" data-r8-hotel-info-panel ${viewState.infoOpen ? '' : 'hidden'}>
@@ -766,9 +768,10 @@
     const activeChannelCount = new Set(allOffers.map(item => item.view.rowId)).size;
     const activeGroupCount = allGroups.length;
     const filteredChannels = new Set(groups.flatMap(group => group.allItems.map(item => item.view.rowId))).size;
+    const channelWord = M.pointsOffers(result).length ? '现金渠道' : '渠道';
     const countText = filtered
-      ? `筛选结果：${filteredOffers} 个方案 · ${filteredChannels} 家渠道${groups.length ? ` · ${groups.length} 种房型` : ''}`
-      : `共 ${activeChannelCount} 家渠道 · ${activeGroupCount} 种房型 · ${totalOffers} 个方案`;
+      ? `筛选结果：${filteredOffers} 个方案 · ${filteredChannels} 家${channelWord}${groups.length ? ` · ${groups.length} 种房型` : ''}`
+      : `共 ${activeChannelCount} 家${channelWord} · ${activeGroupCount} 种房型 · ${totalOffers} 个方案`;
     const rowSummaries = (Array.isArray(result.rows) ? result.rows : [])
       .map(row => row?.match_summary)
       .filter(summary => summary && typeof summary === 'object');

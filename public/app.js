@@ -3093,6 +3093,7 @@ function internalTravelChannelText(value,metadata){
   const model=window.Round8QuoteModel;
   if(!model?.channelLabelText)return text;
   for(const label of ['奢隐主渠道','公开住宿价渠道一','公开住宿价渠道二','权益价渠道二','权益价渠道一','净价渠道','积分渠道','独立授权渠道一']){
+    text=text.split(`（${label}）`).join('').split(`(${label})`).join('');
     if(text.includes(label))text=text.split(label).join(model.channelLabelText(label,false));
   }
   return text;

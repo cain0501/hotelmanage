@@ -1801,6 +1801,7 @@ async function runHotelAdapter(
         hotelName: input.hotelName,
         hotelNameAliases,
         city: input.city,
+        country: input.country,
         checkIn: input.checkIn,
         checkOut: input.checkOut,
         adults,

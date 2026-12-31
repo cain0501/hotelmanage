@@ -258,6 +258,54 @@ const rosewoodExact = {
   assert.equal(result.metadata.resolved_hotel.hotel_code, '324222');
 }
 
+// When MyTour has no row for the hotel (Sheraton Guangzhou), FlyBest's own
+// hotel search supplies the Sabre codes from its plain-text result lines.
+{
+  const mytour = makeMcpServer({
+    url: 'https://mytour.travel/mcp',
+    handlers: {
+      find_hotel: () => ({ count: 0, candidates: [] }),
+    },
+  });
+  const flybest = makeMcpServer({
+    url: 'https://ai.flybest.org/mcp',
+    requiredHeaders: { authorization: 'Bearer fly_test_token' },
+    handlers: {
+      sabre_hotel_search: (args) => {
+        assert.match(args.location, /Sheraton Guangzhou Hotel/);
+        assert.equal(args.check_in, DATE_IN);
+        assert.equal(args.check_out, DATE_OUT);
+        return textPayload([
+          '85 hotels near Guangzhou, CN (GUANGZHOU via geocode)',
+          '    324222  Rosewood Guangzhou              5.0★   4mi [RW]  CNY 3,358 (negotiated, partner rate)',
+          '    106952  Sheraton Guangzhou Hotel        5.0★   3.71mi [SI]  CNY 1,283 (public rate)  partner rate may apply',
+          '    124319  Guangzhou Marriott Hotel Tianhe  5.0★   3.94mi [MC]  CNY 1,049 (public rate)',
+        ].join('\n'));
+      },
+      sabre_hotel_rates_coded: (args) => {
+        assert.equal(args.chain_code, 'SI');
+        assert.equal(args.hotel_code, '106952');
+        assert.equal(args.hotel_name, 'Sheraton Guangzhou Hotel');
+        return {
+          rates: [{
+            room_name: 'Deluxe King', rate_name: 'Marriott Bonvoy', total_price: '¥1,283', currency: 'CNY',
+            breakfast_included: true, refundable: true, perks: ['每日早餐'],
+          }],
+        };
+      },
+    },
+  });
+  const result = await queryFlyBestHotel({
+    hotelName: '广州粤海喜来登酒店', hotelNameAliases: ['Sheraton Guangzhou Hotel'],
+    city: 'Guangzhou', country: 'CN', checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, currency: 'CNY',
+  }, { accessToken: 'fly_test_token', fetchImpl: routerFetch([mytour, flybest]) });
+  assert.equal(result.status, 'ok');
+  assert.equal(result.metadata.resolved_hotel.chain_code, 'SI');
+  assert.equal(result.metadata.resolved_hotel.hotel_code, '106952');
+  assert.ok(flybest.calls.some(call => call.name === 'sabre_hotel_search'));
+  assert.ok(flybest.calls.some(call => call.name === 'sabre_hotel_rates_coded'));
+}
+
 // FlyBest text summaries still contribute their explicit breakfast wording to
 // the meal filter; "含双人早餐" must count as two breakfasts.
 {

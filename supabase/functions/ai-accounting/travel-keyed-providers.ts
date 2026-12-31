@@ -88,6 +88,8 @@ export type FlyBestHotelInput = {
   /** Verified English/alias names from the user's hotel profile. */
   hotelNameAliases?: string[];
   city?: string;
+  /** ISO country code used when FlyBest's own hotel search is needed. */
+  country?: string;
   checkIn: string;
   checkOut: string;
   adults: number;
@@ -1226,6 +1228,89 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
   };
 }
 
+type FlyBestHotelCandidate = {
+  name: string;
+  chainCode: string;
+  hotelCode: string;
+  sabreCode?: string;
+};
+
+function flyBestCountryName(code: string | undefined): string {
+  const value = (asString(code) || '').toUpperCase();
+  if (!value) return '';
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'region' }).of(value) || value;
+  } catch {
+    return value;
+  }
+}
+
+function flyBestHotelCandidatesFromPayload(payload: unknown): FlyBestHotelCandidate[] {
+  const rows = Array.isArray(payload)
+    ? payload
+    : isRecord(payload)
+      ? [payload.hotels, payload.results, payload.properties, payload.data]
+          .find((value): value is unknown[] => Array.isArray(value)) || []
+      : [];
+  return rows.filter(isRecord).flatMap((raw): FlyBestHotelCandidate[] => {
+    const data = isRecord(raw.hotel) ? { ...raw.hotel, ...raw } : raw;
+    const name = asString(data.hotel_name) || asString(data.name) || asString(data.hotelName) || asString(data.title);
+    let chainCode = asString(data.chain_code) || asString(data.chainCode) || asString(data.chain);
+    let hotelCode = asString(data.hotel_code) || asString(data.hotelCode) || asString(data.code);
+    const sabreCode = asString(data.sabre_code) || asString(data.sabreCode) || asString(data.sabre) || '';
+    const combined = sabreCode.match(/^([A-Za-z0-9]{2,3})\s*[:\- ]?\s*(\d{1,8})$/);
+    if (combined) {
+      chainCode = chainCode || combined[1].toUpperCase();
+      hotelCode = hotelCode || combined[2];
+    }
+    if (!name || !chainCode || !hotelCode) return [];
+    return [{
+      name,
+      chainCode: chainCode.toUpperCase(),
+      hotelCode,
+      ...(sabreCode ? { sabreCode } : { sabreCode: `${chainCode.toUpperCase()} ${hotelCode}` }),
+    }];
+  });
+}
+
+function flyBestHotelCandidatesFromText(text: string): FlyBestHotelCandidate[] {
+  const candidates: FlyBestHotelCandidate[] = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    // Example row from FlyBest:
+    //   106952  Sheraton Guangzhou Hotel   5.0★   3.71mi [SI] CNY 1,283 ... 👤Marriott Bonvoy
+    const match = line.match(/^\s*(\d{2,})\s+(.+?)\s+\d[\d.]*★\s+.*?\[([A-Za-z0-9]{2,4})\]/);
+    if (!match) continue;
+    const chainCode = match[3].toUpperCase();
+    candidates.push({
+      hotelCode: match[1],
+      name: match[2].trim(),
+      chainCode,
+      sabreCode: `${chainCode} ${match[1]}`,
+    });
+  }
+  return candidates;
+}
+
+function flyBestHotelCandidatesFromResult(result: {
+  structuredContent?: unknown;
+  content?: Array<{ type?: string; text?: string }>;
+}): FlyBestHotelCandidate[] {
+  if (result.structuredContent !== undefined && result.structuredContent !== null) {
+    const structured = flyBestHotelCandidatesFromPayload(result.structuredContent);
+    if (structured.length) return structured;
+  }
+  const textParts = (result.content || [])
+    .filter(item => item && item.type === 'text' && typeof item.text === 'string')
+    .map(item => String(item.text));
+  for (const text of textParts) {
+    const parsed = parseJsonText(text);
+    if (parsed === undefined) continue;
+    const candidates = flyBestHotelCandidatesFromPayload(parsed);
+    if (candidates.length) return candidates;
+  }
+  return flyBestHotelCandidatesFromText(textParts.join('\n'));
+}
+
 export async function queryFlyBestHotel(
   input: FlyBestHotelInput,
   options: { accessToken: string; fetchImpl?: typeof fetch; timeoutMs?: number },
@@ -1237,6 +1322,7 @@ export async function queryFlyBestHotel(
   if (!nights) return needsInputResult('flybest', startedAt, 'FlyBest 查询需要有效的入住和退房日期');
   if ((Number(input.adults) || 2) > 8) return needsInputResult('flybest', startedAt, 'FlyBest 权益房查询仅支持合理成人人数（1-8）');
   try {
+    const client = compactMcp(FLYBEST_URL, { Authorization: `Bearer ${options.accessToken}` }, options.fetchImpl, options.timeoutMs ?? 40000);
     let match: { name: string; chainCode: string; hotelCode: string; sabreCode?: string; city?: string } | undefined;
     const verifiedChainCode = asString(input.chainCode);
     const verifiedHotelCode = asString(input.hotelCode);
@@ -1249,30 +1335,61 @@ export async function queryFlyBestHotel(
         ...(input.city ? { city: input.city } : {}),
       };
     } else {
+      const supplierHotelName = pickSupplierHotelName(input.hotelName, input.hotelNameAliases);
+      const aliases = [supplierHotelName, ...(input.hotelNameAliases || [])];
       const identity = await findMyTourHotel({
-        hotelName: pickSupplierHotelName(input.hotelName, input.hotelNameAliases),
+        hotelName: supplierHotelName,
         city: input.city,
         limit: 5,
-      }, { fetchImpl: options.fetchImpl, timeoutMs: 20000 });
-      if (identity.status === 'error') {
-        return failureResult('flybest', startedAt, '通过酒店身份辅助渠道解析代码失败，请稍后再试。');
-      }
-      const found = identity.offers.find(item => Boolean(item.chainCode && item.hotelCode));
-      if (!found || !found.chainCode || !found.hotelCode) {
-        return notFoundResult('flybest', startedAt, '未通过 MyTour 解析到目标酒店的 Sabre 连锁/酒店代码，无法查询 FlyBest 权益价', {
-          identity_status: identity.status,
-          candidates: identity.offers.map(item => ({ name: item.name, city: item.city, sabre: item.sabreCode })),
+      }, { fetchImpl: options.fetchImpl, timeoutMs: 20000 }).catch(() => null);
+      const foundByMyTour = identity?.offers.find(item =>
+        Boolean(item.chainCode && item.hotelCode)
+        && bestHotelNameMatchScore(input.hotelName, item.name, aliases) >= 0.85);
+      if (foundByMyTour?.chainCode && foundByMyTour.hotelCode) {
+        match = {
+          name: foundByMyTour.name,
+          chainCode: foundByMyTour.chainCode,
+          hotelCode: foundByMyTour.hotelCode,
+          ...(foundByMyTour.sabreCode ? { sabreCode: foundByMyTour.sabreCode } : {}),
+          ...(foundByMyTour.city ? { city: foundByMyTour.city } : {}),
+        };
+      } else {
+        // MyTour coverage is incomplete (for example it does not return
+        // Sheraton Guangzhou). FlyBest's own read-only hotel search returns
+        // Sabre codes in lines like "106952 Sheraton Guangzhou Hotel ... [SI]".
+        const location = [supplierHotelName, input.city, flyBestCountryName(input.country)].filter(Boolean).join(', ');
+        const searchResult = await client.callTool('sabre_hotel_search', {
+          location,
+          check_in: input.checkIn,
+          check_out: input.checkOut,
+          adults: Math.min(8, Math.max(1, Math.trunc(Number(input.adults) || 2))),
         });
+        if (searchResult.isError) {
+          return failureResult('flybest', startedAt, 'FlyBest 酒店检索没有返回可用结果，请稍后再试。');
+        }
+        const candidates = flyBestHotelCandidatesFromResult(searchResult);
+        const scored = candidates.map(candidate => ({
+          candidate,
+          score: bestHotelNameMatchScore(input.hotelName, candidate.name, aliases),
+        })).sort((left, right) => right.score - left.score);
+        const best = scored[0];
+        const second = scored[1];
+        if (!best || best.score < 0.85 || (second && Math.abs(best.score - second.score) < 0.05)) {
+          return notFoundResult('flybest', startedAt, '未通过 MyTour 或 FlyBest 酒店检索解析到目标酒店的 Sabre 连锁/酒店代码，无法查询 FlyBest 权益价', {
+            identity_status: identity?.status || 'unavailable',
+            mytour_candidates: (identity?.offers || []).map(item => ({ name: item.name, city: item.city, sabre: item.sabreCode })),
+            flybest_candidates: candidates.slice(0, 8).map(item => ({ name: item.name, chain_code: item.chainCode, hotel_code: item.hotelCode })),
+          });
+        }
+        match = {
+          name: best.candidate.name,
+          chainCode: best.candidate.chainCode,
+          hotelCode: best.candidate.hotelCode,
+          ...(best.candidate.sabreCode ? { sabreCode: best.candidate.sabreCode } : {}),
+          ...(input.city ? { city: input.city } : {}),
+        };
       }
-      match = {
-        name: found.name,
-        chainCode: found.chainCode,
-        hotelCode: found.hotelCode,
-        ...(found.sabreCode ? { sabreCode: found.sabreCode } : {}),
-        ...(found.city ? { city: found.city } : {}),
-      };
     }
-    const client = compactMcp(FLYBEST_URL, { Authorization: `Bearer ${options.accessToken}` }, options.fetchImpl, options.timeoutMs ?? 40000);
     const toolResult = await client.callTool('sabre_hotel_rates_coded', {
       hotel_code: match.hotelCode,
       chain_code: match.chainCode,
