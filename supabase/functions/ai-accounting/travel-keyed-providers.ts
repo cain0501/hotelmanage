@@ -32,6 +32,7 @@ import type { AdapterResult, TravelOffer } from './travel-adapter-common.ts';
 import { findMyTourHotel } from './travel-keyless-providers.ts';
 import { safeTravelDiagnostic, safeTravelHint, TravelProviderError } from './travel-errors.ts';
 import { travelBreakfastCount } from './travel-room-match.ts';
+import { flyBestFullPrepaymentText } from './travel-pricing.ts';
 
 const LITEAPI_URL = 'https://mcp.connect.nuitee.com/api/mcp';
 const DIRECTRATE_URL = 'https://api.directrate.dev/mcp';
@@ -1787,6 +1788,7 @@ export async function queryFlyBestHotel(
             hotelName: match.name,
             referenceText,
             priceNote: 'FlyBest 返回文字摘要，未猜测结构化价格；需按权益条款核对。',
+            flyBestEstimateRate: flyBestFullPrepaymentText(fullText) ? 9 : 8,
           }], {
             resolved_hotel: resolvedHotel,
             parse_mode: 'text',

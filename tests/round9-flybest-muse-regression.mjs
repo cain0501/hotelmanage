@@ -7,6 +7,7 @@ import {
   buildCustomerHotelOffer,
   buildInternalHotelOffer,
 } from '../supabase/functions/ai-accounting/travel-comparison.ts';
+import { estimateFlyBestDraft } from '../supabase/functions/ai-accounting/travel-pricing.ts';
 import { makeMcpServer, routerFetch, textPayload } from './support/mcp-fake.mjs';
 
 const DATE_IN = '2027-03-15';
@@ -226,6 +227,23 @@ const ratesText = [
   assert.ok(result.offers.some(offer => offer.priceKind === 'perks'));
   assert.ok(result.offers.some(offer => offer.priceKind === 'cash'));
   assert.ok(result.offers.some(offer => offer.currency === 'JPY' && offer.priceKind === 'perks'));
+}
+
+// Draft/order commission uses the same 8% / 9% rule when the source text
+// explicitly says the booking is paid in full at booking.
+{
+  const draft = {
+    intent: 'order',
+    order: { type: 'hotel', settlement_mode: 'guest_pay_commission', commission_platform: 'flybest' },
+    notes: [],
+  };
+  const partial = estimateFlyBestDraft(draft, '返佣平台：FlyBest\n全程税前房费：2500元\n含税总价：3000元', true);
+  assert.equal(partial.order.commission_expected, 200);
+  assert.match(partial.notes.join(' '), /× 8%/);
+  const full = estimateFlyBestDraft(draft, '返佣平台：FlyBest\n全程税前房费：2500元\n含税总价：3000元\n全款，预订时付清', true);
+  assert.equal(full.order.commission_expected, 225);
+  assert.match(full.notes.join(' '), /× 9%/);
+  assert.match(full.notes.join(' '), /全款/);
 }
 
 // When SVAMI has no row, do not use FlyBest's city search. The requested hotel

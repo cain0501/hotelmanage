@@ -27,6 +27,11 @@ export function flyBestEstimate(base?: number, currency?: string, ratePercent = 
     commission_estimate: roundTravelMoney(base * rate / 100), commission_estimate_currency: currency };
 }
 
+/** Explicit full-prepayment wording in a FlyBest rate/order text. */
+export function flyBestFullPrepaymentText(text: string): boolean {
+  return /全款|预付全款|预订时付清|预订时付款|一次性付清|pay(?:ment)?(?:\s+will\s+be|\s+is)?\s+(?:taken|charged)\s+at\s+(?:the\s+)?time\s+of\s+booking|prepay(?:ment)?\s+in\s+full|pay\s+in\s+full/i.test(String(text || ''));
+}
+
 // Only explicit, single, whole-stay room subtotals. Never pick a price
 // from a list of alternatives, a nightly amount, or ambiguous currency symbols.
 export function flyBestTextBase(text: string) {
@@ -51,10 +56,12 @@ export function estimateFlyBestDraft(draft: Record<string, unknown>, text: strin
       order.commission_expected != null || order.commission != null || /(?:佣金|返佣)(?:比例|金额|率)|预计佣金|无佣金|不返佣/.test(text)) return draft;
   const base = flyBestTextBase(text);
   if (!base || base.currency !== 'CNY') return draft;
-  const expected = flyBestEstimate(base.amount, base.currency).commission_estimate;
+  const fullPayment = flyBestFullPrepaymentText(text);
+  const ratePercent = fullPayment ? 9 : 8;
+  const expected = flyBestEstimate(base.amount, base.currency, ratePercent).commission_estimate;
   if (!expected) return draft;
   return { ...draft, order:{ ...order, commission_expected:expected, commission_platform:'FlyBest' },
-    notes:[...(Array.isArray(draft.notes) ? draft.notes : []), '预计佣金按税前房费 ' + base.amount + ' 元 × 8% 估算，待核对。'] };
+    notes:[...(Array.isArray(draft.notes) ? draft.notes : []), '预计佣金按税前房费 ' + base.amount + ' 元 × ' + ratePercent + '% 估算' + (fullPayment ? '（全款）' : '') + '，待核对。'] };
 }
 export type TravelCustomerPricingMode = 'same' | 'markup' | 'net_markup' | 'excluded';
 
