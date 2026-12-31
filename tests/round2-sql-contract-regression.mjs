@@ -22,7 +22,7 @@ const [permissionSql, orderSql, importSql, appSource, auditSql, permissionAuditS
 const migrationNames = (await readdir(resolve(root, 'supabase/migrations'))).filter(name => name.endsWith('.sql')).sort();
 const pendingNames = (await readdir(resolve(root, 'supabase/pending'))).filter(name => name.endsWith('.sql')).sort();
 
-assert.equal(migrationNames.length, 16, 'the circular local migration set must remain intact');
+assert.equal(migrationNames.length, 17, 'the circular local migration set must remain intact');
 assert.deepEqual(pendingNames, [
   '20261230100000_round2_permission_and_order_guards.sql',
   '20261230110000_round2_order_atomic_save.sql',
@@ -176,6 +176,6 @@ assert.match(releasePlan, /旧客户端兼容策略/, 'the release plan must doc
 assert.match(releasePlan, /权限开通清单/, 'the release plan must include the per-account permission checklist');
 assert.match(releasePlan, /失败回退方案/, 'the release plan must include failure rollback');
 assert.match(releasePlan, /不得恢复 `ledger_transactions` 的 DELETE 删除策略/, 'rollback must never restore automatic ledger deletion');
-assert.match(html, /app\.js\?v=20261231-136/, 'the client cache version must be bumped for publish');
+assert.match(html, /app\.js\?v=20261231-139/, 'the client cache version must be bumped for publish');
 
 console.log('Round 2 SQL and permission contract tests passed');

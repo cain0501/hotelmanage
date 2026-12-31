@@ -11,7 +11,7 @@ const [app, hotels, journal, html] = await Promise.all([
   readFile(resolve(root, 'public/index.html'), 'utf8'),
 ]);
 
-assert.match(html, /app\.js\?v=20261231-136/, 'round-six app changes must publish a fresh cache version');
+assert.match(html, /app\.js\?v=20261231-139/, 'round-six app changes must publish a fresh cache version');
 assert.match(html, /journal\.js\?v=122/, 'round-six journal changes must publish a fresh cache version');
 assert.match(html, /hotels\.js\?v=123/, 'round-six hotel cover changes must publish a fresh cache version');
 

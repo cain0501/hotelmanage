@@ -25,6 +25,9 @@ const ALL_TOOLS = [
   'search_travel_hotels',
   'get_travel_hotel_info',
   'get_travel_hotel_rates',
+  'compare_travel_hotels',
+  'search_travel_flights',
+  'search_travel_activities',
   'get_active_draft',
   'update_active_draft',
   'discard_active_draft',
@@ -201,7 +204,7 @@ function assertNoTools(result, names, message) {
 {
   const enabled = route({ text: '厦门W酒店今天多少钱？', travelEnabled: true });
   assert.deepEqual(enabled.intents, ['travel']);
-  assert.deepEqual(enabled.toolNames.sort(), ['get_travel_hotel_rates', 'get_travel_hotel_tags', 'get_travel_hotel_info', 'search_travel_hotels'].sort());
+  assert.deepEqual(enabled.toolNames.sort(), ['get_travel_hotel_rates', 'get_travel_hotel_tags', 'get_travel_hotel_info', 'search_travel_hotels', 'compare_travel_hotels'].sort());
   assert.equal(enabled.includeMaterials, false);
 
   const disabled = route({ text: '厦门W酒店今天多少钱？', travelEnabled: false, availableToolNames: ALL_TOOLS });
@@ -405,7 +408,7 @@ GMV / 售价：24300
 assert.match(functionSource, /from '\.\/chat-routing\.ts'/, 'the AI function must use the routing module');
 assert.match(functionSource, /routeChatRequest\(\{/, 'the chat request must compute a route');
 assert.match(functionSource, /chatPrompt\(today, route, customerTravelView\)/, 'the chat prompt must receive the route and pricing view');
-assert.match(functionSource, /const selectedTools = chatTools\.filter/, 'the chat loop must expose only routed tools');
+assert.match(functionSource, /const selectedTools = availableChatTools\s*\.filter\(\(tool\) => routeToolNames\.has\(String\(tool\.function\?\.name \|\| ''\)\)\)\s*\.map\(\(tool\) => customerTravelView \? customerTravelToolDefinition\(tool\) : tool\)/, 'the chat loop must expose only currently available and routed tools, with customer-safe schemas');
 assert.match(functionSource, /selectedTools\.length \? \{ tools: selectedTools, tool_choice: 'auto' \}/, 'the model call must use the routed tool subset');
 assert.match(functionSource, /const effectiveMaterials = route\.includeMaterials \? materials : \[\]/, 'materials must be omitted from unrelated turns');
 assert.match(functionSource, /materials: effectiveMaterials/, 'the model must receive only the effective routed material context');

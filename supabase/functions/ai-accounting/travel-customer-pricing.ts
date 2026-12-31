@@ -1,13 +1,16 @@
 import type { TravelHotel, TravelRate } from './travel-provider.ts';
+import { customerTravelText } from './travel-pricing.ts';
 
 export const TRAVEL_RAW_PRICE_FEATURE = 'travel.raw_price';
 export const CUSTOMER_TRAVEL_MARKUP_RATE = 0.07;
 export type TravelRatePriceNature = 'channel_cost_reference' | 'customer_reference';
 
 /**
- * Customer-facing travel prices are derived only at the Edge Function
- * boundary. Accounts with the travel.raw_price permission keep the MCP price
- * and booking link unchanged.
+ * Legacy single-channel RollingGo helpers, retained for the four old hotel
+ * tools and Round 6 compatibility. They are NOT a general channel markup:
+ * every new multi-source result uses the per-channel policy in
+ * `travel-pricing.ts` (Trivago/Skiplagged/FlyBest/flights zero markup, LiteAPI
+ * supplier net cost +7%, Viator +7%, Directrate/Ctrip excluded from customer view).
  */
 export function customerTravelAmount(amount: number): number {
   if (typeof amount !== 'number' || !Number.isFinite(amount)) return amount;
@@ -62,16 +65,29 @@ export function shapeTravelRateResult(rate: TravelRate, customerPricing: boolean
     ? rate.inventoryRemaining
     : null;
   const inventoryKnown = rate.inventoryStatus === 'known' && inventoryRemaining !== null;
+  const roomName = customerPricing ? customerTravelText(rate.roomName, '房型信息待核实') : rate.roomName;
+  const ratePlanName = customerPricing && rate.ratePlanName
+    ? customerTravelText(rate.ratePlanName, '套餐信息待核实')
+    : rate.ratePlanName;
+  const bedType = customerPricing && rate.bedTypeDescription
+    ? customerTravelText(rate.bedTypeDescription, '床型待核实')
+    : rate.bedTypeDescription;
+  const mealPlan = customerPricing && rate.mealPlan
+    ? customerTravelText(rate.mealPlan, '餐食以确认单为准')
+    : rate.mealPlan;
+  const cancellationPolicy = customerPricing && rate.cancellationPolicy
+    ? customerTravelText(rate.cancellationPolicy, '取消条款以确认单为准', { allowPercent: true })
+    : rate.cancellationPolicy;
   return {
     rate_plan_id: rate.providerRateId,
-    room_name: rate.roomName,
-    rate_plan_name: rate.ratePlanName,
-    bed_type: rate.bedTypeDescription,
+    room_name: roomName,
+    rate_plan_name: ratePlanName,
+    bed_type: bedType,
     average_price: rate.amount,
     currency: rate.currency,
-    meal_plan: rate.mealPlan,
+    meal_plan: mealPlan,
     meal_amount: rate.mealAmount,
-    cancel_policy: rate.cancellationPolicy,
+    cancel_policy: cancellationPolicy,
     is_on_request: typeof rate.isOnRequest === 'boolean' ? rate.isOnRequest : null,
     inventory_status: inventoryKnown ? 'known' : 'unknown',
     inventory_remaining: inventoryKnown ? inventoryRemaining : null,

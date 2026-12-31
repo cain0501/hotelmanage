@@ -29,6 +29,7 @@ import type {
 } from './travel-provider.ts';
 import { McpHttpClient } from './mcp-http-client.ts';
 import type { McpToolCallResult } from './mcp-http-client.ts';
+import { safeTravelHint, TravelProviderError } from './travel-errors.ts';
 
 export type RollingGoTravelProviderOptions = {
   apiKey: string;
@@ -72,7 +73,7 @@ const asStringArray = (value: unknown): string[] | undefined => {
 
 const parseMaybeJson = (text: string): unknown => {
   const trimmed = text.trim();
-  if (!trimmed) throw new Error('奢隐返回内容为空');
+  if (!trimmed) throw new TravelProviderError('INVALID_RESPONSE', '奢隐返回内容为空');
   const fenced = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   for (const candidate of [trimmed, fenced]) {
     try {
@@ -90,16 +91,12 @@ const parseMaybeJson = (text: string): unknown => {
       // Fall through to the explicit error below.
     }
   }
-  throw new Error(`奢隐返回内容无法解析为 JSON：${trimmed.slice(0, 120)}`);
+  throw new TravelProviderError('INVALID_RESPONSE', '奢隐返回内容无法解析');
 };
 
 const extractToolPayload = (result: McpToolCallResult): unknown => {
   if (result.isError) {
-    const text = (result.content || [])
-      .map((item) => (typeof item.text === 'string' ? item.text : ''))
-      .filter(Boolean)
-      .join(' ');
-    throw new Error(text || '奢隐工具返回错误');
+    throw new TravelProviderError('TOOL_ERROR', '奢隐工具返回错误');
   }
   if (result.structuredContent !== undefined && result.structuredContent !== null) {
     return result.structuredContent;
@@ -108,13 +105,13 @@ const extractToolPayload = (result: McpToolCallResult): unknown => {
     .filter((item) => item.type === 'text' && typeof item.text === 'string')
     .map((item) => String(item.text))
     .join('\n');
-  if (!text.trim()) throw new Error('奢隐工具返回内容为空');
+  if (!text.trim()) throw new TravelProviderError('INVALID_RESPONSE', '奢隐工具返回内容为空');
   return parseMaybeJson(text);
 };
 
 const assertBusinessSuccess = (payload: unknown): unknown => {
   if (isRecord(payload) && payload.success === false) {
-    throw new Error(asString(payload.message) || '奢隐返回业务失败');
+    throw new TravelProviderError('BUSINESS_ERROR', '奢隐返回业务失败');
   }
   return payload;
 };
@@ -180,7 +177,6 @@ const mapSearchHotel = (item: Rec, capturedAt: string): TravelHotel | null => {
         hasPrice: asBoolean(priceRaw.hasPrice) ?? amount !== undefined,
         amount,
         currency,
-        message: asString(priceRaw.message),
         isFinalPrice: false,
         priceType: 'nightly_reference',
         capturedAt,
@@ -331,12 +327,11 @@ export class RollingGoTravelProvider implements TravelProvider {
   }
 
   private failure<T>(error: unknown, retrievedAt: string): TravelProviderResult<T> {
-    const message = error instanceof Error ? error.message : '未知错误';
     return {
       ok: false,
       provider: PROVIDER,
       live: false,
-      warning: /^奢隐/.test(message) ? message : `奢隐查询失败：${message}`,
+      warning: safeTravelHint('奢隐', error),
       retrievedAt,
     };
   }
@@ -483,10 +478,7 @@ export class RollingGoTravelProvider implements TravelProvider {
       if (!this.international && request.currency && request.currency.toUpperCase() !== 'CNY') {
         warnings.push('国内节点固定使用人民币（CNY），已忽略传入币种。');
       }
-      if (!hotels.length && isRecord(payload)) {
-        const message = asString(payload.message);
-        if (message) warnings.push(message);
-      }
+      if (!hotels.length && isRecord(payload)) warnings.push('奢隐未返回符合条件的酒店。');
       const nextPageToken = isRecord(payload) && (typeof payload.nextPageToken === 'string' || payload.nextPageToken === null)
         ? payload.nextPageToken as string | null
         : undefined;
@@ -548,7 +540,7 @@ export class RollingGoTravelProvider implements TravelProvider {
       const toolResult = await this.callTool('getHotelStaticInfo', args);
       const payload = assertBusinessSuccess(extractToolPayload(toolResult));
       if (isRecord(payload) && payload.hotelStaticInfo === null) {
-        throw new Error(asString(payload.message) || '未找到该酒店');
+        throw new TravelProviderError('BUSINESS_ERROR', '未找到该酒店');
       }
       return {
         ok: true,
@@ -571,8 +563,7 @@ export class RollingGoTravelProvider implements TravelProvider {
       const rates = mapRates(payload, String(providerHotelId));
       const warnings: string[] = [];
       if (!rates.length && isRecord(payload)) {
-        const message = asString(payload.message);
-        if (message) warnings.push(message);
+        warnings.push('奢隐未返回符合条件的房型。');
       }
       return {
         ok: true,

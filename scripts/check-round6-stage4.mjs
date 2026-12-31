@@ -9,8 +9,8 @@ const rateResult = {
   channel_id: 'rollinggo', channel_label: '奢隐主渠道', customer_pricing: false, booking_disabled: false,
   channels: [{ id: 'rollinggo', label: '奢隐主渠道', kind: 'hotel', state: 'available', enabled: true, reason: '只读参考价', commissionRule: '' }],
   rates: [
-    { rate_plan_id: 'RP_1', room_name: '双卧套房', average_price: 6243, currency: 'CNY', meal_plan: '含双早', cancel_policy: '入住前 1 天可免费取消', is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 5 },
-    { rate_plan_id: 'RP_2', room_name: '酒店起价房型', average_price: 2447.33, currency: 'CNY', meal_plan: '无早', cancel_policy: '不可取消', is_on_request: true, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'unknown', inventory_remaining: null },
+    { rate_plan_id: 'RP_1', room_name: '双卧套房', average_price: 6243, currency: 'CNY', meal_plan: '含双早', cancel_policy: '入住前 1 天可免费取消', is_on_request: false, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'known', inventory_remaining: 5, customer_total_price: 6680.01, customer_average_price: 6680.01 },
+    { rate_plan_id: 'RP_2', room_name: '酒店起价房型', average_price: 2447.33, currency: 'CNY', meal_plan: '无早', cancel_policy: '不可取消', is_on_request: true, price_nature: 'channel_cost_reference', cost_basis_available: true, inventory_status: 'unknown', inventory_remaining: null, customer_total_price: 2618.64, customer_average_price: 2618.64 },
   ],
 };
 
@@ -126,8 +126,9 @@ export async function checkRound6Stage4(page) {
       out.defaultValidUntil = byId('travelQuoteValidUntil').value;
       byId('travelQuotePrice').value = '9999';
       byId('travelQuotePrice').dispatchEvent(new Event('input', { bubbles: true }));
+      out.locked = { disabled: byId('travelQuotePrice').disabled, priceLocked: travelQuote?.priceLocked === true };
       const preview = byId('travelQuotePreview').innerText;
-      out.preview = { text: preview, hasPrice: /9,999/.test(preview), hasCost: /6,243|成本|佣金|利润|供应商|rate_plan_id|channel_label|平均价/.test(preview) };
+      out.preview = { text: preview, hasPrice: /6,680\.01/.test(preview), hasCost: /6,243|成本|佣金|利润|供应商|rate_plan_id|channel_label|平均价/.test(preview) };
       const quoteView = currentTravelQuoteView();
       out.quoteView = quoteView;
       out.plain = quoteView.ok ? travelQuotePlainText(quoteView.view) : '';
@@ -211,21 +212,24 @@ export async function checkRound6Stage4(page) {
   assert.ok(quote.defaultValidUntil > '2026-01-01', 'a fresh quote must default to a future validity date');
   assert.equal(quote.preview.hasPrice, true, 'the customer preview must show the confirmed selling price');
   assert.equal(quote.preview.hasCost, false, `the customer preview must not contain cost, commission, supplier, profit, internal rate id or channel labels: ${quote.preview.text}`);
+  assert.equal(quote.locked.disabled, true, 'an employee customer quote must lock the server-priced total');
+  assert.equal(quote.locked.priceLocked, true);
   assert.match(quote.plain, /对客总价/);
   assert.doesNotMatch(quote.plain, /6,243|成本|佣金|利润|供应商|rate_plan_id|channel_label/);
   assert.equal(quote.copy.count, 1);
-  assert.match(quote.copy.text, /9,999/);
+  assert.match(quote.copy.text, /6,680\.01/);
+  assert.equal(quote.copy.text.includes('9,999'), false, 'manual override of a raw price must not enter the customer quote');
   assert.doesNotMatch(quote.copy.text, /6,243|成本|佣金|利润|供应商|rate_plan_id/);
   assert.match(quote.export.download, /^customer-quote-\d{8}\.txt$/);
-  assert.match(quote.export.text, /9,999/);
+  assert.match(quote.export.text, /6,680\.01/);
   assert.doesNotMatch(quote.export.text, /6,243|成本|佣金|利润|供应商|rate_plan_id/);
   assert.match(quote.image.download, /^customer-quote-\d{8}\.png$/);
-  assert.match(quote.image.drawn, /对客总价 9,999|对客总价 ¥9,999/);
+  assert.match(quote.image.drawn, /对客总价 6,680\.01|对客总价 ¥6,680\.01/);
   assert.doesNotMatch(quote.image.drawn, /6,243|成本|佣金|利润|供应商|rate_plan_id/);
   assert.equal(quote.image.blobType, 'image/png');
   assert.equal(quote.draft.open, false, 'creating an order draft must close the quote dialog');
   assert.equal(quote.draft.intent, 'order');
-  assert.equal(quote.draft.order.gmv, 9999, 'the order draft must use the confirmed customer price as GMV');
+  assert.equal(quote.draft.order.gmv, 6680.01, 'the order draft must use the server customer price as GMV');
   assert.equal(quote.draft.order.cost, 6243, 'the internal draft must carry cost separately');
   assert.equal(quote.draft.order.supplier, '杭州西溪示例酒店');
   assert.equal(quote.draft.order.product, '双卧套房');
@@ -275,12 +279,15 @@ export async function checkRound6Stage4Visual(page) {
     return {
       open: byId('travelQuoteDialog').open,
       preview: byId('travelQuotePreview').innerText,
+      locked: byId('travelQuotePrice').disabled,
       documentWidth: document.documentElement.scrollWidth,
       viewport: window.innerWidth,
     };
   }, rateResult);
   assert.equal(opened.open, true);
-  assert.match(opened.preview, /9,999/);
+  assert.equal(opened.locked, true);
+  assert.match(opened.preview, /6,680\.01/);
+  assert.equal(opened.preview.includes('9,999'), false);
   assert.doesNotMatch(opened.preview, /6,243|成本|佣金|利润|供应商|rate_plan_id/);
   assert.ok(opened.documentWidth <= opened.viewport + 1, 'the customer quote must fit a 390px viewport');
   if (capture) await page.screenshot({ path: join(captureDir, 'customer-quote-390.png'), fullPage: false });

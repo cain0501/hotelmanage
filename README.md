@@ -48,3 +48,15 @@
 9. 在 Supabase SQL Editor 执行 `supabase/assistant-memory-migration.sql`，启用 AI 记忆表；“AI 记忆”页面中的内容只有手动保存或对话确认后才会生效。
 
 默认按 OpenAI 兼容接口调用，DeepSeek 可填写 `https://api.deepseek.com`。每个用户自己的 API Key 使用 AES-GCM 加密后存放在服务端私有 Storage，不会回显到浏览器；管理员未配置个人 Key 时才使用后台默认 Key。
+
+## AI 旅行渠道（第七轮）
+
+已接入 Muse 技能包中的 11 个旅行渠道：道旅 RollingGo、Trivago、Skiplagged、SVAMI/MyTour、FlyBest、LiteAPI、Directrate、携程问道、Trip Deals、Kiwi、Viator。酒店、机票和活动查询均为服务端只读；不锁定、不预订、不支付，也不写入订单、GMV、成本或收款。
+
+- 管理员在“设置 → AI 渠道管理”中查看真实配置状态、测试连接、启停渠道、设置默认参与比价和完成 FlyBest OAuth 授权。
+- 普通用户及对客材料使用公开渠道名称：奢隐、海外公开价、海外优惠价、高端权益价、携程问道；Directrate 完全隐藏。管理员和员工内部查看仍保留真实渠道、原价、佣金与积分权限；RollingGo/LiteAPI 酒店按规则加价一次，重开、复制和导出不会二次加价。
+- LiteAPI 为**净价采购**：供应商净价就是成本，没有佣金返点；内部只显示供应商净成本，不计算/展示佣金，普通用户“海外优惠价”按全程净成本 +7% 一次，不能把零售价或佣金字段当成本。多房只在净总额明确或房间分项完整覆盖全部房间且同币种一致时出价，否则待核价；任一房间税费依据为空或口径缺失时保持未知，不参与严格最低价；房间明细缺失/编号重复/越界时房型/早餐/取消显示“各房条件不同，待核实”且税费、退款性为未知，可信全程净总价仍可保留；多间条件不一致时不把首间承诺给整单；取消政策比较完整收费阶梯，超过两档的摘要明确提示“还有 N 档取消条款待查看”。
+- LiteAPI、Directrate、携程问道、FlyBest 等可能计费或计费不明的渠道在无管理员偏好时默认关闭且不参与默认比价；测试/遥测写入不会隐式启用，管理员需明确保存偏好。
+- API Key / Token 仍保存在 Supabase Edge Function Secrets；页面只显示 Secret 名称和“是否已配置”，不回传密钥值。FlyBest OAuth 令牌保存在服务端专用表（无客户端策略）。
+- 部署需要执行迁移 `supabase/migrations/20261231100000_travel_channel_management.sql`，重新部署 `ai-accounting`，并部署 `admin-travel-channels` 以及 `travel-channel-oauth --no-verify-jwt`（OAuth 回调）。**部署前须知：迁移会把现有内部旅行历史永久改写为脱敏占位（普通会话和 customer-safe 结果保留），执行前请先备份并准备恢复方案。**
+- 详细架构、上线步骤、费用提醒和真实验证边界见 [第七轮旅行渠道接入说明](docs/round7-travel-channel-integration.md)。

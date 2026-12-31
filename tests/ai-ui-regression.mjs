@@ -11,7 +11,8 @@ assert.match(source, /function linkifyAssistantText\(value(?:,inline=false)?\)\{
 assert.match(source, /linkifyAssistantText\(message\.content\|\|analysis\.answer/, 'analysis answers must use the safe link renderer');
 assert.match(source, /linkifyAssistantText\((?:message\.content\|\|''|content)\)/, 'assistant answers must use the safe link renderer');
 assert.match(indexSource, /\.assistant-message p a\{/, 'booking links need readable link styling');
-assert.match(source, /travel_results:data\.travel_results\|\|\[\]/, 'assistant messages must persist structured travel results');
+assert.match(source, /if\(Array\.isArray\(data\.travel_results\)&&data\.travel_results\.length\)assistantMessageMetadata\.travel_results=data\.travel_results/, 'assistant messages must persist non-empty structured travel results');
+assert.doesNotMatch(source, /travel_results:data\.travel_results\|\|\[\]/, 'ordinary answers must not persist an empty travel_results key');
 assert.match(source, /function renderAssistantTravelResults\(/, 'the workbench must render structured travel cards');
 assert.match(source, /function bindAssistantTravelImages\(/, 'travel card images must degrade to a fallback on load errors');
 assert.match(source, /assistant-has-travel/, 'messages with travel cards need the wide card layout');

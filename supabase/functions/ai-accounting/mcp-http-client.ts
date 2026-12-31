@@ -5,11 +5,28 @@
  * MCP "tools/call" request. The API key is supplied through the normal
  * Authorization header and is never logged or included in error messages.
  */
+import { TravelProviderError } from './travel-errors.ts';
 
 export type McpToolCallResult = {
   content?: Array<Record<string, unknown>>;
   structuredContent?: unknown;
   isError?: boolean;
+  [key: string]: unknown;
+};
+
+export type McpListedTool = {
+  name?: string;
+  title?: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export type McpToolsListResult = {
+  tools?: McpListedTool[];
+  nextCursor?: string;
   [key: string]: unknown;
 };
 
@@ -34,21 +51,19 @@ export type McpHttpClientOptions = {
   clientName?: string;
   clientVersion?: string;
   fetchImpl?: typeof fetch;
+  /** Supplier endpoints must stay fixed; redirects are rejected unless explicitly allowed. */
+  allowRedirects?: boolean;
 };
 
-export class McpHttpError extends Error {
+export class McpHttpError extends TravelProviderError {
   status: number;
-  bodyPreview: string;
 
-  constructor(message: string, status: number, bodyPreview = '') {
-    super(message);
+  constructor(status: number, code?: string) {
+    super(code || `HTTP_${status}`, `旅行服务返回 HTTP ${status}`, status);
     this.name = 'McpHttpError';
     this.status = status;
-    this.bodyPreview = bodyPreview;
   }
 }
-
-const safePreview = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 240);
 
 /** Parse one or more JSON-RPC messages out of a text/event-stream body. */
 export function parseSseMessages(text: string): unknown[] {
@@ -90,6 +105,7 @@ export class McpHttpClient {
   private readonly clientName: string;
   private readonly clientVersion: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly allowRedirects: boolean;
 
   private sessionId: string | null = null;
   private negotiatedProtocolVersion: string | null = null;
@@ -104,6 +120,7 @@ export class McpHttpClient {
     this.clientName = options.clientName || 'shayin-travel';
     this.clientVersion = options.clientVersion || '0.1.0';
     this.fetchImpl = options.fetchImpl || fetch;
+    this.allowRedirects = options.allowRedirects === true;
   }
 
   private headersFor(withSession: boolean, withProtocol: boolean): Record<string, string> {
@@ -128,12 +145,16 @@ export class McpHttpClient {
         headers: this.headersFor(withSession, withProtocol),
         body: JSON.stringify(payload),
         signal: controller.signal,
+        redirect: this.allowRedirects ? 'follow' : 'error',
       });
     } catch (error) {
       if (controller.signal.aborted) {
-        throw new Error(`奢隐酒店查询 请求超时（${this.timeoutMs}ms）`);
+        throw new TravelProviderError('TIMEOUT', '旅行服务查询超时');
       }
-      throw error;
+      if (!this.allowRedirects && error instanceof TypeError) {
+        throw new TravelProviderError('REDIRECT_BLOCKED', '旅行服务返回了不安全的跳转，已阻止请求');
+      }
+      throw new TravelProviderError('NETWORK', '旅行服务暂时无法连接');
     } finally {
       clearTimeout(timer);
     }
@@ -145,24 +166,24 @@ export class McpHttpClient {
       const text = await response.text();
       const messages = parseSseMessages(text);
       const message = pickRpcMessage(messages, expectedId);
-      if (!message) throw new Error('奢隐酒店查询 没有返回可识别的响应');
+      if (!message) throw new TravelProviderError('INVALID_RESPONSE', '旅行服务没有返回可识别的响应');
       return message;
     }
 
     const raw = await response.text();
-    if (!raw.trim()) throw new Error('奢隐酒店查询 返回空响应');
+    if (!raw.trim()) throw new TravelProviderError('INVALID_RESPONSE', '旅行服务返回空响应');
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch {
-      throw new Error(`奢隐酒店查询 返回了无法解析的内容：${safePreview(raw)}`);
+      throw new TravelProviderError('INVALID_RESPONSE', '旅行服务返回了无法解析的内容');
     }
     if (Array.isArray(parsed)) {
       const message = pickRpcMessage(parsed, expectedId);
-      if (!message) throw new Error('奢隐酒店查询 没有返回可识别的响应');
+      if (!message) throw new TravelProviderError('INVALID_RESPONSE', '旅行服务没有返回可识别的响应');
       return message;
     }
-    if (!parsed || typeof parsed !== 'object') throw new Error('奢隐酒店查询 返回了无效的 JSON');
+    if (!parsed || typeof parsed !== 'object') throw new TravelProviderError('INVALID_RESPONSE', '旅行服务返回了无效的 JSON');
     return parsed as JsonRpcMessage;
   }
 
@@ -178,13 +199,9 @@ export class McpHttpClient {
 
     const response = await this.post(payload, options.withSession, options.withProtocol);
     if (!response.ok) {
-      const raw = await response.text().catch(() => '');
-      const preview = safePreview(raw);
-      throw new McpHttpError(
-        `奢隐酒店查询 ${method} 失败：HTTP ${response.status}${preview ? ` - ${preview}` : ''}`,
-        response.status,
-        preview,
-      );
+      // Drain the body without reading supplier text into any message.
+      await response.text().catch(() => '');
+      throw new McpHttpError(response.status);
     }
 
     if (isNotification) {
@@ -194,8 +211,10 @@ export class McpHttpClient {
 
     const message = await this.readRpcMessage(response, requestId);
     if (message.error) {
-      throw new Error(
-        `奢隐酒店查询 ${method} 返回错误：${message.error.message || '未知错误'}${message.error.code !== undefined ? `（${message.error.code}）` : ''}`,
+      const numeric = Number(message.error.code);
+      throw new TravelProviderError(
+        Number.isFinite(numeric) ? `RPC_${Math.trunc(numeric)}` : 'RPC_ERROR',
+        '旅行服务返回了错误响应',
       );
     }
     return { response, message };
@@ -218,7 +237,7 @@ export class McpHttpClient {
 
     const result = message?.result;
     if (!result || typeof result !== 'object') {
-      throw new Error('奢隐酒店查询 initialize 没有返回有效结果');
+      throw new TravelProviderError('INVALID_RESPONSE', '旅行服务 initialize 没有返回有效结果');
     }
     const protocolVersion = (result as { protocolVersion?: unknown }).protocolVersion;
     this.negotiatedProtocolVersion = typeof protocolVersion === 'string' ? protocolVersion : this.defaultProtocolVersion;
@@ -233,7 +252,7 @@ export class McpHttpClient {
       await this.ensureInitialized();
       const { message } = await this.rpc('tools/call', { name, arguments: args }, { withSession: true, withProtocol: true });
       if (!message?.result || typeof message.result !== 'object') {
-        throw new Error(`奢隐酒店查询 工具 ${name} 没有返回有效结果`);
+        throw new TravelProviderError('INVALID_RESPONSE', '旅行服务工具没有返回有效结果');
       }
       return message.result as McpToolCallResult;
     };
@@ -248,5 +267,45 @@ export class McpHttpClient {
       }
       throw error;
     }
+  }
+
+  /**
+   * Read the tool catalogue. This performs a real MCP initialize handshake and
+   * proves transport/credential reachability without calling a billable tool.
+   */
+  async listTools(cursor?: string): Promise<McpToolsListResult> {
+    const invoke = async (): Promise<McpToolsListResult> => {
+      await this.ensureInitialized();
+      const params = cursor ? { cursor } : {};
+      const { message } = await this.rpc('tools/list', params, { withSession: true, withProtocol: true });
+      if (!message?.result || typeof message.result !== 'object') {
+        throw new TravelProviderError('INVALID_RESPONSE', '旅行服务 tools/list 没有返回有效结果');
+      }
+      return message.result as McpToolsListResult;
+    };
+
+    try {
+      return await invoke();
+    } catch (error) {
+      if (error instanceof McpHttpError && error.status === 404 && this.sessionId) {
+        this.resetSession();
+        return invoke();
+      }
+      throw error;
+    }
+  }
+
+  /** Read every tool page with a hard page bound so a broken cursor cannot loop forever. */
+  async listAllTools(maxPages = 5): Promise<McpListedTool[]> {
+    const safeMax = Math.min(10, Math.max(1, Math.trunc(maxPages)));
+    const tools: McpListedTool[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < safeMax; page += 1) {
+      const result = await this.listTools(cursor);
+      if (Array.isArray(result.tools)) tools.push(...result.tools);
+      cursor = typeof result.nextCursor === 'string' && result.nextCursor ? result.nextCursor : undefined;
+      if (!cursor) return tools;
+    }
+    return tools;
   }
 }
