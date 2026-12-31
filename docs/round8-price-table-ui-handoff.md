@@ -6,7 +6,7 @@
 
 - 代码提交：`d11494c` `refactor: replace hotel quote cards with channel price table`，已推送 `main`。
 - 生产函数：`ai-accounting` **v74**（UPDATED_AT `2026-12-31T19:18:12Z`），`admin-travel-channels` **v12** 未变；本轮没有数据库迁移。
-- GitHub Pages：首次自动部署 run `53024026042` 的 test job 通过，但 `Deploy to Pages` 因 GitHub Actions artifact 服务临时错误失败（`No artifacts named "github-pages" were found for this workflow run`）。该失败发生在 Pages 站点尚未更新时；后续文档提交会再次触发 `.github/workflows/pages.yml`，最终以 Actions 最新成功 run 和 Pages `Last-Modified` 为准。
+- GitHub Pages：首次自动部署 run `53024026042` 的 test job 通过，但 `Deploy to Pages` 因 GitHub Actions artifact 服务临时错误失败（`No artifacts named "github-pages" were found for this workflow run`）；随后文档提交 `fafd4d0` 触发的 run `53025775165` **成功**。页面 `Last-Modified` 已更新为 `Thu, 31 Dec 2026 19:31:41 GMT`，并已通过 HTTP 确认 `index.html` 引用新的 CSS/JS，`round8-price-table.css` 与 `round8-quote-ui.js` 均已包含价格表实现。
 - 这次替换的是酒店查价结果区域：原卡片视图不再由正常渲染路径产出，改为**按渠道分区、按房型分组的表格**。AI 对话、酒店头部、筛选、价格单位切换、选择栏、服务端客户报价、参考/严格比较、失败渠道、查询范围说明都保留。
 
 ## 1. 这次补的四点
@@ -76,7 +76,7 @@
   - 同名多酒店、严格/参考组、佣金、沙盒、失败与单报价边界、A/B 并发、会话切换、旧后端回退；
   - **新增**：每渠道默认 3 个房型、`展示剩下的 3 个房型` 按钮按房型数而非方案数、收起/展开、展开后显示隐藏房型内全部方案、零供应商调用。
 - Round 7 浏览器：通过（日志 `E:\hotelmanage-round7-evidence\round8\price-table-browser-round7-final.log`），管理端、密钥弹窗、保存/测试/OAuth 移交、响应式与多源比较卡片未受影响。
-- 注意：浏览器回归均使用 `tests/fixtures/round8` 的脱敏协议夹具，没有新增真实供应商调用；生产函数版本已通过 `supabase functions list` 确认，Pages 最终状态见第 0 节与后续提交记录。
+- 注意：浏览器回归均使用 `tests/fixtures/round8` 的脱敏协议夹具，没有新增真实供应商调用；生产函数版本已通过 `supabase functions list` 确认，Pages 线上资源也已确认更新。**本轮未额外发起真实供应商查价**，因此线上真实回包仍以自动化协议夹具和后续人工查询为准。
 
 ## 6. 还需负责人决定的事
 
