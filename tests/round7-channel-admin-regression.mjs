@@ -51,6 +51,11 @@ const now = new Date('2026-12-31T03:00:00.000Z');
   assert.equal(map.has('tripdeals'), false);
   assert.ok(map.get('flybest').credentialEnvNames.includes('FLYBEST_ACCESS_TOKEN'));
   assert.ok(map.get('ctrip').credentialEnvNames.includes('CTRIP_WENDAO_TOKEN'));
+  for (const flag of ['true', 'false']) {
+    const fly = travelChannelStatuses(env({ TRAVEL_CHANNEL_FLYBEST_ENABLED: flag }), { authorized: { flybest: true } }).find(item => item.id === 'flybest');
+    assert.match(fly.reason, /已配置授权凭据/);
+    assert.doesNotMatch(fly.reason, /尚未完成/);
+  }
   const missing = travelChannelStatuses(env({}));
   assert.equal(missing.find(channel => channel.id === 'liteapi').state, 'missing_credentials');
   assert.equal(missing.find(channel => channel.id === 'flybest').state, 'missing_authorization');

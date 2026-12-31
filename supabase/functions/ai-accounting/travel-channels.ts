@@ -209,7 +209,7 @@ const definitions: TravelChannelDefinition[] = [
     capabilities: ['hotel_perks'],
     pricingNature: 'perks_rate',
     requirement: 'FlyBest 的 OAuth 邮箱授权；只查权益价，当前按单间入住人数查询，不在该处下单',
-    reason: '权益价只读适配器已实现；尚未完成 OAuth 授权，授权前不查询权益价。',
+    reason: '仅提供权益价查询，不会提交预订或支付房费。',
     envSwitch: 'TRAVEL_CHANNEL_FLYBEST_ENABLED',
     adapterImplemented: true,
     interfaceConfirmed: true,
@@ -405,7 +405,7 @@ export function travelChannelStatuses(
       state = 'missing_interface';
     } else if (definition.credentialKind === 'oauth') {
       state = credentialPresent ? (switchDisabled ? 'disabled' : 'available') : 'missing_authorization';
-      if (!credentialPresent) reason = '尚未完成 OAuth 授权，授权前不查询权益价。';
+      reason = credentialPresent ? '已配置授权凭据。' + definition.reason : '尚未完成 OAuth 授权，授权前不查询权益价。';
     } else if (!credentialPresent) {
       state = definition.paused ? 'unavailable' : 'missing_credentials';
     } else {
@@ -413,7 +413,7 @@ export function travelChannelStatuses(
     }
     if (switchDisabled) {
       state = 'disabled';
-      reason = `${definition.reason} 已通过环境开关关闭。`;
+      reason = `${reason} 已通过环境开关关闭。`;
     } else if (switchRequested && !definition.adapterImplemented) {
       reason = `${definition.reason} 已检测到开关请求，但没有服务端适配器，仍按关闭处理。`;
     }
