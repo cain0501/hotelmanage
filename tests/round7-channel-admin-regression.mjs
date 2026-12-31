@@ -30,7 +30,7 @@ const now = new Date('2026-12-31T03:00:00.000Z');
     LITEAPI_API_KEY: 'sand_synthetic', DIRECTRATE_API_KEY: 'dr-synthetic', CTRIP_WENDAO_TOKEN: 'ctrip-synthetic',
   }), { authorized: { flybest: true } });
   const map = new Map(keyed.map(channel => [channel.id, channel]));
-  assert.equal(keyed.length, 11);
+  assert.equal(keyed.length, 10);
   for (const id of ['rollinggo', 'trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'kiwi', 'viator']) {
     assert.equal(map.get(id).adapterImplemented, true, `${id} must advertise its real adapter`);
     assert.equal(map.get(id).state, 'available', `${id} must be available with the test configuration`);
@@ -48,14 +48,12 @@ const now = new Date('2026-12-31T03:00:00.000Z');
   assert.equal(map.get('flybest').isDefault, false, 'an OAuth perks channel must not participate by default without admin opt-in');
   assert.equal(map.get('trivago').isDefault, true, 'a free keyless channel remains a default comparison candidate');
   assert.equal(map.get('ctrip').testMayCharge, true, 'the Ctrip connection test must warn that it sends a live query');
-  assert.equal(map.get('tripdeals').state, 'unavailable');
-  assert.equal(map.get('tripdeals').adapterImplemented, false);
+  assert.equal(map.has('tripdeals'), false);
   assert.ok(map.get('flybest').credentialEnvNames.includes('FLYBEST_ACCESS_TOKEN'));
   assert.ok(map.get('ctrip').credentialEnvNames.includes('CTRIP_WENDAO_TOKEN'));
   const missing = travelChannelStatuses(env({}));
   assert.equal(missing.find(channel => channel.id === 'liteapi').state, 'missing_credentials');
   assert.equal(missing.find(channel => channel.id === 'flybest').state, 'missing_authorization');
-  assert.equal(missing.find(channel => channel.id === 'tripdeals').isDefault, false);
   assert.equal(missing.find(channel => channel.id === 'rollinggo').state, 'missing_authorization');
   assert.equal(missing.find(channel => channel.id === 'trivago').state, 'available');
   const disabled = travelChannelStatuses(env({ TRAVEL_CHANNEL_KIWI_ENABLED: 'false' })).find(channel => channel.id === 'kiwi');
@@ -233,20 +231,10 @@ const now = new Date('2026-12-31T03:00:00.000Z');
 }
 
 {
-  const server = makeMcpServer({ url: 'https://ext-agent-api.trip.com/mcp', tools: [] });
+  const server = makeMcpServer({ url: 'https://example.invalid', tools: [] });
   const result = await probeTravelChannel({ channelId: 'tripdeals', env: env({}), fetchImpl: server.fetchImpl });
   assert.equal(result.ok, false);
-  assert.match(result.message, /工具列表为空|暂停/);
-  assert.ok(server.calls.some(call => call.method === 'initialize'), 'Trip Deals re-detect must actually handshake');
-  assert.ok(server.calls.some(call => call.method === 'tools/list'), 'Trip Deals re-detect must actually read the live tool list');
-  assert.equal(server.calls.some(call => call.method === 'tools/call'), false);
-}
-
-{
-  const server = makeMcpServer({ url: 'https://ext-agent-api.trip.com/mcp', tools: [{ name: 'search_hotels' }] });
-  const result = await probeTravelChannel({ channelId: 'tripdeals', env: env({}), fetchImpl: server.fetchImpl });
-  assert.equal(result.ok, false, 'restored tools must not silently enable an adapter that has not been implemented and reviewed');
-  assert.match(result.message, /工具列表已恢复/);
+  assert.equal(server.calls.length, 0);
 }
 
 {

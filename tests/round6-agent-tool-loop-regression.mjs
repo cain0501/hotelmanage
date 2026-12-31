@@ -1059,7 +1059,7 @@ for (const prefix of ['新增前先查重，不要录入', '这单录过吗']) {
 // Round 7 rework 02: FlyBest database OAuth grants and the actual AI tool list.
 // The only credential is the database token row; no FLYBEST_ACCESS_TOKEN env.
 // ---------------------------------------------------------------------------
-const ALL_TRAVEL_CHANNELS = ['rollinggo', 'trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'tripdeals', 'kiwi', 'viator'];
+const ALL_TRAVEL_CHANNELS = ['rollinggo', 'trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'kiwi', 'viator'];
 const channelPreferenceRows = (enabledIds, defaultIds = []) => ALL_TRAVEL_CHANNELS.map(id => ({
   channel_id: id,
   preference_configured: true,
@@ -1104,7 +1104,7 @@ const CUSTOMER_FORBIDDEN_TEXT = ['commission_amount', 'commission_rate', 'commis
     'with only FlyBest hotel pricing enabled, compare_travel_hotels is the only usable travel tool exposed to the model',
   );
   const compareToolText = JSON.stringify(compareTool);
-  for (const id of ['rollinggo', 'trivago', 'skiplagged', 'liteapi', 'flybest', 'directrate', 'ctrip', 'mytour', 'tripdeals']) {
+  for (const id of ['rollinggo', 'trivago', 'skiplagged', 'liteapi', 'flybest', 'directrate', 'ctrip', 'mytour']) {
     assert.equal(compareToolText.includes(id), false, `customer tool schema must not expose internal channel id ${id}`);
   }
   assert.equal(compareToolText.includes('directrate_chain'), false);

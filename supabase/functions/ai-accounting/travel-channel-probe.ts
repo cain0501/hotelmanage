@@ -63,7 +63,6 @@ const REQUIRED_TOOLS: Record<string, string[]> = {
   directrate: ['shop', 'award', 'hotels', 'usage'],
   kiwi: ['search-flight'],
   viator: ['search_experiences', 'get_experience_details'],
-  tripdeals: [],
 };
 
 const MCP_URLS: Record<string, string> = {
@@ -76,7 +75,6 @@ const MCP_URLS: Record<string, string> = {
   directrate: DIRECTRATE_MCP_URL,
   kiwi: 'https://mcp.kiwi.com',
   viator: 'https://exp-app-mcp.prod.ep.viator.com/mcp',
-  tripdeals: 'https://ext-agent-api.trip.com/mcp',
 };
 
 const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
@@ -298,15 +296,13 @@ export async function probeTravelChannel(options: TravelChannelProbeOptions): Pr
     };
     return baseResult(fallback, startedAt, checkedAt, false, '未知渠道，无法测试。');
   }
-  if (!channel.adapterImplemented && channel.id !== 'tripdeals') {
+  if (!channel.adapterImplemented) {
     return baseResult(
       channel,
       startedAt,
       checkedAt,
       false,
-      channel.id === 'tripdeals'
-        ? 'Trip Deals 当前工具列表为空（官方服务升级暂停），未发送查询。'
-        : '该渠道尚未实现服务端适配器，未发送查询。',
+      '该渠道尚未实现服务端适配器，未发送查询。',
     );
   }
   if (channel.id === 'ctrip') {
@@ -340,22 +336,6 @@ export async function probeTravelChannel(options: TravelChannelProbeOptions): Pr
   try {
     const tools: McpListedTool[] = await client.listAllTools(5);
     const names = tools.map(tool => String(tool?.name || '')).filter(Boolean);
-    if (channel.id === 'tripdeals' && names.length === 0) {
-      return {
-        ...baseResult(channel, startedAt, checkedAt, false, 'Trip Deals 握手成功但工具列表为空（官方服务升级暂停），未发送查询。'),
-        toolsCount: 0,
-        requiredTools: [],
-        missingTools: [],
-      };
-    }
-    if (channel.id === 'tripdeals' && names.length > 0) {
-      return {
-        ...baseResult(channel, startedAt, checkedAt, false, `Trip Deals 工具列表已恢复（${names.length} 个），但服务端适配器尚未实现和审核，仍不会查询或启用。`),
-        toolsCount: names.length,
-        requiredTools: [],
-        missingTools: [],
-      };
-    }
     const required = REQUIRED_TOOLS[channel.id] || [];
     const missing = required.filter(name => !names.includes(name));
     if (missing.length) {
@@ -365,7 +345,7 @@ export async function probeTravelChannel(options: TravelChannelProbeOptions): Pr
           startedAt,
           checkedAt,
           false,
-          `已连接服务端，但缺少必需工具：${missing.slice(0, 6).join('、')}。${channel.id === 'tripdeals' ? '官方服务可能仍处于暂停状态。' : ''}`,
+          `已连接服务端，但缺少必需工具：${missing.slice(0, 6).join('、')}。`,
         ),
         toolsCount: names.length,
         requiredTools: required,

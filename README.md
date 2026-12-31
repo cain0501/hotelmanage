@@ -51,7 +51,7 @@
 
 ## AI 旅行渠道（第七轮）
 
-已接入 Muse 技能包中的 11 个旅行渠道：道旅 RollingGo、Trivago、Skiplagged、SVAMI/MyTour、FlyBest、LiteAPI、Directrate、携程问道、Trip Deals、Kiwi、Viator。酒店、机票和活动查询均为服务端只读；不锁定、不预订、不支付，也不写入订单、GMV、成本或收款。
+已接入 Muse 技能包中的 10 个旅行渠道：道旅 RollingGo、Trivago、Skiplagged、SVAMI/MyTour、FlyBest、LiteAPI、Directrate、携程问道、Kiwi、Viator。酒店、机票和活动查询均为服务端只读；不锁定、不预订、不支付，也不写入订单、GMV、成本或收款。
 
 - 管理员在“设置 → AI 渠道管理”中查看真实配置状态、测试连接、启停渠道、设置默认参与比价和完成 FlyBest OAuth 授权。
 - 普通用户及对客材料使用公开渠道名称：奢隐、海外公开价、海外优惠价、高端权益价、携程问道；Directrate 完全隐藏。管理员和员工内部查看仍保留真实渠道、原价、佣金与积分权限；RollingGo/LiteAPI 酒店按规则加价一次，重开、复制和导出不会二次加价。

@@ -155,15 +155,6 @@ function makeChannels() {
       reason: '问道只读适配器已实现；结果是自然语言摘要，不是结构化房型报价，精确条件需到携程页面核对。',
     }),
     channel({
-      id: 'tripdeals', label: '独立授权渠道二', serviceName: 'Trip Deals', kind: 'hotel',
-      capabilities: ['hotel_public_price', 'flight_search'], pricingNature: 'unavailable', credentialKind: 'none', credentialEnvNames: [],
-      docsUrl: 'https://ext-agent-api.trip.com/mcp', setupUrl: 'https://ext-agent-api.trip.com/mcp',
-      state: 'unavailable', enabled: false, isDefault: false, adapterImplemented: false, interfaceConfirmed: false,
-      available: false, manageable: false, connection: 'paused', blockers: ['interface', 'tool_unconfirmed', 'paused'],
-      reason: '官方服务升级暂停：真实握手成功但工具列表为空，当前不可查询。',
-      requirement: '官方 MCP 恢复并重新返回可用工具后，再补齐适配器和核对规则',
-    }),
-    channel({
       id: 'kiwi', label: '机票渠道', serviceName: 'Kiwi', kind: 'flight',
       capabilities: ['flight_search'], docsUrl: 'https://mcp.kiwi.com', setupUrl: 'https://mcp.kiwi.com',
       connection: 'connected', lastTest: connectedTest('2026-12-31T02:51:40.000Z', 2905),
@@ -269,9 +260,6 @@ function comparisonSamples() {
           price_note: '自然语言摘要，不是结构化房型/餐食/取消条款报价；精确条件需到页面核对。',
           reference_text: '公开参考价约 ¥5,800/晚；具体房型、早餐与取消条款需以酒店页面为准。',
         }],
-      },
-      {
-        channel_id: 'tripdeals', channel_label: '独立授权渠道二', status: 'unavailable', message: '该渠道当前服务暂停。', retrieved_at: '2026-12-31T02:55:26.000Z', latency_ms: 0, offers: [],
       },
     ],
     customer_quotes: [{
@@ -412,15 +400,15 @@ page.on('pageerror', error => pageErrors.push(String(error)));
 await page.setContent(adminHtml(), { waitUntil: 'load' });
 await page.addStyleTag({ path: cssPath });
 await page.addScriptTag({ path: jsPath });
-await page.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 11);
+await page.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 10);
 await page.evaluate(() => window.applyFeatureVisibility());
 assert.equal(await page.locator('#aiChannelPanel').isVisible(), true, 'the admin panel must be visible to an admin');
-assert.equal(await page.locator('.ai-channel-card').count(), 11, 'all 11 channels must be rendered');
+assert.equal(await page.locator('.ai-channel-card').count(), 10, 'all 10 channels must be rendered');
 const panelText = await page.locator('#aiChannelPanel').innerText();
 assert.match(panelText, /AI 渠道管理/);
 assert.match(panelText, /道旅 RollingGo/);
 assert.match(panelText, /LiteAPI \/ Nuitée/);
-assert.match(panelText, /Trip Deals/);
+assert.doesNotMatch(panelText, /Trip Deals/);
 assert.match(panelText, /已连接/);
 assert.match(panelText, /缺服务端密钥|未授权|服务暂停/);
 assert.match(panelText, /最近查询/);
@@ -539,7 +527,6 @@ window.open=function(){return null;};
   assert.match(rendered, /组内最低 ¥5,600\/晚/);
   assert.match(rendered, /沙盒价格，不承诺真实可订/);
   assert.match(rendered, /自然语言摘要/);
-  assert.match(rendered, /该渠道当前服务暂停/);
   assert.match(rendered, /预计佣金/);
   assert.match(rendered, /生成客户报价（按普通用户规则）/);
   assert.match(rendered, /data-travel-price-quote=/);
@@ -773,7 +760,7 @@ window.open=function(){return null;};
   await hookPage.waitForTimeout(120);
   assert.equal(apiCalls.filter(call => call.action === 'list').length, before, 'the manager must not query the API before Settings is opened');
   await hookPage.evaluate(() => window.showView('settings'));
-  await hookPage.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 11);
+  await hookPage.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 10);
   assert.equal(apiCalls.filter(call => call.action === 'list').length, before + 1, 'opening Settings as admin must trigger the channel API load');
   assert.deepEqual(errors, [], `showView hook must not throw: ${errors.join('; ')}`);
   await hookPage.close();
@@ -793,7 +780,7 @@ window.open=function(){return null;};
     currentProfile = { role: 'admin', account_status: 'approved' };
     window.applyFeatureVisibility();
   });
-  await hookPage.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 11);
+  await hookPage.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 10);
   assert.equal(apiCalls.filter(call => call.action === 'list').length, before + 1, 'admin permission becoming available while Settings is open must trigger the channel API load');
   assert.deepEqual(errors, [], `permission hook must not throw: ${errors.join('; ')}`);
   await hookPage.close();

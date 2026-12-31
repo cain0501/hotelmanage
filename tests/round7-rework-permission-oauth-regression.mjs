@@ -168,7 +168,7 @@ async function callAdmin(backend, env, token, body, fetchImpl) {
   const fetch = makeFetchRouter();
   const adminList = await callAdmin(backend, env, 'admin-token', { action: 'list' }, fetch.fetchImpl);
   assert.equal(adminList.status, 200, 'approved admin may list channels');
-  assert.equal(adminList.json.data.channels.length, 11);
+  assert.equal(adminList.json.data.channels.length, 10);
   assert.equal(adminList.text.includes('sand_synthetic_liteapi_key'), false, 'admin list must never include credential values');
   assert.equal(adminList.text.includes('service-role-key'), false);
   const liteapi = adminList.json.data.channels.find(channel => channel.id === 'liteapi');

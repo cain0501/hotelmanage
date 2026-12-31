@@ -31,7 +31,7 @@ assert.equal(byId.get('rollinggo').interfaceConfirmed, true);
 assert.equal(byId.get('rollinggo').credentialsConfigured, true);
 
 const ids = configured.map(channel => channel.id);
-for (const id of ['trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'tripdeals', 'kiwi', 'viator']) {
+for (const id of ['trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'kiwi', 'viator']) {
   assert.ok(ids.includes(id), `channel ${id} must be listed`);
 }
 assert.equal(new Set(ids).size, ids.length, 'channel ids must be unique');
@@ -63,9 +63,7 @@ for (const id of ['liteapi', 'directrate', 'ctrip']) {
 }
 assert.equal(byId.get('flybest').state, 'missing_authorization');
 assert.equal(byId.get('flybest').credentialKind, 'oauth');
-assert.equal(byId.get('tripdeals').state, 'unavailable');
-assert.equal(byId.get('tripdeals').adapterImplemented, false);
-assert.match(byId.get('tripdeals').reason, /工具列表为空|暂停/);
+assert.equal(byId.has('tripdeals'), false);
 
 const unconfigured = travelChannelStatuses(env({ TRAVEL_PROVIDER: 'rollinggo' }));
 assert.equal(unconfigured[0].state, 'missing_authorization');

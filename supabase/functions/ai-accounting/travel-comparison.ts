@@ -401,11 +401,6 @@ const CHANNEL_ALIASES: Record<string, string> = {
   '携程': 'ctrip',
   '携程问道': 'ctrip',
   '问道': 'ctrip',
-  tripdeals: 'tripdeals',
-  '独立授权渠道二': 'tripdeals',
-  'trip-deals': 'tripdeals',
-  trip: 'tripdeals',
-  'trip deals': 'tripdeals',
   kiwi: 'kiwi',
   '机票渠道': 'kiwi',
   viator: 'viator',
@@ -443,7 +438,7 @@ function desiredAvailabilityMessage(view: TravelChannelAdminView): string {
   if (view.state === 'disabled') return '该渠道当前已停用，未发送查询。';
   if (view.state === 'missing_authorization') return '该渠道尚未完成授权，未发送查询。';
   if (view.state === 'missing_credentials') return '该渠道尚未完成服务端配置，未发送查询。';
-  if (view.state === 'unavailable') return view.id === 'tripdeals' ? '该渠道当前服务暂停。' : '该渠道当前不可用，未发送查询。';
+  if (view.state === 'unavailable') return '该渠道当前不可用，未发送查询。';
   if (view.state === 'not_implemented' || view.state === 'missing_interface') return '该渠道尚未完成接入，未发送查询。';
   return '该渠道当前不可用，未发送查询。';
 }
@@ -1022,8 +1017,6 @@ async function runHotelAdapter(
         currency: input.currency,
       } satisfies FlyBestHotelInput, { accessToken: token, fetchImpl });
     }
-    case 'tripdeals':
-      return failureResult('tripdeals', nowMs(), 'Trip Deals 当前工具列表为空（官方服务升级暂停），未发送查询。');
     default: {
       const startedAt = nowMs();
       return needsInputResult(view.id, startedAt, '该渠道没有已实现的酒店价格适配器。');
@@ -1518,8 +1511,6 @@ async function runFlightAdapter(
         currency: input.currency,
         limit: input.limit,
       }, { fetchImpl: context.fetchImpl });
-    case 'tripdeals':
-      return failureResult('tripdeals', nowMs(), 'Trip Deals 当前工具列表为空（官方服务升级暂停），未发送查询。');
     default:
       return needsInputResult(view.id, nowMs(), '该渠道没有已实现的机票适配器。');
   }

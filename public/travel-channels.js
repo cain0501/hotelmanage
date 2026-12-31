@@ -256,12 +256,11 @@
     const authUrl=safeLink(channel.setupUrl);
     const docsUrl=safeLink(channel.docsUrl);
     const actions=[];
-    const canTest=channel.id==='tripdeals'
-      || (channel.adapterImplemented===true&&(
+    const canTest=channel.adapterImplemented===true&&(
         channel.credentialKind==='none'||channel.credentialsConfigured===true
-      ));
+    );
     if(canTest&&!(channel.id==='flybest'&&!channel.credentialsConfigured)){
-      actions.push(`<button type="button" class="button quiet" data-channel-action="test" data-channel-id="${esc(channel.id)}" ${testRunning?'disabled':''}>${testRunning?'测试中…':channel.id==='tripdeals'?'重新检测':'测试连接'}</button>`);
+      actions.push(`<button type="button" class="button quiet" data-channel-action="test" data-channel-id="${esc(channel.id)}" ${testRunning?'disabled':''}>${testRunning?'测试中…':'测试连接'}</button>`);
     }
     if(channel.id==='flybest'){
       actions.push(`<button type="button" class="button ${channel.credentialsConfigured?'quiet':'primary'}" data-channel-action="authorize" data-channel-id="flybest" ${state.authorizing?'disabled':''}>${state.authorizing?'准备授权…':channel.credentialsConfigured?'重新授权':'登录授权'}</button>`);
@@ -507,7 +506,6 @@
       ${channel.requirement?`<p><strong>接入要求：</strong>${esc(channel.requirement)}</p>`:''}
       ${secretsMarkup?`<p>请在 <strong>Supabase → Edge Functions → Secrets</strong> 中按下列 <strong>Name</strong> 保存。Value 只在 Supabase 后台粘贴，不要发到聊天、前端或 GitHub；本页面不会显示或接收密钥值。</p>${secretsMarkup}`:''}
       ${channel.id==='flybest'?'<p>FlyBest 使用 OAuth 邮箱验证，不需要把令牌或验证码粘贴到本系统。点击渠道卡片的“登录授权”，在 FlyBest 官方页面完成验证即可；访问令牌和刷新令牌保存在服务端专用表，浏览器不会收到。</p>':''}
-      ${!channel.adapterImplemented&&channel.id==='tripdeals'?'<p>Trip Deals 当前官方 MCP 工具列表为空，服务处于升级暂停状态。请等待官方恢复后点击“重新检测”；本系统不会伪造酒店或机票价格。</p>':''}
       <div class="ai-channel-secret-actions">
         ${supabaseUrl?`<a class="primary" href="${esc(supabaseUrl)}" target="_blank" rel="noopener noreferrer">打开 Supabase Secrets ↗</a>`:''}
         ${setupUrl?`<a href="${esc(setupUrl)}" target="_blank" rel="noopener noreferrer">官方申请 / 配置入口 ↗</a>`:''}

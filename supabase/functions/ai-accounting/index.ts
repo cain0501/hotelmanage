@@ -554,8 +554,8 @@ if (travelChannelQueryEnabled) {
           currency: { type: 'string', description: '对比币种，默认 CNY' },
           channels: {
             type: 'array',
-            items: { type: 'string', enum: ['rollinggo', 'trivago', 'skiplagged', 'liteapi', 'flybest', 'directrate', 'ctrip', 'mytour', 'tripdeals', 'all'] },
-            description: '仅当用户明确指定渠道时传入，只能包含用户点名的渠道；不能排除渠道时不要传。用户说全部渠道可传 ["all"]。用户若用中文渠道名，按此内部映射：主渠道/奢隐主渠道=rollinggo，公开住宿价渠道一=trivago，公开住宿价渠道二=skiplagged，净价渠道=liteapi，权益价渠道二=flybest，积分渠道=directrate，独立授权渠道一=ctrip，权益价渠道一=mytour（仅身份解析），独立授权渠道二=tripdeals（暂停）。这些 ID 和服务品牌映射只供内部选路，不要向用户展示。',
+            items: { type: 'string', enum: ['rollinggo', 'trivago', 'skiplagged', 'liteapi', 'flybest', 'directrate', 'ctrip', 'mytour', 'all'] },
+            description: '仅当用户明确指定渠道时传入，只能包含用户点名的渠道；不能排除渠道时不要传。用户说全部渠道可传 ["all"]。用户若用中文渠道名，按此内部映射：主渠道/奢隐主渠道=rollinggo，公开住宿价渠道一=trivago，公开住宿价渠道二=skiplagged，净价渠道=liteapi，权益价渠道二=flybest，积分渠道=directrate，独立授权渠道一=ctrip，权益价渠道一=mytour（仅身份解析）。这些 ID 和服务品牌映射只供内部选路，不要向用户展示。',
           },
           room_keyword: { type: 'string', description: '用户明确指定房型特征时传入，如「双卧」「套房」「海景」「大床」；仅用于筛选展示，不会把不同房型当作同条件。' },
           directrate_chain: {
@@ -590,8 +590,8 @@ if (travelChannelQueryEnabled) {
           limit: { type: 'integer', description: '每渠道返回的行程数，1-20，默认 10' },
           channels: {
             type: 'array',
-            items: { type: 'string', enum: ['skiplagged', 'kiwi', 'tripdeals', 'all'] },
-            description: '仅当用户明确点名机票渠道时传入；默认使用管理员设置的默认参与渠道。内部映射：机票渠道=kiwi，公开住宿价渠道二=skiplagged（也查机票），独立授权渠道二=tripdeals（暂停）。这些 ID 和服务品牌映射只供内部选路，不要向用户展示。',
+            items: { type: 'string', enum: ['skiplagged', 'kiwi', 'all'] },
+            description: '仅当用户明确点名机票渠道时传入；默认使用管理员设置的默认参与渠道。内部映射：机票渠道=kiwi，公开住宿价渠道二=skiplagged（也查机票）。这些 ID 和服务品牌映射只供内部选路，不要向用户展示。',
           },
         },
       },

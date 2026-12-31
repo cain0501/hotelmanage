@@ -7,7 +7,7 @@
  * - LiteAPI hotel: supplier net total (the purchase cost, no commission
  *   rebate) +7%.
  * - Viator activity: temporary +7%.
- * - Directrate / Ctrip Wendao / MyTour / TripDeals: never a customer quote.
+ * - Directrate / Ctrip Wendao / MyTour: never a customer quote.
  *
  * Customer prices are computed from the authoritative total and the per-room
  * nightly average is derived back from it (never the reverse).
@@ -35,7 +35,6 @@ const RULES: TravelPricingRule[] = [
   { channelId: 'directrate', kind: 'hotel', internalBasis: 'points_award', customerMode: 'excluded', markupRate: 0 },
   { channelId: 'ctrip', kind: 'hotel', internalBasis: 'natural_language_reference', customerMode: 'excluded', markupRate: 0 },
   { channelId: 'mytour', kind: 'hotel', internalBasis: 'identity_only', customerMode: 'excluded', markupRate: 0 },
-  { channelId: 'tripdeals', kind: 'hotel', internalBasis: 'unavailable', customerMode: 'excluded', markupRate: 0 },
   { channelId: 'skiplagged', kind: 'flight', internalBasis: 'public_price', customerMode: 'same', markupRate: 0 },
   { channelId: 'kiwi', kind: 'flight', internalBasis: 'public_price', customerMode: 'same', markupRate: 0 },
   { channelId: 'viator', kind: 'activity', internalBasis: 'public_price', customerMode: 'markup', markupRate: 0.07 },

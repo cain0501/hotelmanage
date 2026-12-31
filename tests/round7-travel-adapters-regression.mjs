@@ -525,14 +525,11 @@ function trivagoPayload(price = '¥100', options = {}) {
   assert.equal(customer.rows[0].offers[0].is_customer_price, true);
   assert.equal(customer.rows[0].offers[0].price_note.includes('对客参考价'), true);
 
-  const explicitMissing = await runTravelHotelComparison({ ...baseInput, channels: ['liteapi', 'tripdeals'] }, {
+  const explicitMissing = await runTravelHotelComparison({ ...baseInput, channels: ['liteapi'] }, {
     env: env({}), fetchImpl: async () => { throw new Error('missing channels must not trigger fetch'); },
   });
-  assert.deepEqual(explicitMissing.rows.map(row => row.channel_id), ['liteapi', 'tripdeals']);
+  assert.deepEqual(explicitMissing.rows.map(row => row.channel_id), ['liteapi']);
   assert.equal(explicitMissing.rows[0].status, 'unavailable');
-  assert.equal(explicitMissing.rows[1].status, 'unavailable');
-  assert.equal(explicitMissing.rows[1].offers.length, 0);
-  assert.match(explicitMissing.rows[1].message, /服务暂停/);
 
   let unexpectedFetch = 0;
   const explicitOnly = await runTravelHotelComparison({ ...baseInput, channels: ['trivago'] }, {
@@ -613,9 +610,12 @@ function trivagoPayload(price = '¥100', options = {}) {
   const defaults = selectChannelsForKind(views, 'hotel', undefined);
   assert.equal(defaults.mode, 'default');
   assert.deepEqual(defaults.selected.map(view => view.id), ['trivago'], 'disabled, missing-key, helper and paused channels are not defaults');
-  const explicit = selectChannelsForKind(views, 'hotel', ['Skiplagged', 'liteapi', 'tripdeals']);
+  const retired = selectChannelsForKind(views, 'hotel', ['liteapi', 'tripdeals']);
+  assert.deepEqual(retired.selected, []);
+  const explicit = selectChannelsForKind(views, 'hotel', ['Skiplagged', 'liteapi']);
+  assert.deepEqual(retired.unknown, ['tripdeals']);
   assert.equal(explicit.mode, 'requested');
-  assert.deepEqual(explicit.selected.map(view => view.id), ['skiplagged', 'liteapi', 'tripdeals']);
+  assert.deepEqual(explicit.selected.map(view => view.id), ['skiplagged', 'liteapi']);
   const neutralAlias = selectChannelsForKind(views, 'hotel', ['净价渠道', '公开住宿价渠道一']);
   assert.deepEqual(neutralAlias.selected.map(view => view.id), ['trivago', 'liteapi'], 'neutral Chinese channel labels must map to server ids for explicit selection');
   const all = selectChannelsForKind(views, 'hotel', ['all']);
