@@ -930,7 +930,7 @@
     return CUSTOMER_CARD_UNSAFE.test(text)||CUSTOMER_CARD_BRAND.test(text)||(!allowPercent&&CUSTOMER_CARD_PERCENT.test(text));
   }
   function customerCardText(value,fallback,allowPercent=false){
-    const text=String(value??'').normalize('NFKC').replace(/\s+/g,' ').trim();
+    const text=String(value??'').replace(/\s+/g,' ').trim();
     return !text||customerCardUnsafe(text,allowPercent)?fallback:text.slice(0,240);
   }
   function sanitizeCustomerOfferText(offer){

@@ -671,6 +671,28 @@ window.open=function(){return null;};
   for (const forbidden of ['Directrate', 'directrate', '积分渠道', '积分房', '56,000', '标准大床房']) {
     assert.equal(directrateOnlyRendered.includes(forbidden), false, `a Directrate-only customer result must not leave any hint or placeholder: ${forbidden}`);
   }
+
+  // Multi-room condition conflicts must be shown as pending instead of
+  // presenting the first room's room/breakfast/cancellation to the whole stay.
+  const conditionConflictCustomer = {
+    ...customerHotel,
+    rows: [{
+      ...customerHotel.rows[0],
+      channel_label: '海外优惠价',
+      offers: [{
+        ...customerHotel.rows[0].offers[0],
+        price_per_night: 535, total_price: 2140, price_per_room_per_night: 535, price_all_rooms_per_night: 1070,
+        room_name: '各房条件不同，待核实', meal_plan: '各房条件不同，待核实', cancel_policy: '各房条件不同，待核实',
+        bed_type: undefined,
+      }],
+    }],
+  };
+  const conflictRendered = await viewer.evaluate(customer => window.renderAssistantTravelResults([customer]), conditionConflictCustomer);
+  assert.ok((conflictRendered.match(/各房条件不同，待核实/g) || []).length >= 3, 'multi-room conflict markers must appear for room, meal and cancellation');
+  assert.match(conflictRendered, /2,140/);
+  for (const forbidden of ['Standard', 'Breakfast for 2', 'No breakfast', '2027-01-16', '2027-01-15']) {
+    assert.equal(conflictRendered.includes(forbidden), false, `multi-room conflict card must not promise the first room's conditions: ${forbidden}`);
+  }
   const text = await viewer.locator('#assistantHost').innerText();
   assert.match(text, /Rosewood Guangzhou/);
   assert.match(text, /2027-03-15 → 2027-03-17/);

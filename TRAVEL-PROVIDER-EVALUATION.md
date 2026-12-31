@@ -94,7 +94,7 @@
 - FlyBest 授权：`supabase/functions/travel-channel-oauth` 使用 OAuth 2.1 + PKCE + 动态公共客户端注册；令牌仅存服务端专用表。
 - 数据库：`20261231100000_travel_channel_management.sql`（管理员偏好、测试/查询遥测、服务端 OAuth 状态/令牌表）。
 - 所有查询仍为只读参考价，不锁价、不预订、不支付。Trip Deals 真实工具列表为空，标记服务暂停；携程问道只作为自然语言参考；LiteAPI 沙盒标记；不同条件只在精确可比组内排名。
-- 初版本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。**历次返工后的最终验证见下方第一次/第二次/第三次返工更新（最新为 60/60）。**
+- 初版本地验证：53/53 Node 测试、旧浏览器全量 E2E、新渠道管理与对比页 Edge 浏览器检查、PGlite 迁移行为检查、Round 7 TypeScript 严格检查全部通过。真实免 Key 只读查询（Trivago、Skiplagged 酒店/机票、Kiwi、Viator、MyTour）全部成功。**历次返工后的最终验证见下方第一次/第二次/第三次/第四次返工更新（最新为 61/61）。**
 - 上线前待办：执行迁移；重新部署 `ai-accounting`；部署 `admin-travel-channels` 与 `travel-channel-oauth --no-verify-jwt`；管理员在页面完成 FlyBest OAuth 并逐个测试 Keyed 渠道。生产 Keyed 调用尚未由本代理执行。
 - 详细说明、费用提醒和验收边界见 `docs/round7-travel-channel-integration.md`。
 
@@ -137,3 +137,13 @@
 - **未知税费**：LiteAPI 只有每个 rate 的税费列表存在且每个 `included` 为布尔值才判断税费；缺列表/缺 included/空列表/部分房间未知 → `taxIncluded=null`。RollingGo 不再固定 `taxIncluded:true`，因供应商无税费依据改为未知；旧道旅提示不再称“含税参考均价”。未知税费不参与严格最低价可比组，保留并列展示。
 - 本地验证：Node 单测 60/60、四组隔离 SQL、两套 TypeScript 与 Edge shim、两组 Edge headless 浏览器模拟全部通过；新增 LiteAPI 净价/多房/税费回归与旧道旅房价回归。第三次返工未执行真实 OAuth、真实供应商或真实模型联调。
 - 详细逐项说明、限制与复跑命令见 `docs/round7-travel-channel-integration.md`；第三次返工交接见 `docs/round7-review-handoff.md`。
+
+## 2026-12-31 更新：第七轮第四次返工
+
+按 `docs/round7-rework-04.md` 完成 LiteAPI 报价边界整改，沿用第三次返工净价规则及第二次返工权限/名称：
+
+- **金额格式与币种冲突**：LiteAPI 净价字符串改用独立严格解析器，完整消费数字格式；支持有限数字、纯数字字符串、US/EU/空格千分位、带一致币种的 `USD 1000`/`¥1,000` 等，不再截取第一个数字。内嵌币种（`"USD 1000"`）与外层 `currency:"CNY"` 冲突时判币种冲突并待核价，外层不能掩盖内嵌币种；`"1.000,00"`/`"1 000,00"` 可可靠识别为 EUR 1,000（对客 1,070），否则待核价。通用 `parseLocalizedAmount` 未改动，不影响其他渠道。
+- **逐房间税费依据**：多间房每个 rate 必须有非空 `taxesAndFees` 数组，且每项 `included` 为布尔值；任一房间空数组、缺列表、缺 `included` → `taxIncluded=null`，顺序调换结论一致。全部明确含税/明确未含税仍正确；未知税费不进入严格最低价可比组。
+- **多房条件**：房型名、餐食、取消条款/退款标记在所有房间一致时保留原展示；不一致的字段标为“各房条件不同，待核实”，取消冲突时 `refundable=null`，不把首间条件承诺给整单。调换 rates 顺序结果一致；内部结果、员工客户报价、普通用户结果/模型输入、卡片及报价预览/复制/导出/图片均携带标记。
+- 本地验证：Node 单测 61/61、四组隔离 SQL、两套 TypeScript 与 Edge shim、两组 Edge headless 浏览器模拟全部通过；第四次返工未执行真实 OAuth、真实供应商或真实模型联调。
+- 详细说明、限制与复跑命令见 `docs/round7-travel-channel-integration.md`；第四次返工交接见 `docs/round7-review-handoff.md`。

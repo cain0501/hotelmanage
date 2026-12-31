@@ -95,7 +95,10 @@ export function isCustomerTravelTextUnsafe(value: unknown, options: { allowPerce
 }
 
 export function customerTravelText(value: unknown, fallback: string, options: { allowPercent?: boolean } = {}): string {
-  const text = String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+  // Use the NFKC form only for safety matching; display the original text so
+  // Chinese punctuation (for example the conflict marker's full-width comma)
+  // is not rewritten.
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim();
   if (!text || isCustomerTravelTextUnsafe(text, options)) return fallback;
   return text.slice(0, 240);
 }

@@ -68,6 +68,7 @@
 - **LiteAPI 净价采购（第三次返工）**：只读取明确的净价字段——房型级全程净总额 `netTotal` / `net_total` / `totalNet` / `total_net`，以及房间分项 `netPrice` / `net_price` / `netTotal` / `net_total`（数字、金额对象或带币种字符串均可，币种统一规范化，`RMB=CNY`）。`offerRetailRate`、`retailRate.total`、`commission` 等零售或佣金字段**永远不作为成本**，也不会再计算 `含佣总价 − 佣金`。
   - 以有明确范围的房型全程净总额为准。分项只有在每个 rate 都有净价、rate 数量等于房间数、`occupancyNumber` 唯一覆盖 `1..rooms`、币种一致且分项和与净总额一致时才可用于交叉核对；没有总额时才允许按覆盖完整的房间分项求和。不能只取第一条 rate 当全单，也不能无条件乘间数。
   - 净价金额缺失/非正数/非有限数、总分冲突、分项覆盖不全或重复、币种不一致或任何来源币种冲突，都会得到 `netKnown=false`、无确定总价，内部价格说明提示“待核价”，客户 offer 为空且不生成 `customer_quotes`；不会回退到零售价或佣金推算。
+  - **金额字符串严格解析**：只接受完整、可核实的格式，例如有限数字、纯数字字符串、US 千分位 `1,000.00`、EU 千分位 `1.000,00`、空格千分位 `1 000,00`、带一致币种的 `USD 1000` / `¥1,000` 等；不会截取第一个数字或把歧义分隔符猜成小数。内嵌币种（如 `"USD 1000"`）与外层/容器币种（如 `currency:"CNY"`）不一致时直接判币种冲突并待核价，外层币种不得掩盖内嵌币种；`"1.000,00"`/`"1 000,00"` 这类可可靠识别的 EUR 金额按 EUR 1,070 处理，无法可靠识别则待核价。LiteAPI 使用独立严格解析器，没有修改通用 `parseLocalizedAmount`，不影响其他渠道的文本解析。
   - 单间示例：`roomType.netTotal=1000`、`rate.netPrice=1000`、无任何零售字段 → 内部成本 1000，对客 1070。两间示例：`roomType.netTotal=2000`、两条 rate 的 `occupancyNumber` 为 1/2 且各 `netPrice=1000` → 内部总成本 2000、对客总价 2140、每间每晚 535、预计差价 140（`customer_quotes` 与对客视图一致）。
   - 内部 `buildInternalHotelOffer` 对 LiteAPI 只保留净价成本/`net_total`/`net_known`，不输出 `gross_total` 或任何 `commission_*` 字段；`public/travel-channels.js` 的 LiteAPI 内部卡片不再显示“含佣总价/佣金未提供/减佣金”，佣金列显示“不适用（净价采购）”，价格说明显示“净价成本”。
   - **字段边界**：`netTotal` + `netPrice` + `occupancyNumber` 是本地模拟契约；真实 LiteAPI/Nuitée 回包的净价字段名、净额覆盖范围和 occupancy 语义仍待脱敏回包或供应商说明核实，部署后必须用真实账号复核，不能把模拟字段当作供应商已确认字段。
@@ -111,13 +112,18 @@
 - `travelToolResultForModel` 继续移除预订/图片等内部字段，`travel-customer-pricing.ts` 的客户形态清理发生在进入模型之前。旧 customer-safe 单渠道历史在 `public/travel-channels.js` 显示前也会清理 `rates[]`；员工从内部旧原价方案生成客户报价时，`public/app.js` 的 `currentTravelQuoteView` 再用同一口径清理房型/餐食/取消，预览、复制、导出和图片只输出对客安全文本。
 - 旧道旅房价提示不再把参考均价称为“含税参考均价”：供应商只返回券前参考价，不提供税费依据；统一写明“税费口径未标明，需核实”。内部/对客卡片的税费都显示未知，不参与严格最低价。
 
+### 4.6 LiteAPI 多间房条件不一致（第四次返工）
+
+- 一个 `roomType` 可能包含每个房间一条 rate 记录。房型名（`name`）、餐食（`boardName`/`boardType`）和取消条款（`cancellationPolicies` 的退款标记、文本/期限）在所有房间完全一致时才保留当前单值展示；任一字段跨房间不一致时，该字段统一变为 `各房条件不同，待核实`，取消条款冲突时 `refundable` 也变为 `null`，`rawDetails.refundableTag` 不再取首间。不会把首间房型、早餐或取消政策承诺给整单，也不会让该报价进入严格可比组。
+- 判断与 rates 顺序无关：调换两间 rate 的顺序得到相同结果。单间、各房间条件相同的多间保持原展示。冲突标记随内部结果、员工 `customer_quotes`、普通用户结果、AI 模型工具结果、卡片、报价预览/复制/导出/图片一致传播；服务端/客户端客户文本清理在做 NFKC 安全匹配后保留原文标点，中文冲突标记不会变成英文逗号。
+
 ## 5. 酒店匹配、人数与金额（P1）
 
 - `hotelNameMatchScore` 不再删除“酒店/饭店/度假村/府邸”等语义词，并加入物业类型冲突判断：`广州瑰丽府邸` 与 `广州瑰丽酒店` 不匹配。
 - `decideHotelMatch` 用于 LiteAPI 等身份查询：即使只返回一家也校验名称与城市；多个相近候选而无法唯一确定时返回 needs_input 人工确认，不自动选第一；优先使用调用方提供的已确认 `providerHotelId` 提示。
 - 人数/年龄/间数/晚数在入口严格校验；超出单渠道能力时返回 needs_input 提示，不静默 clamp。儿童必须提供与人数一致的年龄数组。
 - Trivago/Skiplagged 酒店价格保留供应商总价优先；供应商没有总价时按渠道既定的夜间价回退，并标记 `total_is_estimate`。Skiplagged 仅搜索页起价没有总价时不给客户生成总价。
-- 税费口径必须由明确布尔字段支撑：LiteAPI 每个 rate 的 `taxesAndFees` 列表都必须是数组，且每个税费项的 `included` 必须是布尔值；显式 `included=true` 才为含税，出现 `included=false` 为未含税，缺列表、缺 `included`、空税费数组或任一房间未声明都返回 `taxIncluded=null`（未知），不判作含税。未知税费 offer 不进入严格最低价可比组。
+- 税费口径必须由明确布尔字段支撑：LiteAPI 每个 rate/每个房间都必须有非空的 `taxesAndFees` 数组，且每个税费项的 `included` 必须是布尔值；显式 `included=true` 才为含税，全部明确 `included=false` 为未含税，任一房间空数组、缺列表、缺 `included` 或任一房间未声明都返回 `taxIncluded=null`（未知），不判作含税。空数组不再因 `every()` 真空为真而把整单判为含税；顺序调换后结论一致。未知税费 offer 不进入严格最低价可比组。
 - RollingGo（道旅）响应没有税费字段/依据，`travel-comparison.ts` 不再固定写 `taxIncluded:true`，改为 `null`（未知）；旧单渠道工具提示同步改为“参考均价（税费口径未标明，需核实）”。Trivago/Skiplagged 等无税费依据的渠道继续为未知。
 - 可比组要求同酒店、日期、入住人数/间数、币种、价格口径、房型、床型、早餐份数（无早/单早/双早/未知不混组）、税费、权益、退款截止时间、扣款/取消条件全部明确且一致；库存未确认、is_on_request 非明确 false、沙盒、积分/自然语言估值不进组；至少两个不同渠道；排序以总价为准。内部不同价格口径（渠道参考价/公开价/净价/权益价）不混排为同一最低价。
 - 其他渠道缺少床型/餐食/税费/取消截止等真实字段时并列展示并说明缺项，不伪造字段或承诺最低。

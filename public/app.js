@@ -2585,7 +2585,7 @@ function travelCustomerQuoteUnsafe(value,allowPercent=false){
   return TRAVEL_CUSTOMER_QUOTE_UNSAFE.test(text)||TRAVEL_CUSTOMER_QUOTE_BRAND.test(text)||(!allowPercent&&TRAVEL_CUSTOMER_QUOTE_PERCENT.test(text));
 }
 function travelCustomerQuoteText(value,fallback,allowPercent=false){
-  const text=String(value??'').normalize('NFKC').replace(/\s+/g,' ').trim();
+  const text=String(value??'').replace(/\s+/g,' ').trim();
   return !text||travelCustomerQuoteUnsafe(text,allowPercent)?fallback:text.slice(0,240);
 }
 function currentTravelQuoteView(){

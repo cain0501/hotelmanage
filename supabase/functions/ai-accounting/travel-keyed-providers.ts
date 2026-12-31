@@ -105,25 +105,6 @@ const compactMcp = (url: string, headers: Record<string, string>, fetchImpl?: ty
     fetchImpl,
   });
 
-function firstAmount(value: unknown): { amount?: number; currency?: string } {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const parsed = firstAmount(item);
-      if (parsed.amount !== undefined) return parsed;
-    }
-    return {};
-  }
-  if (isRecord(value)) {
-    const amount = asNumber(value.amount ?? value.value ?? value.total);
-    return {
-      ...(amount !== undefined ? { amount } : {}),
-      ...(asString(value.currency) ? { currency: asString(value.currency) } : {}),
-    };
-  }
-  const amount = asNumber(value);
-  return amount !== undefined ? { amount } : {};
-}
-
 const LITEAPI_ROOM_NET_TOTAL_FIELDS = ['netTotal', 'net_total', 'totalNet', 'total_net'];
 const LITEAPI_RATE_NET_FIELDS = ['netPrice', 'net_price', 'netTotal', 'net_total'];
 
@@ -142,28 +123,83 @@ function normalizeLiteApiCurrency(value: unknown): string | undefined {
   return upper === 'RMB' ? 'CNY' : upper;
 }
 
-function liteApiMoney(value: unknown): { amount?: number; currency?: string } {
+type LiteApiMoneyValue = { amount?: number; currency?: string; conflict?: boolean };
+
+function liteApiTextCurrencies(text: string): Set<string> {
+  const currencies = new Set<string>();
+  for (const code of text.match(/CNY|RMB|USD|EUR|GBP|HKD|JPY|SGD|THB/gi) || []) {
+    const currency = normalizeLiteApiCurrency(code);
+    if (currency) currencies.add(currency);
+  }
+  for (const [symbol, currency] of [['¥', 'CNY'], ['￥', 'CNY'], ['$', 'USD'], ['€', 'EUR'], ['£', 'GBP']] as const) {
+    if (text.includes(symbol)) currencies.add(currency);
+  }
+  return currencies;
+}
+
+/**
+ * Strict parser for LiteAPI net fields. It must never truncate a localized
+ * amount at its first digits. Only fully consumed, unambiguous numeric
+ * formats are accepted; currency markers inside the string are collected so
+ * an outer currency cannot mask them.
+ */
+function liteApiParseText(value: string): LiteApiMoneyValue {
+  const text = value.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  if (!text) return {};
+  const currencies = liteApiTextCurrencies(text);
+  if (currencies.size > 1) return { conflict: true };
+  const numeric = text
+    .replace(/CNY|RMB|USD|EUR|GBP|HKD|JPY|SGD|THB/gi, ' ')
+    .replace(/[¥￥$€£]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  let amount: number | undefined;
+  if (/^\d+(?:\.\d+)?$/.test(numeric)) {
+    // A single dot before exactly three digits is ambiguous (1.000 could be
+    // one or one thousand). Require grouping or a non-ambiguous decimal.
+    if (!/^\d+\.\d{3}$/.test(numeric)) amount = Number(numeric);
+  } else if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(numeric)) {
+    amount = Number(numeric.replace(/,/g, ''));
+  } else if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(numeric)) {
+    const [integer, decimals] = numeric.split(',');
+    amount = Number(integer.replace(/\./g, '') + (decimals !== undefined ? `.${decimals}` : ''));
+  } else if (/^\d{1,3}(?: \d{3})+(?:[.,]\d+)?$/.test(numeric)) {
+    const compact = numeric.replace(/ /g, '');
+    const parsed = compact.match(/^(\d+)(?:[.,](\d+))?$/);
+    if (parsed) amount = Number(parsed[1] + (parsed[2] !== undefined ? `.${parsed[2]}` : ''));
+  }
+  if (amount === undefined || !Number.isFinite(amount)) {
+    return { ...(currencies.size === 1 ? { currency: Array.from(currencies)[0] } : {}) };
+  }
+  return {
+    amount,
+    ...(currencies.size === 1 ? { currency: Array.from(currencies)[0] } : {}),
+  };
+}
+
+function liteApiMoney(value: unknown): LiteApiMoneyValue {
   if (isRecord(value)) {
     const raw = value.amount ?? value.value ?? value.total;
-    const parsed = typeof raw === 'string' ? parseLocalizedAmount(raw) : firstAmount(raw);
-    const currency = normalizeLiteApiCurrency(value.currency)
-      || normalizeLiteApiCurrency(value.currencyCode)
-      || normalizeLiteApiCurrency(value.currency_code)
-      || normalizeLiteApiCurrency(value.priceCurrency)
-      || normalizeLiteApiCurrency(parsed.currency);
+    const parsed = liteApiMoney(raw);
+    const outer = new Set<string>();
+    for (const key of ['currency', 'currencyCode', 'currency_code', 'priceCurrency']) {
+      const currency = normalizeLiteApiCurrency(value[key]);
+      if (currency) outer.add(currency);
+    }
+    const currencies = new Set(outer);
+    if (parsed.currency) currencies.add(parsed.currency);
+    if (parsed.conflict || currencies.size > 1) {
+      return {
+        ...(parsed.amount !== undefined ? { amount: parsed.amount } : {}),
+        conflict: true,
+      };
+    }
     return {
       ...(typeof parsed.amount === 'number' && Number.isFinite(parsed.amount) ? { amount: parsed.amount } : {}),
-      ...(currency ? { currency } : {}),
+      ...(currencies.size === 1 ? { currency: Array.from(currencies)[0] } : {}),
     };
   }
-  if (typeof value === 'string') {
-    const parsed = parseLocalizedAmount(value);
-    const currency = normalizeLiteApiCurrency(parsed.currency);
-    return {
-      ...(typeof parsed.amount === 'number' && Number.isFinite(parsed.amount) ? { amount: parsed.amount } : {}),
-      ...(currency ? { currency } : {}),
-    };
-  }
+  if (typeof value === 'string') return liteApiParseText(value);
   if (typeof value === 'number' && Number.isFinite(value)) return { amount: value };
   return {};
 }
@@ -178,29 +214,34 @@ function liteApiReadNetFields(container: Record<string, unknown>, keys: string[]
   const currencies = new Set<string>();
   let present = false;
   let invalid = false;
+  let conflict = false;
   for (const key of keys) {
     if (!Object.prototype.hasOwnProperty.call(container, key)) continue;
     const raw = container[key];
     if (raw === undefined || raw === null || raw === '') continue;
     present = true;
     const parsed = liteApiMoney(raw);
+    if (parsed.conflict) {
+      conflict = true;
+      invalid = true;
+    }
     if (parsed.currency) currencies.add(parsed.currency);
     if (parsed.amount === undefined || !Number.isFinite(parsed.amount) || parsed.amount <= 0) {
       invalid = true;
       continue;
     }
-    amounts.push(Math.round((parsed.amount + Number.EPSILON) * 100) / 100);
+    if (!parsed.conflict) amounts.push(Math.round((parsed.amount + Number.EPSILON) * 100) / 100);
   }
   if (!amounts.length) {
     return {
       ...(currencies.size === 1 ? { currency: Array.from(currencies)[0] } : {}),
       present,
       invalid,
-      conflict: currencies.size > 1,
+      conflict: conflict || currencies.size > 1,
     };
   }
   const amount = amounts[0];
-  const conflict = amounts.some(item => Math.abs(item - amount) > 0.01) || currencies.size > 1;
+  conflict = conflict || amounts.some(item => Math.abs(item - amount) > 0.01) || currencies.size > 1;
   return {
     amount,
     ...(currencies.size === 1 ? { currency: Array.from(currencies)[0] } : {}),
@@ -253,23 +294,27 @@ function liteApiDeclaredCurrencies(
 }
 
 /**
- * Tax inclusion needs explicit boolean evidence for every returned tax item.
- * A missing list, an omitted `included`, or a list without any explicit item
- * makes the tax basis unknown; it is never treated as included.
+ * Tax inclusion needs explicit boolean evidence for every returned room and
+ * every returned tax item. A missing list, an empty list for any room, or an
+ * omitted `included` makes the tax basis unknown; it is never treated as
+ * included. This prevents a room with no tax items from making the whole
+ * booking look tax-included by vacuous `every()`.
  */
 function liteApiTaxIncluded(rates: Record<string, unknown>[]): boolean | null {
-  const items: Record<string, unknown>[] = [];
+  let allIncluded = true;
+  let itemCount = 0;
   for (const rate of rates) {
     const retail = isRecord(rate.retailRate) ? rate.retailRate : null;
     if (!retail || !Array.isArray(retail.taxesAndFees)) return null;
+    if (!retail.taxesAndFees.length) return null;
     for (const item of retail.taxesAndFees) {
       if (!isRecord(item)) return null;
       if (typeof item.included !== 'boolean') return null;
-      items.push(item);
+      itemCount += 1;
+      if (item.included !== true) allIncluded = false;
     }
   }
-  if (!items.length) return null;
-  return items.every(item => item.included === true);
+  return itemCount > 0 ? allIncluded : null;
 }
 
 const roundMoney = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -334,7 +379,6 @@ function liteApiOfferFromRoomType(
 ): TravelOffer | null {
   const rates = Array.isArray(roomType.rates) ? roomType.rates.filter(isRecord) : [];
   if (!rates.length) return null;
-  const first = rates[0];
   const roomTotal = liteApiReadNetFields(roomType, LITEAPI_ROOM_NET_TOTAL_FIELDS);
   const rateReadings = rates.map((rate) => {
     const occupancy = asNumber(rate.occupancyNumber);
@@ -391,10 +435,46 @@ function liteApiOfferFromRoomType(
   const pricePerNight = netKnown
     ? roundMoney((netTotal as number) / Math.max(1, nights) / Math.max(1, rooms))
     : undefined;
-  const name = asString(first.name);
-  const boardName = asString(first.boardName) || asString(first.boardType);
+  // A roomType can contain one rate entry per room. Only keep a single
+  // room/meal/cancellation promise for the whole stay when every room agrees;
+  // otherwise mark the conflicting field as pending instead of copying the
+  // first room's conditions onto the entire booking.
+  const LITEAPI_ROOM_CONDITION_CONFLICT = '各房条件不同，待核实';
+  const roomNames = rates.map(rate => asString(rate.name) || '');
+  const roomNameConflict = new Set(roomNames.map(value => value.trim().toLowerCase())).size > 1;
+  const roomName = roomNameConflict
+    ? LITEAPI_ROOM_CONDITION_CONFLICT
+    : (roomNames.map(value => value.trim()).find(Boolean) || asString(roomType.name) || '房型名称未返回');
+
+  const boardNames = rates.map(rate => asString(rate.boardName) || asString(rate.boardType) || '');
+  const boardConflict = new Set(boardNames.map(value => value.trim().toLowerCase())).size > 1;
+  const commonBoard = boardNames.map(value => value.trim()).find(Boolean) || '';
+  const boardName = boardConflict ? LITEAPI_ROOM_CONDITION_CONFLICT : commonBoard;
+  const mealPlan = boardConflict ? LITEAPI_ROOM_CONDITION_CONFLICT : normalizeMealLabel(commonBoard);
+
+  const cancelViews = rates.map((rate) => {
+    const cancel = cancellationFromLiteApi(rate);
+    const tag = isRecord(rate.cancellationPolicies) ? asString(rate.cancellationPolicies.refundableTag) : undefined;
+    return {
+      text: cancel.text?.trim() || undefined,
+      refundable: cancel.refundable === true ? 'true' : cancel.refundable === false ? 'false' : 'unknown',
+      tag,
+    };
+  });
+  const cancelConflict = new Set(cancelViews.map(view => (view.text || '').toLowerCase())).size > 1
+    || new Set(cancelViews.map(view => view.refundable)).size > 1;
+  const cancellationPolicy = cancelConflict ? LITEAPI_ROOM_CONDITION_CONFLICT : cancelViews[0]?.text;
+  const refundable = cancelConflict
+    ? null
+    : cancelViews[0]?.refundable === 'true'
+      ? true
+      : cancelViews[0]?.refundable === 'false'
+        ? false
+        : null;
+  const commonRefundableTag = !cancelConflict && cancelViews.every(view => view.tag === cancelViews[0]?.tag)
+    ? cancelViews[0]?.tag
+    : undefined;
   const taxIncluded = liteApiTaxIncluded(rates);
-  const cancel = cancellationFromLiteApi(first);
   return {
     priceKind: 'cash',
     currency,
@@ -403,11 +483,11 @@ function liteApiOfferFromRoomType(
     totalIsEstimate: false,
     priceBasis: 'net_estimate',
     taxIncluded,
-    roomName: name || asString(roomType.name) || '房型名称未返回',
-    roomNameEn: name,
-    mealPlan: normalizeMealLabel(boardName),
-    cancellationPolicy: cancel.text,
-    refundable: cancel.refundable ?? null,
+    roomName,
+    roomNameEn: roomName,
+    mealPlan,
+    cancellationPolicy,
+    refundable,
     inventoryStatus: 'unknown',
     isOnRequest: null,
     isSandbox: sandbox,
@@ -423,8 +503,8 @@ function liteApiOfferFromRoomType(
       sandbox ? '沙盒价格，不承诺真实可订' : '请以预订/确认时价格为准',
       boardName ? `餐食：${boardName}` : '',
     ].filter(Boolean).join('；'),
-    ...(isRecord(first.cancellationPolicies) && asString(first.cancellationPolicies.refundableTag)
-      ? { rawDetails: { refundableTag: asString(first.cancellationPolicies.refundableTag) } }
+    ...(commonRefundableTag
+      ? { rawDetails: { refundableTag: commonRefundableTag } }
       : {}),
   } satisfies TravelOffer;
 }

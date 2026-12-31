@@ -679,10 +679,20 @@ export async function checkRound6ReworkCritical(page) {
       retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: assistantConversationId,
       scope: 'legacy-unsafe', customer_total_price: 1070, customer_average_price: 1070,
     };
+    const conditionConflictEntry = {
+      rate_plan_id: 'RP-LITEAPI-CONDITION-CONFLICT', room_name: '各房条件不同，待核实', average_price: 535, currency: 'CNY',
+      meal_plan: '各房条件不同，待核实', cancel_policy: '各房条件不同，待核实', is_on_request: false,
+      price_nature: 'customer_reference', cost_basis_available: false, inventory_status: 'known', inventory_remaining: 2,
+      hotel_name: 'Rosewood Guangzhou', check_in: '2027-03-15', check_out: '2027-03-17', nights: 2, rooms: 2,
+      retrieved_at: new Date().toISOString(), account_id: currentUser.id, conversation_id: assistantConversationId,
+      scope: 'liteapi-condition-conflict', price_locked: true, customer_total_price: 2140, customer_average_price: 535,
+      channel_label: '海外优惠价',
+    };
     try {
       copyAssistantText = async text => { copied.push(String(text)); return true; };
       out.liteapi = await inspectQuote(liteapiEntry);
       out.legacy = await inspectQuote(legacyEntry);
+      out.conditionConflict = await inspectQuote(conditionConflictEntry);
 
       // Old customer-safe legacy rate history: the client-side normalizer must
       // also clean it before the existing card renderer sees it.
@@ -773,7 +783,24 @@ export async function checkRound6ReworkCritical(page) {
   for (const forbidden of ['Deluxe Room', 'Commission', 'RollingGo', 'B2B', 'King - Net Rate', 'Breakfast - Commission', 'FlyBest', '10%', '佣金未提供']) {
     assert.equal(rework03QuoteCases.legacyHistoryHtml.includes(forbidden), false, `legacy customer history must not expose ${forbidden}`);
   }
-  console.log('Round 7 rework 03 browser: LiteAPI 2-room customer quote (2140, 535/room/night) and legacy RollingGo quote keep server prices, clean room/plan/bed/meal/cancel text, show only 奢隐 where a source is shown, and remain safe on reopen/copy/export/image');
+
+  assert.equal(rework03QuoteCases.conditionConflict.firstOk, true, rework03QuoteCases.conditionConflict.firstError);
+  assert.equal(rework03QuoteCases.conditionConflict.reopenedPrice, 2140);
+  assert.equal(rework03QuoteCases.conditionConflict.afterReopenPrice, 2140);
+  assert.equal(rework03QuoteCases.conditionConflict.reopenedRoom, '各房条件不同，待核实');
+  assert.equal(rework03QuoteCases.conditionConflict.reopenedMeal, '各房条件不同，待核实');
+  assert.equal(rework03QuoteCases.conditionConflict.reopenedCancel, '各房条件不同，待核实');
+  for (const [label, text] of [
+    ['preview', rework03QuoteCases.conditionConflict.preview], ['plain text', rework03QuoteCases.conditionConflict.plain],
+    ['copy', rework03QuoteCases.conditionConflict.copy], ['export', rework03QuoteCases.conditionConflict.exportText], ['image', rework03QuoteCases.conditionConflict.imageText],
+  ]) {
+    assert.ok((text.match(/各房条件不同，待核实/g) || []).length >= 3, `multi-room condition-conflict ${label} must show room/meal/cancellation markers`);
+    assert.match(text, /¥2,140/, `multi-room condition-conflict ${label} must keep the 2140 total`);
+    for (const forbidden of ['Standard', 'Breakfast for 2', 'No breakfast', '2027-01-16', '2027-01-15', '佣金', '成本', '供应商']) {
+      assert.equal(text.includes(forbidden), false, `multi-room condition-conflict ${label} must not promise first-room conditions or internal values: ${forbidden}`);
+    }
+  }
+  console.log('Round 7 rework 03/04 browser: LiteAPI 2-room quote (2140, 535/room/night), condition-conflict markers on room/meal/cancel, and legacy RollingGo quote keep server prices and stay safe on reopen/copy/export/image');
 
   const r6a = await page.evaluate(async ({ customerResult, rawResult, rawMultiResult, legacyResult }) => {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
