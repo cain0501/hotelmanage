@@ -3119,7 +3119,8 @@ function renderAssistantConversation(){
   const messages=assistantMessages.filter(message=>!assistantMessageHiddenFromTravelPricing(message));
   const messageHtml=messages.length?messages.map(message=>{
     const metadata=assistantMessageMetadata(message),analysis=metadata.analysis;
-    const content=message.role==='assistant'?assistantDisplayContent(message,metadata):String(message.content||'');
+    const directQuote=message.role==='assistant'&&metadata.direct_travel_quote===true;
+    const content=message.role==='assistant'?(directQuote?'':assistantDisplayContent(message,metadata)):String(message.content||'');
     const created=escapeHtml(assistantMessageTimeLabel(message.created_at));
     const process=message.role==='assistant'?renderAssistantProcess(metadata.process,false):'';
     if(analysis){
@@ -3130,20 +3131,30 @@ function renderAssistantConversation(){
     }
     const sources=Array.isArray(metadata.knowledge_sources)?metadata.knowledge_sources:[];
     const queryResults=message.role==='assistant'?renderAssistantQueryResults(assistantVisibleQueryResults(metadata)):'';
-    const travelResults=message.role==='assistant'?renderAssistantTravelResults(metadata.travel_results):'';
+    const travelResults=message.role==='assistant'?renderAssistantTravelResults(metadata.travel_results,{messageId:message.id,metadata,created_at:message.created_at}):'';
     const draftArtifact=metadata.draft_artifact&&aiDraft&&String(metadata.draft_artifact.id||'')===String(aiDraft.id||'')?renderAssistantDraftArtifact(metadata.draft_artifact):'';
     const messageClass=message.role==='user'?'user':`assistant${travelResults?' assistant-has-travel':''}${process?' assistant-has-process':''}`;
-    const copy=message.id?`<button type="button" class="assistant-copy-message" data-copy-assistant-message="${escapeHtml(message.id)}">复制</button>`:'';
-    let body=message.role==='assistant'?`<div class="assistant-md">${linkifyAssistantText(content)}</div>`:`<p>${escapeHtml(content).replace(/\n/g,'<br>')}</p>`;
+    const copy=message.id&&!directQuote?`<button type="button" class="assistant-copy-message" data-copy-assistant-message="${escapeHtml(message.id)}">复制</button>`:'';
+    let body=directQuote?'':message.role==='assistant'?`<div class="assistant-md">${linkifyAssistantText(content)}</div>`:`<p>${escapeHtml(content).replace(/\n/g,'<br>')}</p>`;
     if(message.role==='assistant'&&String(content||'').length>1200&&!travelResults&&!queryResults){body=`<details class="assistant-long-content" open><summary>完整回复 · ${String(content).length} 字（点击收起）</summary>${body}</details>`;}
-    return `<article class="assistant-message ${messageClass}"><div class="assistant-message-meta"><small>${message.role==='user'?'你':'AI'} · ${created}</small>${copy}</div>${process}${body}${draftArtifact}${queryResults}${travelResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
+    return `<article class="assistant-message ${messageClass}"><div class="assistant-message-meta"><small>${message.role==='user'?'你':directQuote?'酒店查价':'AI'} · ${created}</small>${copy}</div>${process}${body}${draftArtifact}${queryResults}${travelResults}${sources.length?`<div class="assistant-knowledge">参考知识：${sources.map(source=>escapeHtml(source.title||'未命名知识')).join('、')}</div>`:''}${renderAssistantFeedback(message)}</article>`;
   }).join(''):'';
   const activeHtml=assistantActiveProcess?`<article class="assistant-message assistant assistant-has-process assistant-process-active" id="assistantActiveProcess"><small>AI · ${assistantActiveProcess.status==='failed'?'处理失败':'正在处理'}</small>${renderAssistantProcess(assistantActiveProcess,assistantActiveProcess.status==='running')}</article>`:'';
   const inner=(messageHtml||activeHtml)?messageHtml+activeHtml:'<div class="assistant-message empty">当前会话会记住日期口径、筛选条件和已确认的业务规则。</div>';
   const earlier=assistantMessageHasMore?`<div class="assistant-load-earlier"><button type="button" data-load-earlier-assistant ${assistantMessageLoadingEarlier?'disabled':''}>${assistantMessageLoadingEarlier?'正在读取更早消息…':'加载更早消息'}</button></div>`:'';
+  const conversationKey=String(assistantConversationId||'');
+  const followBottom=panel.dataset.assistantConversationKey!==conversationKey||panel.scrollHeight-panel.scrollTop-panel.clientHeight<=88;
+  const previousScrollTop=panel.scrollTop;
   panel.innerHTML=`<div class="assistant-thread-inner">${earlier}${inner}</div>`;
   bindAssistantTravelImages(panel);
-  panel.scrollTop=panel.scrollHeight;
+  panel.dataset.assistantConversationKey=conversationKey;
+  if(followBottom){
+    const previousBehavior=panel.style.scrollBehavior;
+    panel.style.scrollBehavior='auto';
+    panel.scrollTop=panel.scrollHeight;
+    panel.style.scrollBehavior=previousBehavior;
+  }
+  else panel.scrollTop=previousScrollTop;
 }
 
 async function runAssistantChat(question,materialAction='',target={}){

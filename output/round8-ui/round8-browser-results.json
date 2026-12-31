@@ -1,0 +1,64 @@
+{
+  "generatedAt": "2026-12-31T15:47:44.057Z",
+  "branch": "round8-ui",
+  "fixtures": {
+    "directory": "tests/fixtures/round8",
+    "files": 8,
+    "names": [
+      "guangzhou-rosewood-customer",
+      "guangzhou-rosewood-internal",
+      "multiroom-children-customer",
+      "multiroom-children-internal",
+      "points-hotel-customer",
+      "points-hotel-internal",
+      "timeout-mixed-customer",
+      "timeout-mixed-internal"
+    ],
+    "note": "Eight unmodified protocol fixtures replayed with request_id/conversation_id bound to the current test request; no supplier call."
+  },
+  "method": "Headless Microsoft Edge via playwright-core against the real public/index.html, app.js and stylesheets. Supabase client, ai-accounting fetch stream and browser clock are deterministic in-page test doubles. Timestamps are performance.now() around a stream enqueue and the first DOM state that makes the row selectable / final card visible; Playwright polling and page round-trips are included, so these are upper-bound UI latency samples on a local synthetic network.",
+  "clock": "2026-12-31T15:20:00.000Z",
+  "timing": {
+    "firstRow": {
+      "simulatedFetchToFirstResultMs": 442.6,
+      "firstResultArrivalToSelectableMs": 19.3
+    },
+    "finalResult": {
+      "finalResultArrivalToSavedCardMs": 21.3
+    },
+    "timeout": {
+      "abortedAfterMs": 899.7
+    }
+  },
+  "screenshots": [
+    "01-desktop-internal-top.png",
+    "02-desktop-internal-selected.png",
+    "03-desktop-benefits-expanded.png",
+    "04-desktop-customer-quote-preview.png",
+    "05-desktop-customer-view.png",
+    "06-tablet-multiroom-long-name.png",
+    "07-tablet-multiroom-offers.png",
+    "08-mobile-points-top.png",
+    "09-mobile-points-panel.png",
+    "09b-mobile-points-verdict.png",
+    "10-mobile-filter-stay.png",
+    "10b-mobile-stay-price.png",
+    "11-mobile-selected.png",
+    "11b-mobile-selected-offer.png",
+    "12-mobile360-first-result.png",
+    "12b-mobile360-first-selected.png",
+    "13-mobile360-final-result.png",
+    "13b-mobile360-customer-preview.png",
+    "14-mobile360-timeout-incomplete.png",
+    "15-desktop-multi-hotel-candidate.png"
+  ],
+  "networkAssertions": [
+    "filters and per-night / whole-stay switches: zero ai-accounting calls",
+    "saved-card and customer-view rendering: zero ai-accounting calls",
+    "direct-quote double submit: exactly one travel_quote request",
+    "A/B overlap: two requests, B final does not contain A, late A preserves B",
+    "timeout: no automatic retry; previous safe row retained and marked incomplete",
+    "unsupported direct-quote mode: travel_quote 404 followed by one chat request, no duplicate user message",
+    "server error: one travel_quote request, error reply, no retry"
+  ]
+}
