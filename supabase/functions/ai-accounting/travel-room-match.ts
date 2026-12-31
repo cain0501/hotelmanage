@@ -17,8 +17,8 @@ type RoomKeywordGroup = {
 const ROOM_KEYWORD_GROUPS: RoomKeywordGroup[] = [
   {
     intent: 'two_bedroom',
-    aliases: ['双卧', '两卧', '二卧', '双卧室', '两卧室', '2间卧室', '二间卧室', '2间房', '2 bedroom', '2 bedrooms', 'two bedroom', 'two bedrooms', '2-bedroom', 'two-bedroom'],
-    terms: ['双卧', '两卧', '二卧', '双卧室', '两卧室', '2间卧室', '2 间卧室', '二间卧室', '2 bedroom', '2 bedrooms', 'two bedroom', 'two bedrooms', '2-bedroom', 'two-bedroom', '2br'],
+    aliases: ['双卧', '两卧', '二卧', '双卧室', '两卧室', '两间卧室', '两间房', '二间房', '2间卧室', '二间卧室', '2间房', '2 bedroom', '2 bedrooms', 'two bedroom', 'two bedrooms', '2-bedroom', 'two-bedroom'],
+    terms: ['双卧', '两卧', '二卧', '双卧室', '两卧室', '两间卧室', '两间房', '二间房', '2间卧室', '2 间卧室', '二间卧室', '2 bedroom', '2 bedrooms', 'two bedroom', 'two bedrooms', '2-bedroom', 'two-bedroom', '2br'],
   },
   {
     intent: 'twin',
@@ -27,7 +27,7 @@ const ROOM_KEYWORD_GROUPS: RoomKeywordGroup[] = [
   },
   {
     intent: 'king',
-    aliases: ['大床', '特大床', 'king', 'king bed', '1 king bed', '1张特大床', '1 张特大床', '1张双人床', '1 张双人床', 'double bed', 'double'],
+    aliases: ['大床', '特大床', '双人床', 'king', 'king bed', '1 king bed', '1张特大床', '1 张特大床', '1张双人床', '1 张双人床', 'double bed', 'double'],
     terms: ['大床', '特大床', 'king', 'king bed', '1 king bed', '1 张特大床', '1张特大床', '1 张双人床', '1张双人床', 'double bed', 'double'],
   },
   {
@@ -91,6 +91,7 @@ export type TravelRateMatchFields = {
   bedType?: string;
   mealPlan?: string;
   mealAmount?: number | null;
+  perks?: string[];
   cancellationPolicy?: string;
   refundable?: boolean | null;
 };
@@ -112,7 +113,7 @@ export function travelBedClassFromText(values: Array<string | undefined>): Trave
   if (!text) return 'unknown';
   // Two-bedroom takes priority: "Double" alone is a double bed, never a
   // second bedroom. Twin/bed counts are separate from bedroom counts.
-  if (/(?:^|\s)(?:2|two)\s*bedrooms?(?=\s|$)|双卧|两卧|二卧|双卧室|两卧室|2\s*间\s*卧室|二间卧室|2\s*间房/.test(text)) return 'two_bedroom';
+  if (/(?:^|\s)(?:2|two)\s*bedrooms?(?=\s|$)|双卧|两卧|二卧|双卧室|两卧室|两间卧室|两间房|二间房|2\s*间\s*卧室|二间卧室|2\s*间房/.test(text)) return 'two_bedroom';
   if (/(?:^|\s)(?:2|two)\s*(?:single\s*)?beds?(?=\s|$)|(?:^|\s)(?:2|two)\s*single\s*beds?(?=\s|$)|(?:^|\s)twins?(?=\s|$)|双床|两张床|两张单人床|2\s*张?\s*单人床|2\s*张床/.test(text)) return 'twin';
   if (/(?:^|\s)(?:1\s*)?king(?:\s*bed)?(?=\s|$)|(?:^|\s)king\s*bed(?=\s|$)|特大床|大床/.test(text)) return 'king';
   if (/(?:^|\s)(?:1\s*)?double(?:\s*bed)?(?=\s|$)|双人床/.test(text)) return 'double';
@@ -153,21 +154,32 @@ export function travelOfferMatchesKeyword(offer: TravelRateMatchFields, keyword:
 }
 
 export function travelBreakfastCount(mealAmount: number | null | undefined, mealPlan: string | undefined, ratePlanName?: string): number | null {
-  if (typeof mealAmount === 'number' && Number.isFinite(mealAmount) && mealAmount >= 0) return mealAmount;
+  // The public contract has exactly four known buckets: 0 / 1 / 2 / 4. A
+  // supplier value such as 3 must be unknown, not emitted as an undocumented
+  // fifth bucket or silently rounded.
+  if (typeof mealAmount === 'number' && Number.isFinite(mealAmount)) {
+    return [0, 1, 2, 4].includes(mealAmount) ? mealAmount : null;
+  }
   const text = normalizeTravelRoomText([mealPlan, ratePlanName].filter(Boolean).join(' '));
   if (!text) return null;
   if (/无早|不含早|不含早餐|无早餐|room\s*only|no\s*meal|no\s*breakfast|breakfast\s*not\s*included/.test(text)) return 0;
-  if (/4\s*(?:份|位)?\s*早餐|早餐\s*[x×*]?\s*4|four\s*breakfasts?|4\s*breakfasts?|breakfast\s*for\s*4/.test(text)) return 4;
-  if (/双早|两份早餐|2\s*(?:份|位)?\s*早餐|breakfast\s*for\s*2|2\s*breakfasts?|two\s*breakfasts?/.test(text)) return 2;
-  if (/单早|一份早餐|1\s*(?:份|位)?\s*早餐|breakfast\s*for\s*1|1\s*breakfast|one\s*breakfast/.test(text)) return 1;
+  if (/4\s*(?:份|位)?\s*早餐|早餐\s*[x×*]?\s*4\s*份?|four\s*breakfasts?|4\s*breakfasts?|breakfast\s*for\s*4/.test(text)) return 4;
+  if (/双早|两份早餐|早餐\s*[x×*]?\s*2\s*份?|2\s*(?:份|位)?\s*早餐|breakfast\s*for\s*2|2\s*breakfasts?|two\s*breakfasts?/.test(text)) return 2;
+  if (/单早|一份早餐|早餐\s*[x×*]?\s*1\s*份?|1\s*(?:份|位)?\s*早餐|breakfast\s*for\s*1|1\s*breakfast|one\s*breakfast/.test(text)) return 1;
   return null;
 }
 
 export function travelCancellationClass(policy: string | undefined, refundable?: boolean | null): TravelCancellationClass {
   const text = normalizeTravelRoomText(policy);
+  // "Free cancellation until X; non-refundable thereafter" has a genuine free
+  // window. Check that window before the generic non-refundable wording, while
+  // still treating negated forms such as "不可免费取消" as non-refundable.
+  const negatedFree = /不可免费取消|不接受免费取消|不支持免费取消|not\s+free\s+cancellation/.test(text);
+  const hasFreeWindow = !negatedFree
+    && /免费取消|免费变更|free\s*cancellation|free\s*change|可免费退/.test(text);
+  if (hasFreeWindow) return 'free_cancel';
   if (/不可退|不可取消|不可免费取消|non[-\s]?refundable|no\s*refund/.test(text)) return 'non_refundable';
   if (refundable === false) return 'non_refundable';
-  if (/免费取消|免费变更|free\s*cancellation|free\s*change|可免费退/.test(text)) return 'free_cancel';
   if (/取消扣费|取消费|扣费|罚金|penalty|cancellation\s*fee|conditional/.test(text)) return 'conditional';
   if (refundable === true) return text ? 'conditional' : 'unknown';
   return 'unknown';
@@ -191,9 +203,14 @@ export function travelOfferBreakfastCount(offer: TravelRateMatchFields): number 
 
 const cancellationGroupKey = (className: TravelCancellationClass, policy: string | undefined): string => {
   const text = normalizeTravelRoomText(policy);
-  if (className === 'non_refundable') return 'non_refundable';
-  if (className === 'free_cancel' || className === 'conditional') return `${className}:${text}`;
-  return `unknown:${text}`;
+  // Keep every important cancellation clause (deadline, penalty, timezone)
+  // inside the grouping key, including for non-refundable plans: two plans
+  // that both say "non-refundable" can still have different penalties.
+  if (className === 'non_refundable') {
+    const hasPenaltyDetail = /罚金|扣费|取消费|penalty|cancellation\s*fee|\d+\s*%|(?:cny|usd|eur|gbp|hkd|jpy|sgd|thb)\s*\d/.test(text);
+    return hasPenaltyDetail ? `${className}:${text}` : 'non_refundable';
+  }
+  return `${className}:${text || 'unknown'}`;
 };
 
 export function travelRateGroupKey(rate: TravelRateMatchFields): string {
@@ -207,5 +224,8 @@ export function travelOfferGroupKey(offer: TravelRateMatchFields): string {
   const room = normalizeTravelRoomText(offer.roomName) || '未知房型';
   const bed = travelOfferBedClass(offer);
   const breakfast = travelOfferBreakfastCount(offer);
-  return `${room}|${bed}|${breakfast ?? 'unknown'}|${cancellationGroupKey(travelOfferCancellationClass(offer), offer.cancellationPolicy)}`;
+  const perks = (offer.perks || []).map(normalizeTravelRoomText).filter(Boolean).sort().join('|');
+  // Different benefit sets are different packages even when room, board and
+  // cancellation look the same; the cheapest one must not erase the others.
+  return `${room}|${bed}|${breakfast ?? 'unknown'}|${cancellationGroupKey(travelOfferCancellationClass(offer), offer.cancellationPolicy)}|${perks}`;
 }

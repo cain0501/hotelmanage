@@ -12,11 +12,14 @@ import { hasAnyTravelChannel, travelChannelStatuses } from './travel-channels.ts
 import { mergeTravelChannelSettings } from './travel-channel-settings.ts';
 import { recordTravelChannelObservations } from './travel-channel-settings.ts';
 import {
+  legacyDefaultHotelChannelAvailable,
   loadTravelComparisonRuntime,
   runTravelActivityComparison,
   runTravelFlightComparison,
   runTravelHotelComparison,
+  selectChannelsForKind,
   validateHotelComparisonRequest,
+  validateHotelComparisonQueryInput,
 } from './travel-comparison.ts';
 import { createTravelQuoteStream } from './travel-quote-stream.ts';
 import type {
@@ -568,7 +571,7 @@ if (travelChannelQueryEnabled) {
             enum: ['marriott', 'hilton', 'hyatt', 'ihg', 'wyndham', 'choice', 'radisson', 'iprefer', 'melia', 'premierinn', 'bestwestern', 'booking', 'expedia', 'hotelscom', 'ctrip', 'agoda'],
             description: '积分房渠道所需的酒店集团 ID；仅当能从用户问题或酒店名明确判断集团时传入，不能猜测。',
           },
-          directrate_hotel_code: { type: 'string', description: '用户已提供的 Directrate 酒店代码；没有就不要编造，可让工具通过城市+酒店名尝试解析或等待补充。' },
+          directrate_hotel_code: { type: 'string', description: '用户已提供或酒店资料已核实的 Directrate 酒店代码；没有就不要编造。系统不会仅凭城市自动解析并消耗 credits，缺少代码时请补充或等待资料核实。' },
         },
       },
     },
@@ -1218,12 +1221,41 @@ function travelInteger(value: unknown, fallback: number, min: number, max: numbe
   return Math.min(max, Math.max(min, Math.trunc(parsed)));
 }
 
+/**
+ * Legacy hotel search/rate tools use `guests`/`rooms`/`children` rather than
+ * the compare tool's `adults`. Reject explicitly out-of-range values before
+ * the legacy helper clamps them into a smaller party or fewer rooms.
+ */
+function assertStrictLegacyHotelOccupancy(args: Record<string, unknown>): void {
+  const check = (value: unknown, label: string, min: number, max: number) => {
+    if (value === undefined || value === null) return;
+    const parsed = Number(value);
+    if (value === '' || !Number.isInteger(parsed) || parsed < min || parsed > max) {
+      throw new Error(`${label}需为 ${min}-${max} 的整数，系统不会静默减少人数或间数`);
+    }
+  };
+  check(args.guests, '每间成人数', 1, 10);
+  check(args.rooms, '间数', 1, 10);
+  check(args.children, '儿童人数', 0, 8);
+  if (args.child_ages !== undefined && args.child_ages !== null) {
+    if (!Array.isArray(args.child_ages)) throw new Error('儿童年龄需为 0-17 岁的整数数组');
+    for (const age of args.child_ages) {
+      if (age === undefined || age === null || age === '') throw new Error('儿童年龄需为 0-17 岁的整数，请补充准确年龄');
+      const parsed = Number(age);
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 17) {
+        throw new Error('儿童年龄需为 0-17 岁的整数，请补充准确年龄');
+      }
+    }
+  }
+}
+
 function travelNumber(value: unknown): number | undefined {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 function buildTravelSearchRequest(args: Record<string, unknown>): TravelSearchRequest {
+  assertStrictLegacyHotelOccupancy(args);
   const destination = String(args.destination || '').trim().slice(0, 120);
   if (!destination) throw new Error('请提供酒店目的地');
   const stay = travelStayFromArgs(args, false);
@@ -1272,6 +1304,7 @@ function buildTravelSearchRequest(args: Record<string, unknown>): TravelSearchRe
 }
 
 function buildTravelRateRequest(args: Record<string, unknown>): { hotelId: string; request: TravelSearchRequest } {
+  assertStrictLegacyHotelOccupancy(args);
   const hotelId = String(args.hotel_id || '').trim();
   if (!hotelId) throw new Error('请提供酒店 ID');
   const stay = travelStayFromArgs(args);
@@ -1312,6 +1345,9 @@ function buildTravelStaticRequest(args: Record<string, unknown>): { identifier: 
 }
 
 function buildHotelComparisonRequest(args: Record<string, unknown>): HotelComparisonRequest {
+  // Reject out-of-range values before the lenient defaults below can clamp
+  // them into a different occupancy than the one the user/model supplied.
+  validateHotelComparisonQueryInput(args);
   const hotelName = String(args.hotel_name || '').trim();
   if (!hotelName) throw new Error('请提供具体酒店名称');
   const stay = travelStayFromArgs(args);
@@ -2072,7 +2108,11 @@ async function resolveTravelAvailability(
       runtime.flybestToken?.expiresAt ? { flybest: runtime.flybestToken.expiresAt } : {},
     );
     const callable = (view: typeof views[number]) => view.enabled && view.state === 'available';
-    const legacyAvailable = travelSearchEnabled && views.some(view => view.id === 'rollinggo' && callable(view));
+    // Legacy single-channel tools must not become a second, looser way to call
+    // Enabled is not enough: the admin must also have opted the legacy main
+    // channel into the default query. Explicit other-channel requests use
+    // compare_travel_hotels.
+    const legacyAvailable = travelSearchEnabled && legacyDefaultHotelChannelAvailable(views);
     const hotelComparisonAvailable = travelChannelQueryEnabled && views.some(view =>
       callable(view) && !view.isHelper && channelHasPriceCapability(view, 'hotel')
       && (!customerTravelView || travelChannelCustomerReferenceEligible(view.id, 'hotel')));
@@ -2262,6 +2302,26 @@ Deno.serve(async (request) => {
         validateHotelComparisonRequest(hotelRequest);
       } catch (error) {
         return json({ error: error instanceof Error ? error.message : '查询条件无效' }, 400);
+      }
+      // Validate the explicit channel scope before the SSE stream starts, so
+      // an unknown channel returns a normal JSON 400 instead of HTTP 200 +
+      // query_error after headers are already sent.
+      try {
+        const statuses = travelChannelStatuses(undefined, {
+          authorized: runtime.flybestToken ? { flybest: true } : undefined,
+        });
+        const views = mergeTravelChannelSettings(
+          statuses,
+          runtime.rows,
+          new Date(),
+          runtime.flybestToken?.expiresAt ? { flybest: runtime.flybestToken.expiresAt } : {},
+        );
+        const selection = selectChannelsForKind(views, 'hotel', hotelRequest.channels);
+        if (selection.unknown.length) {
+          return json({ error: `未知渠道：${selection.unknown.join('、')}` }, 400);
+        }
+      } catch {
+        return json({ error: '渠道配置读取失败，未发送查询，请管理员检查配置后重试。' }, 503);
       }
       const requestId = typeof body?.request_id === 'string' && /^[A-Za-z0-9._:-]{1,80}$/.test(body.request_id)
         ? body.request_id

@@ -43,6 +43,7 @@ rawRates.push(
   rawRate('garden-ro', 'Two Bedroom Garden Villa', '2 Bedrooms', 'Room only', 0, '入住前 3 天可免费取消', 5200),
   rawRate('garden-bf', 'Two Bedroom Garden Villa', '2 Bedrooms', 'Breakfast for 2', 2, '不可取消', 6200),
 );
+let extraRates = [];
 
 const server = makeMcpServer({
   url: 'https://mcp.rollinggo.test/mcp',
@@ -58,7 +59,7 @@ const server = makeMcpServer({
     getHotelDetail: () => ({
       success: true, hotelId: HOTEL_ID, name: 'MASON PATTAYA',
       bookingUrl: 'https://rollinggo.cn/pages/hotel/detail/index?hotelId=1085553',
-      roomRatePlans: rawRates.map(rate => ({
+      roomRatePlans: [...rawRates, ...extraRates].map(rate => ({
         roomName: rate.roomName,
         roomNameCn: rate.roomName,
         ratePlanId: rate.providerRateId,
@@ -213,4 +214,79 @@ const compare = keyword => runTravelHotelComparison(
   assert.ok(result.rows[0].offers.length > 0, 'fallback keeps all returned room types');
 }
 
-console.log('Round 8 room/channel regression passed: RollingGo A03/A04 keyword-before-truncate, two-bedroom/twin/king/single classification, breakfast and cancellation buckets, and explicit fallback');
+// An error/empty channel response is not a keyword miss: do not tell the user
+// that "all returned plans" were kept when the channel returned none.
+{
+  const emptyServer = makeMcpServer({
+    url: server.url,
+    handlers: {
+      searchHotels: () => ({
+        success: true,
+        hotelInformationList: [{
+          hotelId: HOTEL_ID, name: 'MASON PATTAYA', nameEn: 'MASON PATTAYA', city: 'Pattaya', country: 'Thailand',
+          starRating: 5, price: { hasPrice: true, currency: 'CNY', lowestPrice: 0 },
+        }],
+      }),
+      getHotelDetail: () => ({
+        success: true, hotelId: HOTEL_ID, name: 'MASON PATTAYA', roomRatePlans: [],
+      }),
+    },
+  });
+  const empty = await runTravelHotelComparison(
+    { ...baseInput, roomKeyword: '双卧' },
+    { env: baseEnv, rows: [], fetchImpl: emptyServer.fetchImpl },
+  );
+  assert.equal(empty.rows.length, 1);
+  assert.equal(empty.rows[0].offers.length, 0);
+  assert.equal(empty.rows[0].match_summary.keyword_matched, null);
+  assert.equal(empty.rows[0].match_summary.fallback_used, false);
+  assert.equal(empty.rows[0].message.includes('未匹配到房型关键词'), false);
+  const noRates = summarizeTravelRates([], '双卧');
+  assert.equal(noRates.keyword_matched, undefined);
+  assert.equal(noRates.fallback_used, false);
+}
+
+// Chinese keyword variants required by the Round 8 rules.
+{
+  assert.ok(travelRoomKeywordTerms('双卧').includes('两间卧室'));
+  const twoBedroomCn = summarizeTravelRates([
+    rawRate('cn-two-bedroom', '两间卧室别墅', '2 Bedrooms', 'Room only', 0, '不可取消', 5000),
+  ], '双卧');
+  assert.equal(twoBedroomCn.keyword_matched, true);
+  assert.equal(twoBedroomCn.rates[0].bedClass, 'two_bedroom');
+
+  const doubleCn = summarizeTravelRates([
+    rawRate('cn-double', 'Classic Room', '1 Double Bed', 'Room only', 0, '不可取消', 1000),
+  ], '双人床');
+  assert.equal(doubleCn.keyword_matched, true, '双人床 must reach a 1 Double Bed candidate, without turning Double into two bedrooms');
+  assert.equal(doubleCn.rates[0].bedClass, 'double');
+  assert.equal(twoBedroomCn.rates[0].bedClass === 'two_bedroom', true);
+
+  // A mixed-policy sentence has a real free-cancellation window; it must be
+  // free_cancel with the deadline preserved, not non_refundable.
+  const mixedPolicy = summarizeTravelRates([
+    rawRate('mixed-cancel', 'Classic Room', '1 King Bed', 'Room only', 0,
+      'Free cancellation until 2027-01-20T18:00:00+08:00; non-refundable thereafter', 1000),
+    rawRate('mixed-cancel-cn', 'Classic Room', '1 King Bed', 'Room only', 0,
+      '免费取消截止至 2027-01-20 18:00，此后不可退', 900),
+  ], '大床');
+  assert.equal(mixedPolicy.rates.every(rate => rate.cancellationClass === 'free_cancel'), true);
+
+  // The comparison path parses the deadline and preserves an explicit offset.
+  extraRates = [
+    rawRate('mixed-en', 'Classic Room', '1 King Bed', 'Room only', 0,
+      'Free cancellation until 2027-01-20T18:00:00+08:00; non-refundable thereafter', 1000),
+    rawRate('mixed-cn', 'Classic Room', '1 King Bed', 'Room only', 0,
+      '免费取消截止至 2027-01-20 18:00，此后不可退', 900),
+  ];
+  const mixedCompared = await compare('大床');
+  extraRates = [];
+  const comparedOffers = mixedCompared.rows[0].offers.filter(offer =>
+    /^(?:Free cancellation|免费取消)/.test(offer.cancel_policy || ''));
+  assert.equal(comparedOffers.length, 2);
+  assert.equal(comparedOffers.every(offer => offer.cancellation_class === 'free_cancel'), true);
+  assert.equal(comparedOffers.find(offer => offer.cancel_policy.startsWith('Free cancellation')).cancel_deadline, '2027-01-20T18:00+08:00');
+  assert.equal(comparedOffers.find(offer => offer.cancel_policy.startsWith('免费取消')).refundable, true);
+}
+
+console.log('Round 8 room/channel regression passed: RollingGo A03/A04 keyword-before-truncate, two-bedroom/twin/king/single classification, Chinese 双卧/双人床 variants, mixed free-then-nonrefundable policy, breakfast and cancellation buckets, and explicit fallback');

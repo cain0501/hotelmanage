@@ -70,7 +70,9 @@ export class TravelQueryCache {
     shouldCache: (value: T) => boolean,
     ttlMs = this.ttlMs,
   ): Promise<{ value: T; cacheHit: boolean; shared: boolean }> {
-    const cached = this.get<T>(key);
+    // ttlMs <= 0 means "do not read a persisted entry" (the model tool path),
+    // while still coalescing an identical request that is already in flight.
+    const cached = ttlMs > 0 ? this.get<T>(key) : undefined;
     if (cached !== undefined) return { value: cached, cacheHit: true, shared: false };
     const existing = this.pending.get(key);
     if (existing) return { value: await existing as T, cacheHit: false, shared: true };

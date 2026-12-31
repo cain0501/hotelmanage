@@ -42,7 +42,21 @@ const skiplaggedServer = makeMcpServer({
     }),
   },
 });
-const router = routerFetch([trivagoServer, skiplaggedServer]);
+const flybestServer = makeMcpServer({
+  url: 'https://ai.flybest.org/mcp',
+  handlers: {
+    sabre_hotel_rates_coded: () => ({
+      truncated: true,
+      rates: [{
+        room_name: 'Two Bedroom Pool Villa', rate_name: 'Member Rate',
+        total_price: 5000, currency: 'CNY', pretax_room_total: 4000,
+        meal_plan: 'Breakfast for 2', refundable: true, bed_type: '2 Bedrooms',
+        cancellation_policy: 'Free cancellation until 2027-03-13 18:00',
+      }],
+    }),
+  },
+});
+const router = routerFetch([trivagoServer, skiplaggedServer, flybestServer]);
 const env = values => name => values[name];
 const comparisonContext = (overrides = {}) => ({
   env: env({}), fetchImpl: router, rows: [], settingsReady: true, ...overrides,
@@ -55,6 +69,17 @@ const input = (overrides = {}) => ({
 const parseSse = text => text.split(/\n\n/).map(chunk => chunk.split('\n')
   .filter(line => line.startsWith('data: ')).map(line => line.slice(6)).join('\n'))
   .filter(Boolean).map(value => JSON.parse(value));
+const readStreamEvents = async (stream) => {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+  }
+  return parseSse(text);
+};
 
 // A09: real channel events arrive as each adapter settles. Trivago is fast,
 // Skiplagged is slow; the completion event is the final snapshot.
@@ -94,6 +119,20 @@ const parseSse = text => text.split(/\n\n/).map(chunk => chunk.split('\n')
   assert.equal(completed.result.rows.every(row => row.row_id && row.offers.every(offer => offer.offer_id)), true);
   assert.equal(completed.result.planning.cache.hits.length, 0);
   assert.equal(completed.elapsed_ms >= 0, true);
+}
+
+// Row/offer ids are salted per request, not a stable FNV lookup table of the
+// real channel id. Within one result the streamed and final ids still match
+// (checked above), while two separate requests cannot be linked by comparing
+// ids for the same channel.
+{
+  const first = await runTravelHotelComparison(input(), comparisonContext());
+  const second = await runTravelHotelComparison(input(), comparisonContext());
+  const firstTrivago = first.rows.find(row => row.channel_id === 'trivago');
+  const secondTrivago = second.rows.find(row => row.channel_id === 'trivago');
+  assert.notEqual(firstTrivago.row_id, secondTrivago.row_id, 'row ids must not be a cross-request channel fingerprint');
+  assert.notEqual(firstTrivago.offers[0].offer_id, secondTrivago.offers[0].offer_id, 'offer ids must be request-scoped too');
+  assert.ok(firstTrivago.row_id && firstTrivago.offers[0].offer_id);
 }
 
 // A06/A09: the same stream for a customer is the server-side allow-list shape.
@@ -171,6 +210,65 @@ const parseSse = text => text.split(/\n\n/).map(chunk => chunk.split('\n')
   assert.equal(otherScope.rows.every(row => row.cache_hit === false), true);
 }
 
+// ttlMs: 0 means the model tool path must not read a persisted direct-quote
+// cache entry; it may only coalesce a request that is currently in flight.
+{
+  trivagoServer.calls.length = 0;
+  skiplaggedServer.calls.length = 0;
+  const store = new TravelQueryCache({ ttlMs: 60_000 });
+  const context = comparisonContext({ cache: { scopeId: 'ttl-zero-user:internal', store } });
+  await runTravelHotelComparison(input(), context);
+  const directTrivagoCalls = trivagoServer.calls.filter(call => call.method === 'tools/call').length;
+  const directSkiplaggedCalls = skiplaggedServer.calls.filter(call => call.method === 'tools/call').length;
+
+  const modelPath = await runTravelHotelComparison(input(), {
+    ...context,
+    cache: { ...context.cache, ttlMs: 0 },
+  });
+  assert.equal(trivagoServer.calls.filter(call => call.method === 'tools/call').length, directTrivagoCalls + 1, 'ttl=0 must not reuse the direct-quote Trivago cache');
+  assert.equal(skiplaggedServer.calls.filter(call => call.method === 'tools/call').length, directSkiplaggedCalls + 2, 'ttl=0 must not reuse the direct-quote Skiplagged cache');
+  assert.equal(modelPath.rows.every(row => row.cache_hit === false), true);
+
+  const cacheOnly = new TravelQueryCache({ ttlMs: 60_000 });
+  cacheOnly.set('same-key', 'old-value');
+  let loaderCalls = 0;
+  const zero = await cacheOnly.getOrLoad('same-key', async () => {
+    loaderCalls += 1;
+    return 'fresh-value';
+  }, () => true, 0);
+  assert.equal(zero.value, 'fresh-value');
+  assert.equal(zero.cacheHit, false);
+  assert.equal(loaderCalls, 1, 'ttl=0 skips the cached entry and calls the loader');
+}
+
+// One channel processing/store exception must become a safe failed row and
+// still end with query_completed; other channels keep their offers.
+{
+  trivagoServer.calls.length = 0;
+  const failingStore = {
+    delete() {},
+    async getOrLoad(key, loader) {
+      if (String(key).includes('"channel":"skiplagged"')) throw new Error('simulated channel processing failure');
+      return { value: await loader(), cacheHit: false, shared: false };
+    },
+  };
+  const stream = createTravelQuoteStream(input(), comparisonContext({
+    cache: { scopeId: 'task-boundary-user:internal', store: failingStore },
+  }), { requestId: 'stream-boundary', conversationId: null, customerPricing: false });
+  const events = await readStreamEvents(stream);
+  assert.equal(events.at(-1).type, 'query_completed', 'a channel exception must not replace the final snapshot with query_error');
+  const rows = events.at(-1).result.rows;
+  assert.equal(rows.length, 2);
+  const failed = rows.find(row => row.channel_id === 'skiplagged');
+  const ok = rows.find(row => row.channel_id === 'trivago');
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.error_code, 'QUERY_FAILED');
+  assert.equal(failed.offers.length, 0);
+  assert.equal(ok.status, 'ok');
+  assert.equal(ok.offers.length, 1, 'the successful channel survives another channel exception');
+  assert.equal(trivagoServer.calls.filter(call => call.method === 'tools/call').length >= 1, true);
+}
+
 // Concurrent identical requests share one in-flight supplier call per channel.
 {
   trivagoServer.calls.length = 0;
@@ -186,6 +284,34 @@ const parseSse = text => text.split(/\n\n/).map(chunk => chunk.split('\n')
   assert.equal(first.rows.length, 2);
   assert.equal(second.rows.length, 2);
   assert.equal(first.rows.some(row => row.cache_hit === true) || second.rows.some(row => row.cache_hit === true), true);
+}
+
+// FlyBest asks the supplier for up to 400 cheapest-first rows (not the former
+// six-row cap) and surfaces a supplier-reported truncation flag to the UI.
+{
+  flybestServer.calls.length = 0;
+  const flybestRows = ['rollinggo', 'trivago', 'skiplagged', 'mytour', 'flybest', 'liteapi', 'directrate', 'ctrip', 'kiwi', 'viator']
+    .map(id => ({ channel_id: id, preference_configured: true, enabled: id === 'flybest', is_default: id === 'flybest' }));
+  const result = await runTravelHotelComparison(input({ channels: ['flybest'] }), {
+    env: env({ FLYBEST_ACCESS_TOKEN: 'flybest_synthetic_token' }),
+    rows: flybestRows,
+    fetchImpl: router,
+    settingsReady: true,
+    confirmedHotelProfiles: [{
+      hotelName: 'Rosewood Guangzhou', city: 'Guangzhou',
+      chainCode: 'MC', hotelCode: '12345', perksEligibility: 'confirmed',
+    }],
+  });
+  const row = result.rows[0];
+  assert.equal(row.channel_id, 'flybest');
+  assert.equal(row.status, 'ok');
+  assert.equal(row.offers[0].price_kind, 'perks');
+  assert.equal(row.offers[0].commission_estimate, 320, 'runtime still uses the verified CNY pretax base at 8%');
+  assert.equal(row.match_summary.upstream_truncated, true, 'the supplier truncation flag is exposed, not confused with local truncation');
+  const call = flybestServer.calls.find(item => item.name === 'sabre_hotel_rates_coded');
+  assert.ok(call);
+  assert.equal(call.args.max_rows, 400, 'FlyBest must not cap at six rows before our own matching');
+  assert.equal(call.args.with_perks, true);
 }
 
 // Ctrip Wendao: explicit internal/customer reference text is separate from a
@@ -246,6 +372,12 @@ const parseSse = text => text.split(/\n\n/).map(chunk => chunk.split('\n')
   assert.equal(internal.rows[0].offers[0].reference_text.includes('FlyBest'), false, 'internal reference text is neutralized like other internal source labels');
   assert.equal(internal.rows[0].offers[0].reference_text.includes('权益价渠道'), true);
   assert.equal(internal.rows[0].offers[0].reference_text.includes('佣金'), true);
+
+  ctripAnswer = '摘要：飞猪和去哪儿同房型更便宜，返现较多。';
+  const extraBrandCustomer = await runTravelHotelComparison(input({ channels: ['ctrip'] }), ctripContext(true));
+  const sanitized = extraBrandCustomer.rows[0].offers[0].reference_text;
+  assert.equal(/飞猪|去哪儿|返现/.test(sanitized), false, 'unlisted-in-old-list OTA brands and cashback wording must not pass through');
+  assert.equal(sanitized.length > 0, true);
 }
 
 console.log('Round 8 stream/cache/Ctrip regression passed: real SSE sequencing, customer-safe projections, cache hit/dedupe/refresh/scope isolation and Ctrip explicit reference sanitization');

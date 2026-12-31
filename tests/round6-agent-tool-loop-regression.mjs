@@ -1222,7 +1222,7 @@ for (const [roleLabel, profileRole] of [['employee', 'staff'], ['admin', 'admin'
   const result = await runScenario({
     state,
     body: baseBody('查一下 Rosewood Guangzhou 酒店 2027-03-15 到 2027-03-16 的积分房比价', null),
-    toolCalls: [{ name: 'compare_travel_hotels', arguments: compareArgs({ channels: ['directrate'], directrate_chain: 'marriott' }) }],
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: compareArgs({ channels: ['directrate'], directrate_chain: 'marriott', directrate_hotel_code: 'GZ001' }) }],
     finalFromTools: (tools) => {
       const reference = toolPayloads(tools)[0].travel_reference;
       return `内部积分 ${reference.rows[0].offers[0].points_per_night}`;
@@ -1251,7 +1251,7 @@ for (const [roleLabel, profileRole] of [['employee', 'staff'], ['admin', 'admin'
   const result = await runScenario({
     state,
     body: baseBody('查一下 Rosewood Guangzhou 酒店 2027-03-15 到 2027-03-16 的房价', null),
-    toolCalls: [{ name: 'compare_travel_hotels', arguments: compareArgs({ channels: ['directrate'], directrate_chain: 'marriott' }) }],
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: compareArgs({ channels: ['directrate'], directrate_chain: 'marriott', directrate_hotel_code: 'GZ001' }) }],
     finalAnswer: '当前没有可用的对客酒店报价渠道。',
   });
   assert.equal(result.response.status, 200);

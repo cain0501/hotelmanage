@@ -115,9 +115,9 @@ export function customerTravelChannelLabel(channelId: string, fallback?: string)
   return CUSTOMER_TRAVEL_CHANNEL_LABELS[channelId] ?? fallback ?? null;
 }
 
-const CUSTOMER_TEXT_UNSAFE = /commission|佣金|返佣|返利|返点|抽成|抽佣|扣佣|净价|采购价|底价|成本|利润|渠道价|代理价|同行价|批发价|内部价|供应商|内部使用|confidential|internal\s*use|supplier|net\s*rate|net\s*price|agent\s*rate|wholesale|b2b|\bcost\b|\bprofit\b|\bmargin\b|\bmarkup\b/i;
+const CUSTOMER_TEXT_UNSAFE = /commission|佣金|返佣|返利|返点|返现|回扣|返款|抽成|抽佣|扣佣|净价|采购价|底价|结算价|直销价|成本|利润|渠道价|代理价|同行价|批发价|内部价|供应商|内部使用|confidential|internal\s*use|supplier|net\s*rate|net\s*price|agent\s*rate|wholesale|b2b|\bcost\b|\bprofit\b|\bmargin\b|\bmarkup\b/i;
 const CUSTOMER_TEXT_PERCENT = /%|\bpercent\b/i;
-const CUSTOMER_TEXT_SUPPLIER_BRAND = /RollingGo|道旅|Trivago|Skiplagged|LiteAPI|Nuitée|Nuitee|FlyBest|Directrate|携程问道|Trip\.com|Expedia|Booking\.com|Agoda|Sabre|MyTour|SVAMI|Virtuoso/i;
+const CUSTOMER_TEXT_SUPPLIER_BRAND = /RollingGo|道旅|Trivago|Skiplagged|LiteAPI|Nuitée|Nuitee|FlyBest|Directrate|携程问道|Trip\.com|Expedia|Booking\.com|Agoda|Sabre|MyTour|SVAMI|Virtuoso|飞猪|去哪儿|美团|同程|艺龙|马蜂窝|驴妈妈|TripAdvisor|Priceline|Kayak|Skyscanner|Hotelscombined|Hotels\.com/i;
 
 /**
  * Customer-visible offer text must not carry commission rates, cost/margin

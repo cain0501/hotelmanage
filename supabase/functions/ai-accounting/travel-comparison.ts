@@ -53,6 +53,8 @@ import {
 } from './travel-pricing.ts';
 import {
   normalizeTravelRoomText,
+  travelBreakfastCount,
+  travelCancellationClass,
   travelOfferBedClass,
   travelOfferBreakfastCount,
   travelOfferCancellationClass,
@@ -149,6 +151,20 @@ const normalizeEligibility = (value: unknown): 'confirmed' | 'not_applicable' | 
   const text = String(value || '').trim().toLowerCase();
   return text === 'confirmed' || text === 'not_applicable' ? text : 'unknown';
 };
+
+function parseSabreCode(value: string | undefined): { chainCode?: string; hotelCode?: string } {
+  const match = String(value || '').trim().match(/^([A-Za-z0-9]{2,3})\s*[:\- ]?\s*(\d{1,8})$/);
+  if (!match) return {};
+  return { chainCode: match[1].toUpperCase(), hotelCode: match[2] };
+}
+
+/** Reuse either explicit chain/hotel fields or a profile's combined Sabre code. */
+export function sabreCodesForProfile(profile: ConfirmedHotelProfile | undefined): { chainCode?: string; hotelCode?: string } {
+  if (profile?.chainCode && profile?.hotelCode) {
+    return { chainCode: profile.chainCode, hotelCode: profile.hotelCode };
+  }
+  return parseSabreCode(profile?.sabreCode);
+}
 
 export function findConfirmedHotelProfile(
   input: Pick<HotelComparisonRequest, 'hotelName' | 'city'>,
@@ -286,6 +302,8 @@ export type HotelMatchSummary = {
   keyword: string | null;
   keyword_matched: boolean | null;
   fallback_used: boolean;
+  /** True only when the supplier explicitly reported that its own row cap cut the list. */
+  upstream_truncated?: boolean;
 };
 
 export type HotelComparisonRow = {
@@ -331,6 +349,7 @@ export type CustomerQuotePlan = {
 
 export type ComparisonGroupOffer = {
   offer_id?: string;
+  row_id?: string;
   channel_id?: string;
   channel_label: string;
   price_per_night: number;
@@ -623,7 +642,10 @@ export function selectChannelsForKind(
     if (!id) unknown.push(raw);
     else if (!requestedIds.includes(id)) requestedIds.push(id);
   }
-  if (unknown.length && !allRequested) return { mode: 'requested', requested: requestedIds, selected: [], unknown };
+  // Unknown names are always an invalid explicit scope, including a mixed
+  // ["all", "bogus"] list. Never let an unknown value silently widen the query
+  // to every channel.
+  if (unknown.length) return { mode: 'requested', requested: requestedIds, selected: [], unknown };
   const requestedSet = new Set(requestedIds);
   if (allRequested) {
     const selected = views.filter(view => !view.isHelper && activePriceCapability(view, kind) && !['unavailable', 'not_implemented', 'missing_interface', 'missing_authorization', 'missing_credentials', 'disabled'].includes(view.state));
@@ -826,6 +848,10 @@ export function planHotelComparisonChannels(
         continue;
       }
       if (eligibility.benefits === 'confirmed') {
+        if (mode === 'default' && !view.isDefault) {
+          addSkipped(view, role, 'not_default');
+          continue;
+        }
         addSelected(view, role, mode === 'all' ? 'all_eligible' : 'eligible_benefits');
       } else {
         addSkipped(view, role, eligibility.benefits === 'not_applicable' ? 'eligibility_not_applicable' : 'eligibility_unknown');
@@ -853,11 +879,16 @@ export function planHotelComparisonChannels(
       }
       if (isRequested) {
         if (!pointsChain) addSkipped(view, role, 'missing_points_chain');
+        else if (!pointsCode) addSkipped(view, role, 'missing_points_code');
         else addSelected(view, role, 'explicit_request');
         continue;
       }
       if (eligibility.points !== 'confirmed') {
         addSkipped(view, role, 'eligibility_unknown');
+        continue;
+      }
+      if (mode === 'default' && !view.isDefault) {
+        addSkipped(view, role, 'not_default');
         continue;
       }
       if (!pointsChain) {
@@ -875,7 +906,8 @@ export function planHotelComparisonChannels(
   const helpers: TravelChannelAdminView[] = [];
   const helperView = views.find(view => hotelChannelRole(view) === 'helper');
   const flyBestSelected = selectedIds.has('flybest');
-  const verifiedSabre = Boolean(profile?.chainCode && profile?.hotelCode);
+  const sabreCodes = sabreCodesForProfile(profile);
+  const verifiedSabre = Boolean(sabreCodes.chainCode && sabreCodes.hotelCode);
   if (helperView) {
     if (flyBestSelected && !verifiedSabre) {
       if (helperView.enabled && helperView.state === 'available') helpers.push(helperView);
@@ -889,6 +921,24 @@ export function planHotelComparisonChannels(
     unknown: base.unknown,
     plan: { mode, requested: base.requested, selected, helpers, skipped, profile, eligibility },
   };
+}
+
+/**
+ * Legacy single-channel hotel tools speak only to RollingGo. They may run only
+ * when that channel is enabled, available and actually opted into the default
+ * query. Explicit requests for another scope must go through the shared
+ * comparison planner instead of borrowing this legacy tool.
+ */
+export function legacyDefaultHotelChannelAvailable(views: TravelChannelAdminView[]): boolean {
+  const view = views.find(item => item.id === 'rollinggo');
+  return Boolean(
+    view
+    && view.enabled
+    && view.isDefault
+    && view.state === 'available'
+    && !view.isHelper
+    && activePriceCapability(view, 'hotel'),
+  );
 }
 
 export function buildHotelPlanningView(
@@ -951,15 +1001,19 @@ function unavailableRow(view: TravelChannelAdminView, label: string): HotelCompa
 
 function refundableFromText(value: string | undefined): boolean | null {
   if (!value) return null;
-  if (/(不可取消|不可退|不退款|non[-\s]?refundable)/i.test(value)) return false;
-  if (/(免费取消|可取消|可免费退|refundable|free cancellation)/i.test(value)) return true;
+  const cancellationClass = travelCancellationClass(value);
+  if (cancellationClass === 'non_refundable') return false;
+  if (cancellationClass === 'free_cancel' || cancellationClass === 'conditional') return true;
   return null;
 }
 
 function extractCancelDeadline(value: string | undefined): string | undefined {
   if (!value) return undefined;
-  const iso = value.match(/\b(20\d{2}-\d{2}-\d{2})(?:[T\s](\d{2}:\d{2}))?/);
-  if (iso) return `${iso[1]}${iso[2] ? `T${iso[2]}` : ''}`;
+  const iso = value.match(/\b(20\d{2}-\d{2}-\d{2})(?:[T\s](\d{2}:\d{2})(?::\d{2})?(Z|[+-]\d{2}:?\d{2})?)?/);
+  if (iso) {
+    const timezone = iso[3] ? iso[3].replace(/^([+-]\d{2})(\d{2})$/, '$1:$2') : '';
+    return `${iso[1]}${iso[2] ? `T${iso[2]}${timezone}` : ''}`;
+  }
   const md = value.match(/\b(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](20\d{2}))?\b/);
   if (md) return md[3] ? `${md[3]}-${md[1].padStart(2, '0')}-${md[2].padStart(2, '0')}` : `${md[1].padStart(2, '0')}-${md[2].padStart(2, '0')}`;
   return undefined;
@@ -1004,6 +1058,13 @@ async function queryRollingGoHotel(
 ): Promise<AdapterResult<TravelOffer>> {
   const startedAt = nowMs();
   if (!options.apiKey) return failureResult('rollinggo', startedAt, '缺少服务端 ROLLINGGO_API_KEY');
+  if (Math.trunc(Number(input.adults) || 2) > 10) {
+    return needsInputResult(
+      'rollinggo',
+      startedAt,
+      '主渠道每间房仅支持 1-10 位成人，未减少人数或继续查询；请调整每间成人数或选择其他渠道。',
+    );
+  }
   try {
     const provider = new RollingGoTravelProvider({
       apiKey: options.apiKey,
@@ -1064,31 +1125,26 @@ async function queryRollingGoHotel(
   }
 }
 
-function mealComparableKey(value: string | undefined): string | null {
+function mealComparableKey(value: string | undefined, breakfast: number | null): string | null {
   if (!value) return null;
   if (/(无早|不含早|room\s*only|no\s*meal|breakfast\s*not\s*included)/i.test(value)) return 'room_only';
   if (/(全包|all\s*inclusive)/i.test(value)) return 'all_inclusive';
   if (/(半食|half\s*board)/i.test(value)) return 'half_board';
   if (/(全食|full\s*board)/i.test(value)) return 'full_board';
+  // Breakfast count is resolved by the shared matcher (mealAmount + meal plan
+  // + rate-plan name) at the call site, not by a second parser here.
   if (/(早餐|breakfast|含早|双早|单早)/i.test(value)) {
-    const count = breakfastCount(value);
-    return count === null ? null : `breakfast_${count}`;
+    return breakfast === null ? null : `breakfast_${breakfast}`;
   }
   return null;
 }
 
 /**
- * Breakfast count is part of the comparability contract. A generic "含早餐"
- * without a count is not enough to form a lowest-price group.
+ * Compatibility export: delegate to the single shared breakfast parser so
+ * legacy callers and the comparison path cannot disagree.
  */
 export function breakfastCount(value: string | undefined): number | null {
-  if (!value) return null;
-  const text = value.normalize('NFKC').toLowerCase();
-  const explicit = text.match(/(?:单早|早餐\s*[x×*]?\s*1|1\s*(?:份|位)?\s*早餐|single\s*breakfast|breakfast\s*for\s*1|one\s*breakfast)/);
-  if (explicit) return 1;
-  const double = text.match(/(?:双早|两份早餐|2\s*(?:份|位)?\s*早餐|double\s*breakfast|breakfast\s*for\s*2|two\s*breakfast)/);
-  if (double) return 2;
-  return null;
+  return travelBreakfastCount(undefined, value);
 }
 
 function normalizeRoomComparable(value: string | undefined): string | null {
@@ -1126,7 +1182,7 @@ function safeCustomerText(value: string | undefined): string | undefined {
 function customerCtripReferenceText(value: string | undefined): string {
   const fallback = '自然语言参考摘要请以携程页面为准。';
   const masked = String(value || '')
-    .replace(/RollingGo|道旅|Trivago|Skiplagged|LiteAPI|Nuitée|Nuitee|FlyBest|Directrate|MyTour|SVAMI/gi, '其他渠道')
+    .replace(/RollingGo|道旅|Trivago|Skiplagged|LiteAPI|Nuitée|Nuitee|FlyBest|Directrate|MyTour|SVAMI|飞猪|去哪儿|美团|同程|艺龙|马蜂窝|驴妈妈|Trip\.com|TripAdvisor|Priceline|Kayak|Skyscanner|Hotelscombined|Hotels\.com|Agoda|Booking\.com|Expedia/gi, '其他渠道')
     .replace(/携程问道|携程/g, '__R8_CUSTOMER_TRIP__');
   const safe = customerTravelText(masked, fallback, { allowPercent: true });
   return safe === fallback ? fallback : safe.replace(/__R8_CUSTOMER_TRIP__/g, '携程');
@@ -1182,18 +1238,37 @@ export function buildInternalHotelOffer(
   nights: number,
   rooms: number,
   label: string,
+  idSalt = '',
 ): ComparisonOffer | null {
   const basis = travelChannelInternalBasis(channelId, 'hotel');
   const textBase = channelId === 'flybest' && offer.priceKind === 'reference_text'
     ? flyBestTextBase(offer.referenceText || '') : undefined;
-  const estimateBase = offer.pretaxRoomTotal ?? textBase?.amount;
-  const estimateCurrency = offer.pretaxCurrency ?? textBase?.currency;
+  const rawEstimateBase = offer.pretaxRoomTotal ?? textBase?.amount;
+  const rawEstimateCurrency = offer.pretaxCurrency ?? textBase?.currency;
+  // The pre-tax room total must be the same offer and the same currency as the
+  // quoted room price. A foreign-currency base is not converted or paired with
+  // a differently denominated offer; the percentage stays, the amount waits
+  // for a verified base.
+  const estimateBaseMatchesCurrency = typeof rawEstimateBase === 'number'
+    && Number.isFinite(rawEstimateBase)
+    && rawEstimateBase > 0
+    && Boolean(rawEstimateCurrency)
+    && Boolean(offer.currency)
+    && rawEstimateCurrency === offer.currency;
+  const estimateBase = estimateBaseMatchesCurrency ? rawEstimateBase : undefined;
+  const estimateCurrency = estimateBaseMatchesCurrency ? rawEstimateCurrency : undefined;
+  const currencyMismatch = Boolean(
+    rawEstimateBase !== undefined
+    && rawEstimateCurrency
+    && offer.currency
+    && rawEstimateCurrency !== offer.currency,
+  );
   const estimate: {
     commission_estimate_percent?: number;
     commission_pretax_total?: number;
     commission_estimate?: number;
     commission_estimate_currency?: string;
-  } = channelId === 'flybest' && !offer.commissionKnown && offer.commissionRatePercent == null
+  } = channelId === 'flybest' && offer.commissionKnown !== true
     ? flyBestEstimate(estimateBase, estimateCurrency)
     : {};
   const estimateWithNote = Object.keys(estimate).length
@@ -1201,10 +1276,12 @@ export function buildInternalHotelOffer(
         ...estimate,
         commission_estimate_note: estimate.commission_pretax_total !== undefined
           ? `预计佣金按全程税前房费 ${estimate.commission_estimate_currency || estimateCurrency} ${estimate.commission_pretax_total} × 8% 预估，不是平台承诺或已到账。`
-          : '按税前房费 × 8% 预估，待核税前房费',
+          : currencyMismatch
+            ? '税前房费币种与报价币种不一致，按税前房费 × 8% 预估，待核税前房费'
+            : '按税前房费 × 8% 预估，待核税前房费',
       }
     : {};
-  const offerId = travelOfferId(channelId, offer);
+  const offerId = travelOfferId(channelId, offer, idSalt);
   const bedClass = travelOfferBedClass(offer);
   const breakfastCount = travelOfferBreakfastCount(offer);
   const cancellationClass = travelOfferCancellationClass(offer);
@@ -1323,11 +1400,12 @@ export function buildCustomerHotelOffer(
   channelId: string,
   nights: number,
   rooms: number,
+  idSalt = '',
 ): ComparisonOffer | null {
   if (channelId === 'ctrip' && offer.priceKind === 'reference_text') {
     if (offer.isSandbox === true) return null;
     return {
-      offer_id: travelOfferId(channelId, offer),
+      offer_id: travelOfferId(channelId, offer, idSalt),
       price_kind: 'reference_text',
       currency: offer.currency || undefined,
       reference_text: customerCtripReferenceText(offer.referenceText),
@@ -1355,7 +1433,7 @@ export function buildCustomerHotelOffer(
   if (total === null) return null;
   const views = stayMoneyViews(total, nights, rooms);
   return {
-    offer_id: travelOfferId(channelId, offer),
+    offer_id: travelOfferId(channelId, offer, idSalt),
     price_kind: offer.priceKind,
     currency: offer.currency,
     price_per_night: views.roomNightPrice,
@@ -1436,14 +1514,17 @@ const offerRoomKey = (offer: TravelOffer): string =>
 function summarizeHotelOffers(
   result: AdapterResult<TravelOffer>,
   keyword: string | undefined,
-): { result: AdapterResult<TravelOffer>; stats: HotelMatchSummary } {
+): { result: AdapterResult<TravelOffer>; stats: HotelMatchSummary; allOffers: TravelOffer[] } {
   const rawKeyword = String(keyword || '').trim();
   const raw = Array.isArray(result.offers) ? result.offers : [];
   const matched = rawKeyword
     ? raw.filter(offer => offer.priceKind !== 'reference_text' && travelOfferMatchesKeyword(offer, rawKeyword))
     : raw;
-  const keywordMatched = rawKeyword ? matched.length > 0 : null;
-  const fallbackUsed = Boolean(rawKeyword && keywordMatched === false);
+  // An empty/error response is not a keyword miss. Do not tell the user that
+  // all returned plans were kept when there were none to begin with.
+  const hasRaw = raw.length > 0;
+  const keywordMatched = rawKeyword ? (hasRaw ? matched.length > 0 : null) : null;
+  const fallbackUsed = Boolean(rawKeyword && hasRaw && matched.length === 0);
   const selected = fallbackUsed ? raw : matched;
 
   const grouped: TravelOffer[] = [];
@@ -1477,6 +1558,7 @@ function summarizeHotelOffers(
     keyword: rawKeyword || null,
     keyword_matched: keywordMatched,
     fallback_used: fallbackUsed,
+    ...(result.metadata?.upstream_truncated === true ? { upstream_truncated: true } : {}),
   };
   let message = result.message;
   if (fallbackUsed) {
@@ -1485,6 +1567,7 @@ function summarizeHotelOffers(
   return {
     result: { ...result, offers: shown, ...(message ? { message } : {}) },
     stats,
+    allOffers: grouped,
   };
 }
 
@@ -1628,8 +1711,10 @@ async function runHotelAdapter(
         checkOut: input.checkOut,
         adults,
         currency: input.currency,
-        chainCode: context.hotelProfile?.chainCode,
-        hotelCode: context.hotelProfile?.hotelCode,
+        ...(() => {
+          const codes = sabreCodesForProfile(context.hotelProfile);
+          return { chainCode: codes.chainCode, hotelCode: codes.hotelCode };
+        })(),
         sabreCode: context.hotelProfile?.sabreCode,
       } satisfies FlyBestHotelInput, { accessToken: token, fetchImpl });
     }
@@ -1663,6 +1748,52 @@ export function validateHotelComparisonRequest(input: HotelComparisonRequest): {
   const currency = String(input.currency || 'CNY').toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) throw new Error('币种需为三位 ISO 代码');
   return { nights, rooms, adults, children, childAges, currency };
+}
+
+/**
+ * Validate the raw tool/HTTP arguments before the lenient request builder has
+ * a chance to clamp them. Missing values keep their documented defaults, but
+ * an explicitly invalid value (rooms=0, adults=17, child age=18, an overlong
+ * channel list, a truncated currency) must fail instead of silently becoming
+ * a different request.
+ */
+export function validateHotelComparisonQueryInput(raw: Record<string, unknown>): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('查询条件必须是对象');
+  const integer = (value: unknown, label: string, min: number, max: number) => {
+    if (value === undefined || value === null) return;
+    if (typeof value === 'string' && !value.trim()) {
+      throw new Error(`${label}需为 ${min}-${max} 的整数，系统不会静默改写或减少`);
+    }
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < min || parsed > max) {
+      throw new Error(`${label}需为 ${min}-${max} 的整数，系统不会静默改写或减少`);
+    }
+  };
+  integer(raw.rooms, '间数', 1, 10);
+  integer(raw.adults, '每间成人数', 1, 16);
+  integer(raw.children, '儿童人数', 0, 8);
+  if (raw.child_ages !== undefined && raw.child_ages !== null) {
+    if (!Array.isArray(raw.child_ages)) throw new Error('儿童年龄需为 0-17 岁的整数数组');
+    for (const age of raw.child_ages) {
+      if (age === undefined || age === null || (typeof age === 'string' && !age.trim())) {
+        throw new Error('儿童年龄需为 0-17 岁的整数，请补充准确年龄');
+      }
+      const parsed = Number(age);
+      if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 0 || parsed > 17) {
+        throw new Error('儿童年龄需为 0-17 岁的整数，请补充准确年龄');
+      }
+    }
+  }
+  if (raw.channels !== undefined && raw.channels !== null) {
+    if (!Array.isArray(raw.channels)) throw new Error('channels 必须是渠道数组');
+    if (raw.channels.length > 10) throw new Error('channels 一次最多指定 10 个渠道，系统不会静默丢弃');
+    if (raw.channels.some(item => typeof item !== 'string')) throw new Error('channels 只能包含渠道名称字符串');
+  }
+  if (raw.currency !== undefined && raw.currency !== null && String(raw.currency).trim() !== '') {
+    if (typeof raw.currency !== 'string' || !/^[A-Za-z]{3}$/.test(raw.currency.trim())) {
+      throw new Error('币种需为三位 ISO 代码，系统不会静默截断');
+    }
+  }
 }
 
 function hotelAdapterCacheKey(
@@ -1725,6 +1856,12 @@ export async function runTravelHotelComparison(
   const env = context.env || runtimeEnv;
   const now = context.now || (() => new Date());
   const customerView = context.customerTravelView === true;
+  // Per-request random salt keeps customer-facing opaque IDs from being a
+  // stable lookup table for internal channel ids, while all events, rows and
+  // customer quote references inside this request still share one identity.
+  const idSalt = typeof globalThis.crypto?.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID()
+    : `r8-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const { nights, rooms, adults, children, childAges, currency } = validateHotelComparisonRequest(input);
   const statuses = travelChannelStatuses(env, { authorized: context.flybestToken ? { flybest: true } : undefined });
   const mergedViews = mergeTravelChannelSettings(
@@ -1788,6 +1925,8 @@ export async function runTravelHotelComparison(
     .filter(item => !customerView || travelChannelCustomerReferenceEligible(item.view.id, 'hotel'))
     .map(item => item.view);
   const rows: HotelComparisonRow[] = [];
+  const rowChannelIds = new Map<string, string>();
+  const fullOffersByRowId = new Map<string, ComparisonOffer[]>();
   const customerQuotes: CustomerQuotePlan[] = [];
   const observations: TravelChannelObservation[] = [];
   const tasks: Array<Promise<void>> = [];
@@ -1834,7 +1973,8 @@ export async function runTravelHotelComparison(
       ? (customerTravelChannelLabel(view.id, view.label) || view.label)
       : view.label;
     const preflight = selectedViewResultMessage(view, 'hotel');
-    const rowId = travelRowId(view.id);
+    const rowId = travelRowId(view.id, idSalt);
+    rowChannelIds.set(rowId, view.id);
     if (preflight) {
       const preflightStatus = activePriceCapability(view, 'hotel') ? rowStatusForView(view) : 'not_applicable';
       const row: HotelComparisonRow = {
@@ -1854,6 +1994,11 @@ export async function runTravelHotelComparison(
     }
     tasks.push((async () => {
       if (context.signal?.aborted) return;
+      let settled = false;
+      let cacheHit = false;
+      let cacheRecorded = false;
+      let observationRecorded = false;
+      try {
       await emitProgress({
         type: 'channel_started',
         row_id: rowId,
@@ -1870,10 +2015,10 @@ export async function runTravelHotelComparison(
           checkedAt: prepared.result.retrievedAt,
           message: prepared.result.status === 'error' ? (prepared.result.errorCode || 'QUERY_FAILED') : '',
         });
+        observationRecorded = true;
         return prepared;
       };
       let prepared: Awaited<ReturnType<typeof loadPrepared>>;
-      let cacheHit = false;
       if (cacheConfig) {
         const key = hotelAdapterCacheKey(view, input, context, hotelProfile);
         if ((cacheConfig.refreshChannels || []).includes(view.id)) cacheStore.delete(key);
@@ -1893,10 +2038,19 @@ export async function runTravelHotelComparison(
       }
       if (cacheHit) cacheHits.push(view.id);
       else cacheMisses.push(view.id);
+      cacheRecorded = true;
       const result: AdapterResult<TravelOffer> = prepared.result;
       const matchSummary = prepared.stats;
       const sandboxHit = result.metadata?.sandbox === true || result.offers.some(offer => offer.isSandbox === true);
       const allowSandboxTest = context.allowSandboxTest === true && !customerView;
+      const allInternalOffers = prepared.allOffers
+        .map(offer => buildInternalHotelOffer(offer, view.id, nights, rooms, label, idSalt))
+        .filter((offer): offer is ComparisonOffer => offer !== null);
+      const allCustomerOffers = sandboxHit && allowSandboxTest
+        ? []
+        : prepared.allOffers
+            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms, idSalt))
+            .filter((offer): offer is ComparisonOffer => offer !== null);
       if (sandboxHit && !allowSandboxTest) {
         const row: HotelComparisonRow = {
           row_id: rowId,
@@ -1913,16 +2067,17 @@ export async function runTravelHotelComparison(
           match_summary: matchSummary,
         };
         rows.push(row);
+        settled = true;
         await emitProgress({ type: 'channel_result', row_id: rowId, row });
         return;
       }
       const internalOffers = result.offers
-        .map(offer => buildInternalHotelOffer(offer, view.id, nights, rooms, label))
+        .map(offer => buildInternalHotelOffer(offer, view.id, nights, rooms, label, idSalt))
         .filter((offer): offer is ComparisonOffer => offer !== null);
       const customerOffers = sandboxHit && allowSandboxTest
         ? []
         : result.offers
-            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms))
+            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms, idSalt))
             .filter((offer): offer is ComparisonOffer => offer !== null);
       if (customerView) {
         let status: ComparisonRowStatus = result.status === 'ok'
@@ -1938,6 +2093,8 @@ export async function runTravelHotelComparison(
           match_summary: matchSummary,
         };
         rows.push(row);
+        settled = true;
+        fullOffersByRowId.set(rowId, allCustomerOffers);
         await emitProgress({ type: 'channel_result', row_id: rowId, row });
         return;
       }
@@ -1961,6 +2118,8 @@ export async function runTravelHotelComparison(
         cache_hit: cacheHit,
       };
       rows.push(row);
+      settled = true;
+      if (!sandboxHit) fullOffersByRowId.set(rowId, allInternalOffers);
       await emitProgress({ type: 'channel_result', row_id: rowId, row });
       if (!sandboxHit) {
         for (const customerOffer of customerOffers) {
@@ -1992,17 +2151,76 @@ export async function runTravelHotelComparison(
           });
         }
       }
+      } catch {
+        // A single channel adapter/processing exception must become one safe
+        // failed row, never reject the whole comparison or lose already
+        // successful rows. Already-issued supplier calls may still be billed.
+        if (!cacheRecorded) {
+          if (cacheHit) cacheHits.push(view.id);
+          else cacheMisses.push(view.id);
+        }
+        if (!observationRecorded) {
+          observations.push({
+            channelId: view.id,
+            status: 'failed',
+            latencyMs: 0,
+            checkedAt: now().toISOString(),
+            message: 'QUERY_FAILED',
+          });
+        }
+        if (!settled) {
+          const failedRow: HotelComparisonRow = customerView
+            ? {
+                row_id: rowId,
+                channel_label: label,
+                status: 'unavailable',
+                message: '该渠道暂时无法完成查询，请稍后再试。',
+                retrieved_at: now().toISOString(),
+                offers: [],
+                match_summary: emptyMatchSummary(input.roomKeyword),
+              }
+            : {
+                row_id: rowId,
+                channel_id: view.id,
+                channel_label: label,
+                status: 'error',
+                message: '该渠道查询暂时失败；其余渠道结果不受影响。',
+                retrieved_at: now().toISOString(),
+                latency_ms: 0,
+                error_code: 'QUERY_FAILED',
+                offers: [],
+                match_summary: emptyMatchSummary(input.roomKeyword),
+                cache_hit: cacheHit,
+              };
+          rows.push(failedRow);
+          settled = true;
+          await emitProgress({ type: 'channel_result', row_id: rowId, row: failedRow });
+        }
+      }
     })());
   }
-  await Promise.all(tasks);
+  await Promise.allSettled(tasks);
   if (planning) planning.cache = { hits: cacheHits, misses: cacheMisses };
   if (context.observe && observations.length) {
     try { await context.observe(observations); } catch { /* telemetry never blocks a price result */ }
   }
   const order = new Map(views.map((view, index) => [view.id, index]));
-  rows.sort((a, b) => (order.get(a.channel_id || '') ?? 999) - (order.get(b.channel_id || '') ?? 999));
+  rows.sort((a, b) => {
+    const left = order.get((a.row_id && rowChannelIds.get(a.row_id)) || a.channel_id || '') ?? 999;
+    const right = order.get((b.row_id && rowChannelIds.get(b.row_id)) || b.channel_id || '') ?? 999;
+    return left - right;
+  });
 
-  const comparableGroups = findComparableOfferGroups(rows, {
+  // Strict/reference comparisons must see every matched condition class, not
+  // only the 12 offers shown on the first screen. Group entries that fall
+  // outside rows[].offers carry their own row_id/offer_id so the UI can still
+  // bind them; the display list itself remains capped.
+  const comparisonRows = rows.map((row) => {
+    const full = row.row_id ? fullOffersByRowId.get(row.row_id) : undefined;
+    return full && full.length ? { ...row, offers: full } : row;
+  });
+
+  const comparableGroups = findComparableOfferGroups(comparisonRows, {
     audience: customerView ? 'customer' : 'internal',
     nights,
     rooms,
@@ -2021,7 +2239,7 @@ export async function runTravelHotelComparison(
         offers: group.offers.map(({ channel_id: _channelId, ...offer }) => offer),
       }))
     : comparableGroups;
-  const referenceGroups = findReferenceOfferGroups(customerView ? finalRows : rows, {
+  const referenceGroups = findReferenceOfferGroups(comparisonRows, {
     audience: customerView ? 'customer' : 'internal',
     nights,
     rooms,
@@ -2071,6 +2289,7 @@ function mealBucketLabel(bucket: string): string {
     case 'room_only': return '无早';
     case 'breakfast_1': return '单早';
     case 'breakfast_2': return '双早';
+    case 'breakfast_4': return '早餐 4 份';
     case 'half_board': return '半食宿';
     case 'full_board': return '全食宿';
     case 'all_inclusive': return '全包';
@@ -2119,9 +2338,10 @@ export function findComparableOfferGroups(
   options: ComparableGroupOptions,
 ): HotelComparisonResult['comparable_groups'] {
   if (!Array.isArray(rows) || !rows.length) return [];
-  const candidates: Array<{ key: string; basis: string; currency: string; channelId: string; label: string; offer: ComparisonOffer; total: number; roomNight: number }> = [];
+  const candidates: Array<{ key: string; basis: string; currency: string; rowId?: string; channelId: string; label: string; offer: ComparisonOffer; total: number; roomNight: number }> = [];
   for (const row of rows) {
-    if (row.status !== 'ok' || !row.channel_id) continue;
+    const rowChannelId = row.channel_id || row.channel_label;
+    if (row.status !== 'ok' || !rowChannelId) continue;
     for (const offer of row.offers) {
       if (offer.price_kind !== 'cash' && offer.price_kind !== 'perks') continue;
       if (!offer.currency || offer.is_sandbox === true) continue;
@@ -2135,7 +2355,10 @@ export function findComparableOfferGroups(
       if (!cancelDeadlineKnown(offer)) continue;
       const cancelText = normalizeRoomComparable(offer.cancel_policy);
       if (!cancelText) continue;
-      const meal = mealComparableKey(offer.meal_plan);
+      const sharedBreakfast = typeof offer.breakfast_count === 'number'
+        ? offer.breakfast_count
+        : travelOfferBreakfastCount({ mealPlan: offer.meal_plan, ratePlanName: offer.rate_plan_name });
+      const meal = mealComparableKey(offer.meal_plan, sharedBreakfast);
       const room = normalizeRoomComparable(offer.room_name);
       const bed = normalizeRoomComparable(offer.bed_type);
       const hotel = normalizeRoomComparable(offer.hotel_name);
@@ -2154,7 +2377,8 @@ export function findComparableOfferGroups(
         ].join('|'),
         basis,
         currency: offer.currency,
-        channelId: row.channel_id,
+        rowId: row.row_id,
+        channelId: rowChannelId,
         label: row.channel_label,
         offer,
         total: offer.total_price,
@@ -2162,10 +2386,10 @@ export function findComparableOfferGroups(
       });
     }
   }
-  const groups = new Map<string, { basis: string; currency: string; offers: Array<{ channelId: string; label: string; offer: ComparisonOffer; total: number; roomNight: number }> }>();
+  const groups = new Map<string, { basis: string; currency: string; offers: Array<{ rowId?: string; channelId: string; label: string; offer: ComparisonOffer; total: number; roomNight: number }> }>();
   for (const candidate of candidates) {
     if (!groups.has(candidate.key)) groups.set(candidate.key, { basis: candidate.basis, currency: candidate.currency, offers: [] });
-    groups.get(candidate.key)!.offers.push({ channelId: candidate.channelId, label: candidate.label, offer: candidate.offer, total: candidate.total, roomNight: candidate.roomNight });
+    groups.get(candidate.key)!.offers.push({ rowId: candidate.rowId, channelId: candidate.channelId, label: candidate.label, offer: candidate.offer, total: candidate.total, roomNight: candidate.roomNight });
   }
   return Array.from(groups.values())
     .filter(group => new Set(group.offers.map(item => item.channelId)).size >= 2)
@@ -2178,7 +2402,8 @@ export function findComparableOfferGroups(
         lowest_total_price: winner.total,
         offers: group.offers.map(item => ({
           ...(item.offer.offer_id ? { offer_id: item.offer.offer_id } : {}),
-          channel_id: item.channelId,
+          ...(item.rowId ? { row_id: item.rowId } : {}),
+          ...(options.audience === 'internal' ? { channel_id: item.channelId } : {}),
           channel_label: item.label,
           price_per_night: item.roomNight,
           total_price: item.total,
@@ -2198,7 +2423,8 @@ const REFERENCE_GROUP_BASIS = '同酒店、同日期与入住条件；房型/床
 function referenceFlagsForOffer(offer: ComparisonOffer): string[] {
   const flags: string[] = [];
   if (offer.tax_included !== true && offer.tax_included !== false) flags.push('tax_included_unknown');
-  if (offer.inventory_status !== 'known') flags.push('inventory_unknown');
+  if (offer.inventory_status !== 'known' || !Number.isInteger(offer.inventory_remaining)) flags.push('inventory_unknown');
+  if (offer.is_on_request === true) flags.push('on_request');
   if (offer.is_on_request !== true && offer.is_on_request !== false) flags.push('on_request_unknown');
   if (offer.is_sandbox === true) flags.push('is_sandbox');
   return flags;
@@ -2219,6 +2445,7 @@ export function findReferenceOfferGroups(
     key: string;
     currency: string;
     priceBasis: string;
+    rowId?: string;
     channelId: string;
     label: string;
     offer: ComparisonOffer;
@@ -2233,6 +2460,10 @@ export function findReferenceOfferGroups(
       if (!(offer.total_price && offer.total_price > 0)) continue;
       const roomNight = offer.price_per_room_per_night ?? offer.price_per_night;
       if (!(roomNight && roomNight > 0)) continue;
+      // Known inventory below the requested room count cannot be a reference
+      // comparison candidate. Unknown inventory stays allowed and flagged.
+      if (offer.inventory_status === 'known'
+          && (!Number.isInteger(offer.inventory_remaining) || (offer.inventory_remaining as number) < options.rooms)) continue;
       const room = normalizeRoomComparable(offer.room_name);
       const bedClass = offer.bed_class ?? travelOfferBedClass({
         roomName: offer.room_name,
@@ -2260,7 +2491,7 @@ export function findReferenceOfferGroups(
         priceBasis, offer.currency, offer.price_kind,
         room, bedClass, breakfastCount, cancellationClass,
       ].join('|');
-      candidates.push({ key, currency: offer.currency, priceBasis, channelId, label: row.channel_label, offer, total: offer.total_price, roomNight });
+      candidates.push({ key, currency: offer.currency, priceBasis, rowId: row.row_id, channelId, label: row.channel_label, offer, total: offer.total_price, roomNight });
     }
   }
   const groups = new Map<string, { currency: string; priceBasis: string; offers: typeof candidates }>();
@@ -2286,6 +2517,7 @@ export function findReferenceOfferGroups(
         lowest_total_price: winner.total,
         offers: sorted.map(item => ({
           ...(item.offer.offer_id ? { offer_id: item.offer.offer_id } : {}),
+          ...(item.rowId ? { row_id: item.rowId } : {}),
           ...(options.audience === 'internal' ? { channel_id: item.channelId } : {}),
           channel_label: item.label,
           price_per_night: item.roomNight,

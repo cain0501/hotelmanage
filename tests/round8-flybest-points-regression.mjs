@@ -6,6 +6,7 @@ import {
   findReferenceOfferGroups,
 } from '../supabase/functions/ai-accounting/travel-comparison.ts';
 import { estimateFlyBestDraft } from '../supabase/functions/ai-accounting/travel-pricing.ts';
+import { travelOfferGroupKey } from '../supabase/functions/ai-accounting/travel-room-match.ts';
 
 const DATE_IN = '2027-03-15';
 const DATE_OUT = '2027-03-17';
@@ -72,6 +73,43 @@ assert.equal(JSON.stringify(customer).includes('佣金'), false);
   assert.equal(offer.commission_rate_percent, 10);
   assert.equal('commission_estimate_percent' in offer, false);
   assert.equal('commission_estimate' in offer, false);
+}
+
+// A rate-only supplier field is not a verified amount. The default 8% estimate
+// still applies when a matching-currency pre-tax base is present, and the
+// supplier's rate remains a separate informational field.
+{
+  const rateOnly = buildInternalHotelOffer({
+    ...flyBest, commissionKnown: false, commissionRatePercent: 10,
+  }, 'flybest', NIGHTS, ROOMS, '权益价渠道二');
+  assert.equal(rateOnly.commission_rate_percent, 10);
+  assert.equal(rateOnly.commission_estimate_percent, 8);
+  assert.equal(rateOnly.commission_estimate, 200, 'a percentage without an amount must not suppress the default estimate');
+
+  const mismatch = buildInternalHotelOffer({
+    ...flyBest, currency: 'CNY', pretaxRoomTotal: 2500, pretaxCurrency: 'USD',
+  }, 'flybest', NIGHTS, ROOMS, '权益价渠道二');
+  assert.equal(mismatch.commission_estimate_percent, 8);
+  assert.equal('commission_estimate' in mismatch, false, 'a USD pre-tax base must not be paired with a CNY quote');
+  assert.equal('commission_pretax_total' in mismatch, false);
+  assert.match(mismatch.commission_estimate_note, /币种/);
+}
+
+// Different benefit sets are different packages and must not be collapsed by
+// grouping; the same benefit set in a different order is the same package.
+{
+  const base = {
+    roomName: 'Deluxe King Room', bedType: '1 King Bed', mealPlan: 'Breakfast for 2',
+    cancellationPolicy: 'Free cancellation', refundable: true,
+  };
+  assert.notEqual(
+    travelOfferGroupKey({ ...base, perks: ['USD 100 酒店消费额度'] }),
+    travelOfferGroupKey({ ...base, perks: [] }),
+  );
+  assert.equal(
+    travelOfferGroupKey({ ...base, perks: ['延迟退房', '每日早餐'] }),
+    travelOfferGroupKey({ ...base, perks: ['每日早餐', '延迟退房'] }),
+  );
 }
 
 // A07 draft creation: explicit new-order text, explicit base and currency.
@@ -192,4 +230,81 @@ const pointsOffer = {
   assert.equal(customerReference[0].offers.every(offer => !('price_basis' in offer)), true, 'customer reference groups hide the internal price basis');
 }
 
-console.log('Round 8 FlyBest/points regression passed: 8% verified-pretax estimate, no tax-inclusive fallback, manual/draft platform rules, points per-10k valuation and benchmarks, missing-data behavior and reference-vs-strict grouping');
+// Customer-view strict groups must work too: customer rows deliberately carry
+// no real channel_id, so grouping uses the safe channel label internally and
+// never emits channel_id/price_basis to the customer payload.
+{
+  const knownRaw = {
+    priceKind: 'cash', currency: 'CNY', priceBasis: 'public_price',
+    taxIncluded: true, inventoryStatus: 'known', inventoryRemaining: 2, isOnRequest: false,
+    roomName: 'Deluxe King Room', bedType: '1 King Bed', mealPlan: 'Breakfast for 2',
+    cancellationPolicy: 'Free cancellation until 2027-03-13 18:00', refundable: true,
+    hotelName: 'Rosewood Guangzhou',
+  };
+  const rawA = { ...knownRaw, pricePerNight: 2150, totalPrice: 4300 };
+  const rawB = { ...knownRaw, pricePerNight: 2125, totalPrice: 4250 };
+  const customerRow = (rowId, label, raw, channelId) => ({
+    row_id: rowId, channel_label: label, status: 'ok', message: '',
+    retrieved_at: '2027-01-01T00:00:00.000Z',
+    offers: [buildCustomerHotelOffer(raw, channelId, NIGHTS, ROOMS)],
+  });
+  const customerRows = [
+    customerRow('row_public_a', '海外公开价', rawA, 'trivago'),
+    customerRow('row_public_b', '公开住宿价渠道二', rawB, 'skiplagged'),
+  ];
+  assert.equal(customerRows.every(row => !('channel_id' in row)), true);
+  const customerStrict = findComparableOfferGroups(customerRows, {
+    audience: 'customer', nights: NIGHTS, rooms: ROOMS, hotelName: 'Rosewood Guangzhou',
+    checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, children: 0, childAges: [],
+  });
+  assert.equal(customerStrict.length, 1, 'customer rows with complete known conditions can form a strict lowest-price group');
+  assert.equal(customerStrict[0].lowest_total_price, 4250);
+  assert.equal(customerStrict[0].offers.every(offer => !('channel_id' in offer)), true);
+  assert.equal(customerStrict[0].offers.every(offer => typeof offer.offer_id === 'string'), true);
+
+  // Breakfast for 4 uses the same shared bucket as display and reference
+  // grouping, not an old 0/1/2-only parser.
+  const internalRow = (id, label, raw) => ({
+    row_id: `row_${id}`, channel_id: id, channel_label: label, status: 'ok', message: '',
+    retrieved_at: '2027-01-01T00:00:00.000Z', offers: [buildInternalHotelOffer(raw, id, NIGHTS, ROOMS, label)],
+  });
+  const fourA = { ...rawA, mealPlan: 'Breakfast for 4' };
+  const fourB = { ...rawB, mealPlan: 'Breakfast for 4' };
+  const fourStrict = findComparableOfferGroups([
+    internalRow('trivago', '公开住宿价渠道一', fourA),
+    internalRow('skiplagged', '公开住宿价渠道二', fourB),
+  ], {
+    audience: 'internal', nights: NIGHTS, rooms: ROOMS, hotelName: 'Rosewood Guangzhou',
+    checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, children: 0, childAges: [],
+  });
+  assert.equal(fourStrict.length, 1, 'Breakfast for 4 is a known breakfast bucket, not unknown');
+  assert.equal(fourStrict[0].offers.length, 2);
+
+  // A known on-request plan stays out of strict lowest-price but is allowed in
+  // reference comparison with an explicit flag.
+  const onRequestA = { ...rawA, taxIncluded: null, inventoryStatus: 'unknown', inventoryRemaining: null, isOnRequest: true };
+  const onRequestBody = { ...rawB, taxIncluded: null, inventoryStatus: 'unknown', inventoryRemaining: null, isOnRequest: true };
+  const onRequestRef = findReferenceOfferGroups([
+    internalRow('trivago', '公开住宿价渠道一', onRequestA),
+    internalRow('skiplagged', '公开住宿价渠道二', onRequestBody),
+  ], {
+    audience: 'internal', nights: NIGHTS, rooms: ROOMS, hotelName: 'Rosewood Guangzhou',
+    checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, children: 0, childAges: [],
+  });
+  assert.equal(onRequestRef[0].offers.every(offer => offer.flags.includes('on_request')), true);
+
+  // Known inventory below the requested room count is not bookable for this
+  // request and must not be offered as a reference comparison.
+  const insufficientA = { ...rawA, inventoryRemaining: 0 };
+  const insufficientB = { ...rawB, inventoryRemaining: 0 };
+  const insufficient = findReferenceOfferGroups([
+    internalRow('trivago', '公开住宿价渠道一', insufficientA),
+    internalRow('skiplagged', '公开住宿价渠道二', insufficientB),
+  ], {
+    audience: 'internal', nights: NIGHTS, rooms: ROOMS, hotelName: 'Rosewood Guangzhou',
+    checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, children: 0, childAges: [],
+  });
+  assert.equal(insufficient.length, 0);
+}
+
+console.log('Round 8 FlyBest/points regression passed: 8% verified-pretax estimate with currency binding and rate-only handling, package benefit grouping, no tax-inclusive fallback, manual/draft platform rules, points per-10k valuation and benchmarks, missing-data behavior, customer strict groups and reference-vs-strict grouping');

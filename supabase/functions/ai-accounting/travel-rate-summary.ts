@@ -90,8 +90,11 @@ export function summarizeTravelRates(rates: TravelRate[], keyword = '') {
   const rawKeyword = String(keyword || '').trim();
   const terms = travelRoomKeywordTerms(rawKeyword);
   const matchedRates = terms.length ? rawRates.filter((rate) => travelRateMatchesKeyword(rate, rawKeyword)) : rawRates;
-  const keywordMatched = terms.length ? matchedRates.length > 0 : undefined;
-  const fallbackUsed = Boolean(terms.length && keywordMatched === false);
+  const hasRaw = rawRates.length > 0;
+  // Empty/error responses are not a keyword miss and must not claim that all
+  // returned plans were kept as a fallback.
+  const keywordMatched = terms.length && hasRaw ? matchedRates.length > 0 : undefined;
+  const fallbackUsed = Boolean(terms.length && hasRaw && keywordMatched === false);
   const selectedRates = keywordMatched === false ? rawRates : matchedRates;
   const groupedRates = summarizeRoomRates(selectedRates);
   const shownRates = groupedRates.slice(0, MAX_TRAVEL_RATE_SUMMARY_ITEMS);

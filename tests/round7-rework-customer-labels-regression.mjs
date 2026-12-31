@@ -415,6 +415,8 @@ function assertNoInternal(value, message) {
   };
   const raw = await queryLiteApiHotel(input, { apiKey: 'lite_synthetic_key', fetchImpl: explicitNetServer.fetchImpl });
   assert.equal(raw.status, 'ok');
+  const liteRateCall = explicitNetServer.calls.find(call => call.name === 'post_hotels_rates');
+  assert.equal(liteRateCall.args.maxRatesPerHotel, 100, 'LiteAPI must not cap at five rates before local matching');
   assert.equal(raw.offers[0].totalPrice, 1000, 'the supplier-stated net is used directly');
   assert.equal(raw.offers[0].netKnown, true);
   assert.equal('commissionKnown' in raw.offers[0], false, 'LiteAPI net-price procurement does not calculate commission');

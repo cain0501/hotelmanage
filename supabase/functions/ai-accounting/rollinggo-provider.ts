@@ -361,7 +361,29 @@ export class RollingGoTravelProvider implements TravelProvider {
     };
   }
 
+  /** Occupancy is never reduced to make an unsupported request fit. */
+  private assertOccupancySupported(request: TravelSearchRequest): void {
+    const rooms = Number(request.rooms ?? 1);
+    if (!Number.isInteger(rooms) || rooms < 1 || rooms > 10) {
+      throw new Error('主渠道仅支持 1-10 间房，未减少间数或继续查询');
+    }
+    const adults = Number(request.guests ?? 2);
+    if (!Number.isInteger(adults) || adults < 1 || adults > 10) {
+      throw new Error('主渠道每间房仅支持 1-10 位成人，未减少人数或继续查询');
+    }
+    const children = Number(request.children ?? 0);
+    if (!Number.isInteger(children) || children < 0 || children > 8) {
+      throw new Error('主渠道仅支持 0-8 位儿童，未减少人数或继续查询');
+    }
+    if (Array.isArray(request.childAges)
+        && (request.childAges.length > 8
+          || request.childAges.some(age => !Number.isInteger(age) || age < 0 || age > 17))) {
+      throw new Error('主渠道儿童年龄需为 0-17 岁的整数，未减少人数或继续查询');
+    }
+  }
+
   private buildSearchArguments(request: TravelSearchRequest): Rec {
+    this.assertOccupancySupported(request);
     const destination = String(request.destination || '').trim();
     if (!destination) throw new Error('缺少酒店搜索目的地');
     const checkIn = request.checkIn ? String(request.checkIn) : undefined;
@@ -422,6 +444,7 @@ export class RollingGoTravelProvider implements TravelProvider {
   }
 
   private buildDetailArguments(request: TravelSearchRequest): Rec {
+    this.assertOccupancySupported(request);
     const checkIn = request.checkIn ? String(request.checkIn) : undefined;
     const checkOut = request.checkOut ? String(request.checkOut) : undefined;
     if (!checkIn || !checkOut) throw new Error('查询房型需要提供入住和退房日期');

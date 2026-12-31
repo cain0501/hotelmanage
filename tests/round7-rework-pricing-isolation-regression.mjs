@@ -676,8 +676,11 @@ function assertCustomerWhitelist(offer) {
     {total_before_tax:{amount:2500,currency:'USD'}},{total_before_tax:2500,pre_tax_total:2400}]){
     assert.equal((await sample(fields)).commission_estimate,undefined);
   }
-  const summary = text => buildInternalHotelOffer({priceKind:'reference_text',referenceText:text},'flybest',2,1,'权益价');
+  const summary = (text, currency = 'USD') => buildInternalHotelOffer({priceKind:'reference_text',referenceText:text,currency},'flybest',2,1,'权益价');
   assert.equal(summary('税前房费合计：USD 1,200.50\n含税总价：USD 1400').commission_estimate,96.04);
+  const currencyMismatch = summary('税前房费合计：USD 1,200.50\n含税总价：CNY 1400','CNY');
+  assert.equal(currencyMismatch.commission_estimate,undefined, 'a USD pre-tax base must not be paired with a CNY offer');
+  assert.equal(currencyMismatch.commission_estimate_percent,8);
   assert.equal(summary('税前房费合计：USD 200\n税前房费合计：USD 300').commission_estimate,undefined);
   assert.equal(summary('含税总价：CNY 3000').commission_estimate,undefined);
   const draft = {intent:'order',order:{type:'hotel',settlement_mode:'guest_pay_commission'}};

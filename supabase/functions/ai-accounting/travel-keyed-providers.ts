@@ -16,7 +16,6 @@ import {
   elapsed,
   extractMcpJson,
   failureResult,
-  hotelNameMatchScore,
   isRecord,
   needsInputResult,
   normalizeMealLabel,
@@ -569,7 +568,10 @@ export async function queryLiteApiHotel(
       currency: String(input.currency || 'CNY').toUpperCase(),
       guestNationality: 'CN',
       timeout: 12,
-      maxRatesPerHotel: 5,
+      // Vendor default is 100. The former value of 5 capped rates before our
+      // room/meal/cancellation matching could see higher-priced plan types.
+      // (The vendor may still reduce this for 50+ hotel searches.)
+      maxRatesPerHotel: 100,
       roomMapping: true,
       includeHotelData: true,
     };
@@ -624,6 +626,7 @@ export async function queryLiteApiHotel(
       net_cost_verified: offers.some(offer => offer.netKnown === true),
       net_cost_pending: offers.filter(offer => offer.netKnown !== true).length,
       identity_verified: true,
+      ...(upstreamTruncatedFlag(payload) ? { upstream_truncated: true } : {}),
       note: sandbox
         ? 'LiteAPI 沙盒价格，不是真实可订报价；仅用于接口验证。'
         : 'LiteAPI 供应商净价即成本；净价金额、币种或房间覆盖范围不明确时显示待核价，实际以确认单为准。',
@@ -637,13 +640,6 @@ const DIRECTRATE_CHAINS = new Set([
   'marriott', 'hilton', 'hyatt', 'ihg', 'wyndham', 'choice', 'radisson', 'iprefer', 'melia',
   'premierinn', 'bestwestern', 'booking', 'expedia', 'hotelscom', 'ctrip', 'agoda',
 ]);
-
-function directRateHotelMatches(payload: Record<string, unknown>): Record<string, unknown>[] {
-  if (Array.isArray(payload.hotels)) return payload.hotels.filter(isRecord);
-  if (isRecord(payload.data) && Array.isArray(payload.data.hotels)) return payload.data.hotels.filter(isRecord);
-  if (Array.isArray(payload.data)) return payload.data.filter(isRecord);
-  return [];
-}
 
 export async function queryDirectRateAward(
   input: DirectRateAwardInput,
@@ -674,33 +670,13 @@ export async function queryDirectRateAward(
   }
   try {
     const client = compactMcp(DIRECTRATE_URL, { 'x-api-key': options.apiKey }, options.fetchImpl, options.timeoutMs ?? 35000);
-    let hotelCode = asString(input.hotelCode);
-    let resolvedName: string | undefined;
-    let resolutionCredits: number | undefined;
+    const hotelCode = asString(input.hotelCode);
     if (!hotelCode) {
-      if (!asString(input.city)) {
-        return needsInputResult('directrate', startedAt, '未提供 Directrate 酒店代码时，需要英文城市名以解析酒店代码；也可在参数中提供 directrate_hotel_code');
-      }
-      const lookup = assertBusinessSuccess(extractMcpJson(await client.callTool('hotels', {
-        chain,
-        q: input.city,
-        ...(input.country ? { country: String(input.country).toUpperCase().slice(0, 2) } : {}),
-      }), 'Directrate'), 'Directrate');
-      if (isRecord(lookup)) resolutionCredits = asNumber(lookup.credits_charged);
-      if (!isRecord(lookup)) throw new Error('Directrate 酒店代码解析返回格式无法识别');
-      const matches = directRateHotelMatches(lookup);
-      if (!matches.length) return notFoundResult('directrate', startedAt, `Directrate 未在 ${chain} 找到 ${input.city} 的酒店代码`, { chain });
-      let best: { item: Record<string, unknown>; score: number } | null = null;
-      for (const item of matches) {
-        const score = hotelNameMatchScore(input.hotelName, asString(item.name) || '');
-        if (score > 0 && (!best || score > best.score)) best = { item, score };
-      }
-      if (!best) {
-        return notFoundResult('directrate', startedAt, `Directrate 返回 ${matches.length} 个 ${chain} 酒店代码，但未匹配到目标酒店；可在参数中提供 directrate_hotel_code`, { chain });
-      }
-      hotelCode = asString(best.item.code);
-      resolvedName = asString(best.item.name);
-      if (!hotelCode) return notFoundResult('directrate', startedAt, 'Directrate 匹配到酒店但没有返回可用代码', { chain });
+      return needsInputResult(
+        'directrate',
+        startedAt,
+        'Directrate 积分房需要已验证的酒店代码（directrate_hotel_code）；未提供时不会按城市自动解析并消耗 credits，请先核实酒店资料或补充酒店代码。',
+      );
     }
     const occupancy = {
       adults,
@@ -720,7 +696,7 @@ export async function queryDirectRateAward(
     const status = asString(payload.status) || '';
     const creditsCharged = asNumber(payload.credits_charged);
     const hotel = isRecord(payload.hotel) ? payload.hotel : {};
-    const hotelName = asString(hotel.name) || resolvedName || input.hotelName;
+    const hotelName = asString(hotel.name) || input.hotelName;
     const cash = isRecord(payload.cash_comparison) ? payload.cash_comparison : {};
     const cashCurrency = asString(cash.currency);
     const lowestCash = asNumber(cash.lowest_cash_after_tax) ?? asNumber(cash.lowest_cash);
@@ -797,9 +773,8 @@ export async function queryDirectRateAward(
       chain,
       hotel_code: hotelCode,
       hotel_name: hotelName,
-      provider_resolution_used: !input.hotelCode,
+      provider_resolution_used: false,
       credits_charged: creditsCharged,
-      resolution_credits: resolutionCredits,
       note: 'Directrate 积分房只读参考；积分房会消耗账户 credits。',
     });
   } catch (error) {
@@ -1059,6 +1034,17 @@ function flyBestPerks(record: Record<string, unknown>): string[] {
   return items;
 }
 
+/** Supplier-reported row cap indicator, checked only at wrapper level. */
+function upstreamTruncatedFlag(payload: unknown): boolean {
+  if (!isRecord(payload)) return false;
+  if (payload.truncated === true) return true;
+  for (const key of ['data', 'result', 'meta']) {
+    const nested = payload[key];
+    if (isRecord(nested) && nested.truncated === true) return true;
+  }
+  return false;
+}
+
 function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number, requestedCurrency: string, hotelName: string): TravelOffer | null {
   const currencyRecord = asString(record.currency) || asString(record.currency_code) || asString(record.currencyCode);
   const perNightKeys = ['price_per_night', 'pricePerNight', 'nightly_price', 'nightlyPrice', 'average_price', 'averagePrice', 'rate_per_night', 'lowest_price'];
@@ -1208,7 +1194,9 @@ export async function queryFlyBestHotel(
       adults: Math.min(8, Math.max(1, Math.trunc(Number(input.adults) || 2))),
       with_perks: true,
       cheapest_first: true,
-      max_rows: 6,
+      // Tool default is 60 and allows up to 400 rows, cheapest first. A cap of
+      // 6 dropped suites/villas behind cheaper unrelated rooms before matching.
+      max_rows: 400,
       currency: String(input.currency || 'CNY').toUpperCase(),
     });
     const textContent = (toolResult.content || [])
@@ -1247,6 +1235,7 @@ export async function queryFlyBestHotel(
         resolved_hotel: { name: match.name, chain_code: match.chainCode, hotel_code: match.hotelCode, sabre: match.sabreCode },
         parse_mode: 'text',
         parser_unverified: true,
+        ...(upstreamTruncatedFlag(payload) ? { upstream_truncated: true } : {}),
         note: 'FlyBest 需 OAuth 授权；当前使用只读工具，不在该渠道下单。',
       });
     }
@@ -1259,6 +1248,7 @@ export async function queryFlyBestHotel(
       resolved_hotel: { name: match.name, chain_code: match.chainCode, hotel_code: match.hotelCode, sabre: match.sabreCode },
       parse_mode: 'structured',
       parser_unverified: true,
+      ...(upstreamTruncatedFlag(payload) ? { upstream_truncated: true } : {}),
       note: 'FlyBest 权益价，只查价不在该渠道下单；价格结构在首次真实授权查询后仍需核对。',
     });
   } catch (error) {

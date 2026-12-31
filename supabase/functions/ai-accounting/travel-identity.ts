@@ -19,8 +19,8 @@ export function travelStableId(prefix: string, parts: unknown[]): string {
   return `${prefix}_${first.toString(16).padStart(8, '0')}${second.toString(16).padStart(8, '0')}`;
 }
 
-export function travelRowId(channelId: string): string {
-  return travelStableId('row', [channelId]);
+export function travelRowId(channelId: string, salt = ''): string {
+  return travelStableId('row', salt ? [salt, channelId] : [channelId]);
 }
 
 export function travelOfferSourceKey(offer: TravelOffer): string {
@@ -39,6 +39,7 @@ export function travelOfferSourceKey(offer: TravelOffer): string {
     offer.cancellationPolicy,
     offer.refundable,
     offer.cancelDeadline,
+    offer.cancelPenalty,
     offer.taxIncluded,
     offer.pretaxRoomTotal,
     offer.pointsTotal,
@@ -47,9 +48,11 @@ export function travelOfferSourceKey(offer: TravelOffer): string {
     offer.lowestCash,
     offer.awardProgram,
     offer.isSandbox,
+    Array.isArray(offer.perks) ? offer.perks.slice().sort().join('\u001e') : '',
   ].map(sourceText).join('|');
 }
 
-export function travelOfferId(channelId: string, offer: TravelOffer): string {
-  return travelStableId('offer', [channelId, travelOfferSourceKey(offer)]);
+export function travelOfferId(channelId: string, offer: TravelOffer, salt = ''): string {
+  const parts = [channelId, travelOfferSourceKey(offer)];
+  return travelStableId('offer', salt ? [salt, ...parts] : parts);
 }
