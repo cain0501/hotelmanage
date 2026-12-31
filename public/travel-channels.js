@@ -918,14 +918,39 @@
   const LEGACY_TRAVEL_KINDS=new Set(['hotel_reference_search','hotel_rate_plans','hotel_static_info','hotel_search_tags']);
   const CHANNEL_COMPARE_KINDS=['hotel_channel_comparison','flight_channel_comparison','activity_channel_comparison'];
   const CUSTOMER_TRAVEL_LABELS={rollinggo:'奢隐',liteapi:'海外优惠价',trivago:'海外公开价',flybest:'高端权益价',ctrip:'携程问道'};
-  const CUSTOMER_LEGACY_LABELS={ '主渠道':'奢隐','奢隐主渠道':'奢隐','公开住宿价渠道一':'海外公开价','净价渠道':'海外优惠价','权益价渠道二':'高端权益价','独立授权渠道一':'携程问道' };
+  const CUSTOMER_LEGACY_LABELS={
+    '主渠道':'奢隐','奢隐主渠道':'奢隐','公开住宿价渠道一':'海外公开价','净价渠道':'海外优惠价','权益价渠道二':'高端权益价','独立授权渠道一':'携程问道',
+    'Rolling\u0047o':'奢隐','\u9053\u65c5':'奢隐','Trivago':'海外公开价','LiteAPI':'海外优惠价','Nuit\u00e9e':'海外优惠价','Nuitee':'海外优惠价','Fly\u0042est':'高端权益价','\u643a\u7a0b\u95ee\u9053':'携程问道',
+  };
+  const CUSTOMER_CARD_UNSAFE=/(commission|佣金|返佣|返利|返点|抽成|抽佣|扣佣|净价|采购价|底价|成本|利润|渠道价|代理价|同行价|批发价|内部价|供应商|内部使用|confidential|internal\s*use|supplier|net\s*rate|net\s*price|agent\s*rate|wholesale|b2b|\bcost\b|\bprofit\b|\bmargin\b|\bmarkup\b)/i;
+  const CUSTOMER_CARD_BRAND=/(Rolling\u0047o|\u9053\u65c5|Trivago|Skiplagged|LiteAPI|Nuit\u00e9e|Nuitee|Fly\u0042est|Directrate|\u643a\u7a0b\u95ee\u9053|Trip\.com|Expedia|Booking\.com|Agoda|Sabre|MyTour|SVAMI|Virtuoso)/i;
+  const CUSTOMER_CARD_PERCENT=/%|\bpercent\b/i;
+  function customerCardUnsafe(value,allowPercent=false){
+    const text=String(value??'').normalize('NFKC');
+    return CUSTOMER_CARD_UNSAFE.test(text)||CUSTOMER_CARD_BRAND.test(text)||(!allowPercent&&CUSTOMER_CARD_PERCENT.test(text));
+  }
+  function customerCardText(value,fallback,allowPercent=false){
+    const text=String(value??'').normalize('NFKC').replace(/\s+/g,' ').trim();
+    return !text||customerCardUnsafe(text,allowPercent)?fallback:text.slice(0,240);
+  }
+  function sanitizeCustomerOfferText(offer){
+    const copy={...offer};
+    delete copy.channel_id;
+    copy.room_name=customerCardText(copy.room_name,'房型信息待核实');
+    if(copy.bed_type)copy.bed_type=customerCardText(copy.bed_type,'床型待核实');
+    if(copy.meal_plan)copy.meal_plan=customerCardText(copy.meal_plan,'餐食以确认单为准');
+    if(copy.cancel_policy)copy.cancel_policy=customerCardText(copy.cancel_policy,'取消条款以确认单为准',true);
+    if(Array.isArray(copy.perks))copy.perks=copy.perks.map(item=>String(item??'').trim()).filter(Boolean).filter(item=>!customerCardUnsafe(item)).slice(0,12);
+    if(copy.price_note)copy.price_note=customerCardText(copy.price_note,'对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。');
+    return copy;
+  }
   function customerVisibleChannelLabel(row){
     const id=String(row?.channel_id||'');
     if(id==='directrate')return null;
     if(CUSTOMER_TRAVEL_LABELS[id])return CUSTOMER_TRAVEL_LABELS[id];
     const label=String(row?.channel_label||'');
-    if(label==='积分渠道')return null;
-    return CUSTOMER_LEGACY_LABELS[label]||label;
+    if(label==='积分渠道'||/^Directrate$/i.test(label))return null;
+    return Object.prototype.hasOwnProperty.call(CUSTOMER_LEGACY_LABELS,label)?CUSTOMER_LEGACY_LABELS[label]:label;
   }
   // Server results are already mapped. This display-only normalization keeps
   // old customer-safe history on the latest public names and removes any
@@ -941,7 +966,13 @@
     }
     copy.rows=(Array.isArray(result.rows)?result.rows:[]).map(row=>{
       const label=customerVisibleChannelLabel(row);
-      return label===null?null:{...row,channel_label:label};
+      if(label===null)return null;
+      const next={...row,channel_label:label};
+      delete next.channel_id;
+      if(Array.isArray(next.offers))next.offers=next.offers.map(sanitizeCustomerOfferText);
+      if(Array.isArray(next.itineraries))next.itineraries=next.itineraries.map(item=>item&&typeof item==='object'?{...item,...(item.price_note?{price_note:customerCardText(item.price_note,'以最终确认为准。')}:{})}:item);
+      if(Array.isArray(next.experiences))next.experiences=next.experiences.map(item=>item&&typeof item==='object'?{...item,...(item.price_note?{price_note:customerCardText(item.price_note,'以最终活动页为准。')}:{})}:item);
+      return next;
     }).filter(Boolean);
     if(Array.isArray(result.comparable_groups)){
       copy.comparable_groups=result.comparable_groups.map(group=>{
@@ -954,7 +985,7 @@
         // have come from that channel. Drop the whole group instead of making
         // a possibly wrong lowest-price claim from the remaining offers.
         if(offers.length!==rawOffers.length)return null;
-        return offers.length?{...group,offers}:null;
+        return offers.length?{...group,offers:offers.map(sanitizeCustomerOfferText)}:null;
       }).filter(Boolean);
     }
     return copy;

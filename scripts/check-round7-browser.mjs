@@ -597,6 +597,20 @@ window.open=function(){return null;};
       legacyRow({ channel_label: '净价渠道' }),
       legacyRow({ channel_label: '权益价渠道二' }),
       legacyRow({ channel_label: '独立授权渠道一' }),
+      legacyRow({ channel_label: 'Trivago' }),
+      legacyRow({ channel_label: 'LiteAPI' }),
+      legacyRow({
+        channel_label: 'FlyBest',
+        offers: [{
+          ...safeOffer,
+          price_per_night: 1000, total_price: 2000, price_per_room_per_night: 1000, price_all_rooms_per_night: 1000,
+          room_name: 'Deluxe Room - Commission 10%', bed_type: 'King - Net Rate',
+          meal_plan: 'Breakfast - Commission 10%', cancel_policy: 'Free cancellation; FlyBest rate',
+          perks: ['每日早餐', 'USD 100 酒店消费额度', 'FlyBest 专属礼遇', '佣金 300'],
+          price_note: 'FlyBest 权益价，佣金 300',
+        }],
+      }),
+      legacyRow({ channel_label: 'Directrate' }),
       {
         channel_id: 'directrate', channel_label: '积分渠道', status: 'ok', message: '', retrieved_at: '2026-12-31T02:55:24.000Z',
         offers: [{
@@ -627,8 +641,16 @@ window.open=function(){return null;};
   for (const label of ['奢隐', '海外公开价', '海外优惠价', '高端权益价', '携程问道']) {
     assert.equal(legacyRendered.includes(label), true, `legacy customer history must map to ${label}`);
   }
-  for (const forbidden of ['奢隐主渠道', '公开住宿价渠道一', '净价渠道', '权益价渠道二', '独立授权渠道一', '积分渠道', 'Directrate', 'directrate', '56,000 分', '56,000', '隐藏组 A']) {
+  for (const forbidden of [
+    '奢隐主渠道', '公开住宿价渠道一', '净价渠道', '权益价渠道二', '独立授权渠道一', '积分渠道',
+    'Directrate', 'directrate', 'Trivago', 'LiteAPI', 'FlyBest', 'Deluxe Room', 'Commission',
+    '10%', 'King - Net Rate', 'Breakfast - Commission', '佣金 300', 'FlyBest 专属礼遇',
+    '56,000 分', '56,000', '隐藏组 A',
+  ]) {
     assert.equal(legacyRendered.includes(forbidden), false, `legacy customer history must not expose ${forbidden}`);
+  }
+  for (const placeholder of ['房型信息待核实', '床型待核实', '餐食以确认单为准', '取消条款以确认单为准']) {
+    assert.equal(legacyRendered.includes(placeholder), true, `legacy customer history must show the safe placeholder: ${placeholder}`);
   }
   assert.match(legacyRendered, /可见组 B/);
   assert.match(legacyRendered, /组内最低 ¥1,000\/晚/);

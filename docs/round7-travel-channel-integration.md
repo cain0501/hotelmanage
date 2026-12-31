@@ -61,7 +61,7 @@
 | MyTour / Trip Deals | 不生成报价 | 前者只辅助识别，后者仅探测/暂停 | 不生成报价 | 沿用 |
 
 - 实现位置：`travel-pricing.ts` 的渠道规则；`travel-comparison.ts` 的 `buildInternalHotelOffer` / `buildCustomerHotelOffer` / `customerHotelTotal` 等函数。
-- 服务端统一映射在 `travel-pricing.ts` 的 `CUSTOMER_TRAVEL_CHANNEL_LABELS` / `customerTravelChannelLabel`；内部 `channel_id` 和内部标签保持不变。覆盖旧道旅单渠道入口、多渠道比价的 rows / 可比组 / 客户报价、AI 回复和卡片表格、历史回放及报价预览/复制/导出。客户端 `public/travel-channels.js` 只对 `customer_pricing===true` 的历史/旧响应做显示名归一化并移除 Directrate 行与组；`public/app.js` 对报价预览中的房型、餐食、取消和权益再做一次对客文本清理。
+- 服务端统一映射在 `travel-pricing.ts` 的 `CUSTOMER_TRAVEL_CHANNEL_LABELS` / `customerTravelChannelLabel`；内部 `channel_id` 和内部标签保持不变。覆盖旧道旅单渠道入口、多渠道比价的 rows / 可比组 / 客户报价、AI 回复和卡片表格、历史回放及报价预览/复制/导出。客户端 `public/travel-channels.js` 只对 `customer_pricing===true` 的历史/旧响应做显示名归一化、移除 Directrate 行与组，并对旧卡片中的房型/床型/餐食/取消/权益/价格说明做同口径对客文本清理；`public/app.js` 对报价预览中的房型、餐食、取消和权益再做一次清理。
 - 只有道旅和 LiteAPI 酒店按上述口径加价一次；同一报价对象重开、复制、导出不会再次计价（锁价方案只读取 `customer_total_price`）。Skiplagged、机票、Viator 沿用各自既有规则；未知渠道默认不对客输出。
 - 普通用户的模型工具 schema 不再携带内部渠道 enum、内部标签映射或 Directrate 专用字段；客户视图回显和写入历史的工具参数会把内部渠道名归一化为对客名称、丢弃 Directrate/辅助渠道请求。模型工具结果与浏览器响应均不含内部渠道 ID。
 - 总价是权威值：`stayMoneyViews` 先确定全程总价，再反算“全部房间每晚”和“每间每晚”；尾差留在总价。2 间 × 3 晚 × 1,000 = 6,000；供应商已经返回总价时不再乘间夜数。
@@ -98,7 +98,7 @@
 
 - FlyBest 对客文本统一清理：房型名、套餐名回退、餐食、床型、权益、取消条款。含 commission/佣金/返佣/净价/成本/供应商/内部使用、供应商品牌、百分比比例（取消条款允许普通取消费百分比）等无法可靠分离的文本，房型用“房型信息待核实”、床型用“床型待核实”、餐食用“餐食以确认单为准”、取消用“取消条款以确认单为准”，权益直接过滤；不再把套餐名当作对客房型名。内部结果保留原始供应商文本和结构化佣金（金额、比例、基数、币种）。
 - 返工测试夹具：房型 `Deluxe Room - Commission 10%`、房费 3,000、佣金 300、权益含 `USD 100 酒店消费额度`；经过真实 FlyBest 适配器到 `runTravelHotelComparison` 后，普通用户 `rows[].offers[].room_name` 与员工的 `customer_quotes[].room_name` 均为安全占位，房价仍 3,000；内部 structured commission 仍为 300/10%。
-- FlyBest 权益会进入员工 `customer_quotes[].perks`。`public/app.js` 的报价预览、纯文本/复制、文本导出和图片均包含“权益”行，并再次过滤旧方案里可能残留的佣金/供应商文本；普通用户结果和模型输入、响应、工具历史记录、员工对客报价均无佣金或供应商信息。
+- FlyBest 权益会进入员工 `customer_quotes[].perks`。`public/app.js` 的报价预览、纯文本/复制、文本导出和图片均包含“权益”行，并再次过滤旧方案里可能残留的佣金/供应商文本；普通用户结果和模型输入、响应、工具历史记录、员工对客报价均无佣金或供应商信息。旧 customer-safe 多源历史卡片在 `public/travel-channels.js` 显示前也按同口径清理房型/床型/餐食/取消/权益/价格说明，并继续按公开渠道名称显示。
 
 ## 5. 酒店匹配、人数与金额（P1）
 
@@ -158,7 +158,7 @@
   - 既有 53 项安全/回归断言保留并更新通过。
 - SQL 行为（PGlite 隔离数据库）：四组脚本全部通过；验证 `enabled/is_default/preference_configured` 默认 false、升级时管理员旧偏好回填、OAuth 版本列、RLS/令牌权限、旧旅行消息/工具记录重写、新内部记录脱敏、customer-safe 记录保留；新增普通会话缺 `travel_results` 键/空数组/普通记账消息的摘要与 metadata 保留、仅真实旅行工具记录仍清理、迁移重跑幂等且脱敏占位稳定。
 - 浏览器（Edge headless）：
-  - 第七轮专用脚本通过：11 渠道、四种独立状态、Secret 名称弹窗、保存/测试/授权跳转、测试可能收费的确认、桌面/390px 无溢出、三类多源卡片；新增客户/旧历史渠道名称归一化、Directrate 行与含隐藏渠道的可比组过滤、内部保留积分渠道标签断言。
+  - 第七轮专用脚本通过：11 渠道、四种独立状态、Secret 名称弹窗、保存/测试/授权跳转、测试可能收费的确认、桌面/390px 无溢出、三类多源卡片；新增客户/旧历史渠道名称归一化、旧卡片佣金/供应商文本清理、Directrate 行与含隐藏渠道的可比组过滤、内部保留积分渠道标签断言。
   - 原有全量浏览器 E2E 通过：旧单渠道卡片、客户报价白名单/复制/导出/图片/草稿、订单保存、批量导入、账号切换、AI 草稿与拒绝对象保护；新增 FlyBest 客户报价（房型占位、3000 总价、USD 100 权益）在预览/复制/导出文本/图片中的断言和重开不二次加价断言。
 - `tsc -p tsconfig.round6.json`、`tsc -p tsconfig.round7.json` 均通过。
 - Edge 入口（`admin-travel-channels/index.ts`、`travel-channel-oauth/index.ts`）使用 Deno shim 严格类型检查通过；入口语法检查通过。**入口本身没有在真实 Deno/Supabase 运行时执行**；request-level 测试是 Node 直接调用 `handler.ts`。
