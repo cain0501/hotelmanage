@@ -12,7 +12,7 @@
 - 合入：`round8-pricing@c662ed4`（含后端实现、分身自审修复 `e07b9e5` 和服务端交接文档）。
 - 合并提交：`6c9123f` `merge: combine round8 backend and UI for integration`（无冲突）。
 - 本集成交接文档与后续协议适配的提交：`fix: integrate round8 UI with updated backend contract`（在 `round8-integration` 上）。
-- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**2027-01-01 已部署线上 `ai-accounting` v71、`admin-travel-channels` v10 并应用增量迁移；11 条既有酒店资料保留，除广州瑰丽权益资格改为 `confirmed` 外其余资格仍为 `unknown`；FlyBest/LiteAPI/Directrate 已启用并设为默认参与，其余渠道行和授权未批量改动。内部查询的资格/代码/资料门槛已按负责人要求移除（详见第 10 节）。当前 `main` 最新提交为 `82f232d`，Pages 已发布最新前端（站点 `app.js` 的 `Last-Modified` 为 2026-12-31 17:58:09 UTC，包含方案名显示和 SVAMI/MyTour 渠道名映射）。**
+- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**2027-01-01 已部署线上 `ai-accounting` v71、`admin-travel-channels` v10 并应用增量迁移；11 条既有酒店资料保留，除广州瑰丽权益资格改为 `confirmed` 外其余资格仍为 `unknown`；FlyBest/LiteAPI/Directrate 已启用并设为默认参与，其余渠道行和授权未批量改动。内部查询的资格/代码/资料门槛已按负责人要求移除（详见第 10 节）。当前 `main` 最新代码提交为 `82f232d`（其后仅有本轮文档提交），Pages 已发布最新前端（站点 `app.js` 的 `Last-Modified` 为 2026-12-31 17:58:09 UTC，包含方案名显示和 SVAMI/MyTour 渠道名映射）。**
 - `round8-integration` 基于 `round8-ui`，因此包含完整 UI 改动与所有服务端改动；两个原分支没有删除或改写。
 
 ## 2. 合并后补充的后端契约适配
@@ -205,7 +205,7 @@ $env:ROUND8_BRANCH = 'round8-integration'
 ### 10.3 验证与生产状态
 
 - Node 全套：**72/72 通过**（最终日志 `muse-unit-final-6.log`；中途一次并发运行出现过与本次改动无关的 LiteAPI 混合币种断言瞬时失败，单独复跑及最终全量均通过）；`tsconfig.round7.json`、`tsconfig.round6.json` 两套 typecheck 均 exit 0；Round 8 浏览器回归通过（`muse-browser-round8-final.log`）；Round 7 浏览器回归通过（`muse-browser-round7-final.log`）。新增 `tests/round9-flybest-muse-regression.mjs`：MUSE 查号重试/变体、拒绝四季误配、权益价/公开价分类、双早/取消/床型、日本 ÷1.265、8%/9% 佣金、隐藏会员不可订行、客户视图不包装公开价、结构化返回的顾问佣金也被忽略。
-- 生产函数：`ai-accounting` **v71**（2026-12-31 18:00:45 UTC），`admin-travel-channels` **v10**（2026-12-31 17:50:32 UTC）；当前 main 已推送 `82f232d`，Pages 已发布最新前端（`app.js` 的 `Last-Modified` 2026-12-31 17:58:09 UTC，`round8-quote-ui.js` 含 `ratePlanName` 显示，`app.js` 含 `SVAMI/MyTour` 映射）。
+- 生产函数：`ai-accounting` **v71**（2026-12-31 18:00:45 UTC），`admin-travel-channels` **v10**（2026-12-31 17:50:32 UTC）；当前 main 最新代码提交为 `82f232d`（其后仅有本轮文档提交），Pages 已发布最新前端（`app.js` 的 `Last-Modified` 2026-12-31 17:58:09 UTC，`round8-quote-ui.js` 含 `ratePlanName` 显示，`app.js` 含 `SVAMI/MyTour` 映射）。
 - 渠道开关（`travel_channel_settings`）：`flybest`、`liteapi`、`directrate` 为 `preference_configured=true, enabled=true, is_default=true`；`rollinggo/trivago/skiplagged/mytour` 仍未保存偏好，按服务端默认启用/参与；`ctrip` 未启用。
 - 酒店资料：广州瑰丽两条重复资料 `perks_eligibility=confirmed`、`eligibility_verified_at=2026-12-31 15:20:27.393931 UTC`，`points_eligibility=unknown`；其他酒店资格仍为 `unknown`，未批量修改。
 - **真实浏览器实测（Edge，负责人真实账号，北京时间 2027-01-01）**：
