@@ -181,7 +181,13 @@ export function mergeTravelChannelSettings(
     const state = baseAvailable
       ? (enabled ? 'available' : 'disabled')
       : status.state;
-    const reason = disabledByAdmin ? `管理员已在渠道管理中停用。${status.reason}` : status.reason;
+    const reason = !baseAvailable
+      ? status.reason
+      : disabledByAdmin
+        ? `管理员已在渠道管理中停用。${status.reason}`
+        : !enabled
+          ? `尚未启用（需管理员打开“启用”和“默认参与比价”并保存）。${status.reason}`
+          : status.reason;
     const isDefault = baseAvailable && enabled && !status.isHelper
       && (hasPreference ? (row?.is_default ?? status.isDefault) : status.isDefault);
     const testStatus: TravelChannelTestStatus = row?.last_test_status === 'success'
@@ -271,7 +277,7 @@ export function travelChannelConnectionLabel(connection: TravelChannelAdminView[
     case 'missing_authorization': return '未授权';
     case 'paused': return '服务暂停';
     case 'not_implemented': return '未实现';
-    case 'disabled': return '已停用';
+    case 'disabled': return '未启用';
     case 'test_failed': return '连接测试失败';
     default: return '未知';
   }

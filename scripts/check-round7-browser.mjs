@@ -405,6 +405,7 @@ await page.addScriptTag({ path: jsPath });
 await page.waitForFunction(() => document.querySelectorAll('.ai-channel-card').length === 10);
 await page.evaluate(() => window.applyFeatureVisibility());
 assert.equal(await page.locator('#aiChannelPanel').isVisible(), true, 'the admin panel must be visible to an admin');
+assert.equal(await page.locator('.ai-channel-savebar').evaluate(el => getComputedStyle(el).position), 'sticky', 'the save bar must stay visible while scrolling the channel list');
 assert.equal(await page.locator('.ai-channel-card').count(), 10, 'all 10 channels must be rendered');
 const panelText = await page.locator('#aiChannelPanel').innerText();
 assert.match(panelText, /AI 渠道管理/);
@@ -450,7 +451,7 @@ assert.ok(saveCall, 'saving must call the admin API');
 const trivagoChange = saveCall.body.changes.find(change => change.id === 'trivago');
 assert.deepEqual(trivagoChange, { id: 'trivago', enabled: false, isDefault: false });
 assert.equal(saveCall.body.changes.every(change => typeof change.enabled === 'boolean' && typeof change.isDefault === 'boolean'), true);
-assert.match(await page.locator('[data-channel-card="trivago"]').innerText(), /已停用/);
+assert.match(await page.locator('[data-channel-card="trivago"]').innerText(), /未启用/, 'an admin-disabled channel must read as not enabled, not as a failed/stopped service');
 
 // A real test button round-trip must refresh last test/quota metadata.
 const trialCard = page.locator('[data-channel-card="trivago"]');

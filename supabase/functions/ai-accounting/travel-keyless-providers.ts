@@ -12,6 +12,7 @@ import {
   elapsed,
   extractMcpJson,
   failureResult,
+  bestHotelNameMatchScore,
   hotelNameMatchScore,
   isRecord,
   needsInputResult,
@@ -25,6 +26,7 @@ import {
   toDdMmYyyy,
   clampInt,
   nightsBetween,
+  pickSupplierHotelName,
 } from './travel-adapter-common.ts';
 import type {
   ActivityOffer,
@@ -53,6 +55,8 @@ function clientFor(url: string, fetchImpl?: typeof fetch, timeoutMs = 25000): Mc
 
 export type HotelSearchInput = {
   hotelName: string;
+  /** Verified English/alias names from the user's hotel profile, used for matching. */
+  hotelNameAliases?: string[];
   city?: string;
   country?: string;
   checkIn: string;
@@ -148,6 +152,7 @@ export async function queryTrivagoHotel(
   const nights = nightsBetween(input.checkIn, input.checkOut)!;
   try {
     const client = clientFor(TRIVAGO_URL, options.fetchImpl, options.timeoutMs ?? 25000);
+    const supplierHotelName = pickSupplierHotelName(input.hotelName, input.hotelNameAliases);
     const rooms = Math.trunc(Number(input.rooms) || 1);
     const adultsPerRoom = Math.trunc(Number(input.adults) || 2);
     if (rooms < 1 || rooms > 6) return needsInputResult('trivago', startedAt, 'Trivago 仅支持 1-6 间房，请调整间数后重试。');
@@ -155,9 +160,9 @@ export async function queryTrivagoHotel(
     const totalAdults = adultsPerRoom * rooms;
     if (totalAdults > 16) return needsInputResult('trivago', startedAt, 'Trivago 一次查询最多支持 16 位成人（间数 × 每间成人），未减少人数或继续查询。');
     const args: Record<string, unknown> = {
-      query: input.city && !input.hotelName.toLowerCase().includes(input.city.toLowerCase())
-        ? `${input.hotelName}, ${input.city}`
-        : input.hotelName,
+      query: input.city && !supplierHotelName.toLowerCase().includes(input.city.toLowerCase())
+        ? `${supplierHotelName}, ${input.city}`
+        : supplierHotelName,
       arrival: input.checkIn,
       departure: input.checkOut,
       adults: totalAdults,
@@ -196,7 +201,7 @@ export async function queryTrivagoHotel(
     let selected: { item: Record<string, unknown>; score: number } | null = null;
     for (const accommodation of accommodations) {
       const name = asString(accommodation.accommodation_name) || '';
-      const score = hotelNameMatchScore(input.hotelName, name);
+      const score = bestHotelNameMatchScore(input.hotelName, name, input.hotelNameAliases);
       if (score > 0 && (!selected || score > selected.score)) selected = { item: accommodation, score };
     }
     // Do not accept an unrelated single result. A single hit from a typo or
@@ -281,7 +286,7 @@ export async function querySkiplaggedHotel(
     if (!results.length) return notFoundResult('skiplagged', startedAt, 'Skiplagged 未返回该城市的酒店结果');
     let selected: { item: Record<string, unknown>; score: number } | null = null;
     for (const result of results) {
-      const score = hotelNameMatchScore(input.hotelName, asString(result.name) || '');
+      const score = bestHotelNameMatchScore(input.hotelName, asString(result.name) || '', input.hotelNameAliases);
       if (score > 0 && (!selected || score > selected.score)) selected = { item: result, score };
     }
     if (!selected) {

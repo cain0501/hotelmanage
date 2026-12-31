@@ -166,6 +166,74 @@ export function sabreCodesForProfile(profile: ConfirmedHotelProfile | undefined)
   return parseSabreCode(profile?.sabreCode);
 }
 
+function firstNonEmpty(values: Array<string | undefined>): string | undefined {
+  return values.map(value => String(value || '').trim()).find(Boolean) || undefined;
+}
+
+function uniqueField(values: Array<string | undefined>): string | undefined {
+  const unique = Array.from(new Set(values.map(value => String(value || '').trim()).filter(Boolean)));
+  return unique.length === 1 ? unique[0] : undefined;
+}
+
+function latestDate(values: Array<string | undefined>): string | undefined {
+  return values.map(value => String(value || '').trim()).filter(Boolean).sort().at(-1);
+}
+
+/**
+ * hotel_profiles is keyed by (user_id, match_key), so the same physical hotel
+ * can appear once per saved alias (for example "广州瑰丽" and "广州瑰丽酒店").
+ * Collapse those equivalent rows; never merge two different hotels or cities.
+ */
+function profileIdentityKey(profile: ConfirmedHotelProfile): string {
+  const providerId = String(profile.providerId || '').trim();
+  if (providerId) return `provider:${providerId}`;
+  const city = String(profile.city || '').trim().toLowerCase();
+  const name = String(profile.hotelNameEn || profile.hotelName || '').normalize('NFKC').toLowerCase();
+  return `${city}|${name}`;
+}
+
+function mergedEligibility(
+  profiles: ConfirmedHotelProfile[],
+  field: 'pointsEligibility' | 'perksEligibility',
+): 'confirmed' | 'not_applicable' | 'unknown' {
+  const values = profiles.map(profile => profile[field] || 'unknown');
+  // Alias rows describe one hotel. A confirmed value on any alias row is the
+  // hotel-level verification; unknown rows are simply unfilled duplicates.
+  if (values.includes('confirmed')) return 'confirmed';
+  if (values.includes('not_applicable')) return 'not_applicable';
+  return 'unknown';
+}
+
+function mergeConfirmedHotelProfiles(profiles: ConfirmedHotelProfile[]): ConfirmedHotelProfile {
+  const first = profiles[0];
+  const pointsEligibility = mergedEligibility(profiles, 'pointsEligibility');
+  const perksEligibility = mergedEligibility(profiles, 'perksEligibility');
+  const verifiedAt = latestDate(profiles.flatMap(profile => {
+    const pointsConfirmed = pointsEligibility === 'confirmed' && profile.pointsEligibility === 'confirmed';
+    const perksConfirmed = perksEligibility === 'confirmed' && profile.perksEligibility === 'confirmed';
+    return pointsConfirmed || perksConfirmed ? [profile.eligibilityVerifiedAt] : [];
+  })) || uniqueField(profiles.map(profile => profile.eligibilityVerifiedAt));
+  return {
+    city: firstNonEmpty(profiles.map(profile => profile.city)),
+    hotelName: firstNonEmpty(profiles.map(profile => profile.hotelName)) || first.hotelName,
+    hotelNameEn: firstNonEmpty(profiles.map(profile => profile.hotelNameEn)),
+    // provider_id comes from the hotel catalogue (RollingGo); it identifies
+    // the hotel for this duplicate check only and is never reused as another
+    // supplier's own hotel id.
+    providerId: uniqueField(profiles.map(profile => profile.providerId)),
+    aliases: Array.from(new Set(profiles.flatMap(profile => profile.aliases || []).filter(Boolean))),
+    chainCode: uniqueField(profiles.map(profile => profile.chainCode)),
+    hotelCode: uniqueField(profiles.map(profile => profile.hotelCode)),
+    sabreCode: uniqueField(profiles.map(profile => profile.sabreCode)),
+    directrateHotelCode: uniqueField(profiles.map(profile => profile.directrateHotelCode)),
+    loyaltyProgram: uniqueField(profiles.map(profile => profile.loyaltyProgram)),
+    pointsEligibility,
+    perksEligibility,
+    eligibilityVerifiedAt: verifiedAt,
+    profileVerifiedAt: latestDate(profiles.map(profile => profile.profileVerifiedAt)),
+  };
+}
+
 export function findConfirmedHotelProfile(
   input: Pick<HotelComparisonRequest, 'hotelName' | 'city'>,
   profiles: ConfirmedHotelProfile[] | undefined,
@@ -175,13 +243,23 @@ export function findConfirmedHotelProfile(
     const names = [profile.hotelName, profile.hotelNameEn, ...(profile.aliases || [])].filter(Boolean) as string[];
     const nameMatched = names.some(name => hotelNameMatchScore(input.hotelName, name) >= 0.9);
     if (!nameMatched) return false;
-    if (input.city && profile.city) return cityNamesCompatible(input.city, profile.city);
-    return true;
+    if (!input.city || !profile.city) return true;
+    if (cityNamesCompatible(input.city, profile.city)) return true;
+    // The supplier/tool may use an English city ("Guangzhou") while the
+    // saved profile stores the Chinese city ("广州"). The verified profile
+    // name itself ("Rosewood Guangzhou") carries the city when it matches the
+    // English query city; this is not a fuzzy match across other cities.
+    const queryCity = String(input.city).normalize('NFKC').toLowerCase().replace(/[\s,，]+/g, '');
+    return Boolean(queryCity) && names.some(name =>
+      name.normalize('NFKC').toLowerCase().replace(/[\s,，]+/g, '').includes(queryCity)
+    );
   });
-  if (matches.length === 1) return matches[0];
-  // Same-name different-city profiles must never be merged silently. If the
-  // query has no city and several matching rows exist, leave the identity
-  // unresolved so callers can ask for a hotel choice.
+  if (!matches.length) return undefined;
+  const identities = new Set(matches.map(profileIdentityKey));
+  if (identities.size === 1) return mergeConfirmedHotelProfiles(matches);
+  // Same-name different-city (or different-provider) hotels must never be
+  // merged silently. When the identity stays unresolved, callers must ask
+  // for a hotel choice rather than guessing.
   return undefined;
 }
 
@@ -1582,6 +1660,12 @@ async function runHotelAdapter(
   const now = context.now;
   const rooms = Math.trunc(input.rooms || 1);
   const adults = Math.trunc(input.adults || 2);
+  const hotelNameAliases = context.hotelProfile
+    ? Array.from(new Set([
+        context.hotelProfile.hotelNameEn,
+        ...(context.hotelProfile.aliases || []),
+      ].map(name => String(name || '').trim()).filter(name => name && name !== input.hotelName)))
+    : [];
   switch (view.id) {
     case 'rollinggo':
       return queryRollingGoHotel(input, {
@@ -1595,6 +1679,7 @@ async function runHotelAdapter(
     case 'trivago':
       return queryTrivagoHotel({
         hotelName: input.hotelName,
+        hotelNameAliases,
         city: input.city,
         country: input.country,
         checkIn: input.checkIn,
@@ -1608,6 +1693,7 @@ async function runHotelAdapter(
     case 'skiplagged':
       return querySkiplaggedHotel({
         hotelName: input.hotelName,
+        hotelNameAliases,
         city: input.city,
         country: input.country,
         checkIn: input.checkIn,
@@ -1620,9 +1706,9 @@ async function runHotelAdapter(
       }, { fetchImpl });
     case 'liteapi':
       {
-        const confirmed = context.hotelProfile;
       return queryLiteApiHotel({
         hotelName: input.hotelName,
+        hotelNameAliases,
         city: input.city,
         country: input.country,
         checkIn: input.checkIn,
@@ -1632,7 +1718,6 @@ async function runHotelAdapter(
         children: input.children,
         childAges: input.childAges,
         currency: input.currency,
-        ...(confirmed?.providerId ? { providerHotelId: confirmed.providerId } : {}),
       } satisfies LiteApiHotelInput, {
         apiKey: String(env('LITEAPI_API_KEY') || '').trim(),
         fetchImpl,
@@ -1706,6 +1791,7 @@ async function runHotelAdapter(
       }
       return queryFlyBestHotel({
         hotelName: input.hotelName,
+        hotelNameAliases,
         city: input.city,
         checkIn: input.checkIn,
         checkOut: input.checkOut,

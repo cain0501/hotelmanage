@@ -24,6 +24,7 @@ import {
   okResult,
   parseJsonText,
   parseLocalizedAmount,
+  pickSupplierHotelName,
   safeHttpUrl,
 } from './travel-adapter-common.ts';
 import type { AdapterResult, TravelOffer } from './travel-adapter-common.ts';
@@ -37,6 +38,8 @@ const CTRIP_WENDAO_URL = 'https://wendao-skill-prod.ctrip.com/skill/query';
 
 export type LiteApiHotelInput = {
   hotelName: string;
+  /** Verified English/alias names from the user's hotel profile. */
+  hotelNameAliases?: string[];
   city?: string;
   country?: string;
   checkIn: string;
@@ -79,6 +82,8 @@ export type CtripWendaoInput = {
 
 export type FlyBestHotelInput = {
   hotelName: string;
+  /** Verified English/alias names from the user's hotel profile. */
+  hotelNameAliases?: string[];
   city?: string;
   checkIn: string;
   checkOut: string;
@@ -552,6 +557,7 @@ export async function queryLiteApiHotel(
   if (childCount > 0 && childAges.length !== childCount) return needsInputResult('liteapi', startedAt, '儿童人数必须与儿童年龄数量一致，未减少人数或继续查询。');
   const rooms = requestedRooms;
   const adults = requestedAdults;
+  const supplierHotelName = pickSupplierHotelName(input.hotelName, input.hotelNameAliases);
   const occupancies = Array.from({ length: rooms }, (_, index) => ({
     adults,
     ...(index === 0 && childAges.length ? { children: childAges } : {}),
@@ -559,7 +565,7 @@ export async function queryLiteApiHotel(
   try {
     const client = compactMcp(LITEAPI_URL, { 'X-API-Key': options.apiKey }, options.fetchImpl, options.timeoutMs ?? 40000);
     const args: Record<string, unknown> = {
-      hotelName: input.hotelName,
+      hotelName: supplierHotelName,
       ...(input.city ? { cityName: input.city } : {}),
       ...(input.country ? { countryCode: String(input.country).toUpperCase().slice(0, 2) } : {}),
       checkin: input.checkIn,
@@ -599,6 +605,7 @@ export async function queryLiteApiHotel(
       idOf: hotelIdOf,
       confirmedProviderId: input.providerHotelId,
       minimumScore: 0.9,
+      alternateQueries: [supplierHotelName, ...(input.hotelNameAliases || [])],
     });
     if (identity.status === 'ambiguous') {
       return needsInputResult('liteapi', startedAt, 'LiteAPI 返回多家相近酒店，无法确认具体酒店；需人工确认酒店身份后再查询，未返回价格。');
@@ -1165,7 +1172,11 @@ export async function queryFlyBestHotel(
         ...(input.city ? { city: input.city } : {}),
       };
     } else {
-      const identity = await findMyTourHotel({ hotelName: input.hotelName, city: input.city, limit: 5 }, { fetchImpl: options.fetchImpl, timeoutMs: 20000 });
+      const identity = await findMyTourHotel({
+        hotelName: pickSupplierHotelName(input.hotelName, input.hotelNameAliases),
+        city: input.city,
+        limit: 5,
+      }, { fetchImpl: options.fetchImpl, timeoutMs: 20000 });
       if (identity.status === 'error') {
         return failureResult('flybest', startedAt, '通过酒店身份辅助渠道解析代码失败，请稍后再试。');
       }

@@ -331,6 +331,34 @@ export function hotelNameMatchScore(query: string, candidate: string): number {
   return 0;
 }
 
+/** All distinct non-empty names for a hotel: the user's query plus profile aliases. */
+export function hotelNameCandidates(primary: string, aliases: string[] = []): string[] {
+  const candidates: string[] = [];
+  for (const raw of [primary, ...(Array.isArray(aliases) ? aliases : [])]) {
+    const value = String(raw || '').trim();
+    if (value && !candidates.includes(value)) candidates.push(value);
+  }
+  return candidates;
+}
+
+/** Best match score across the query and any verified profile aliases. */
+export function bestHotelNameMatchScore(primary: string, candidate: string, aliases: string[] = []): number {
+  return hotelNameCandidates(primary, aliases)
+    .reduce((best, name) => Math.max(best, hotelNameMatchScore(name, candidate)), 0);
+}
+
+/**
+ * International suppliers index Latin-script hotel names. When the user query
+ * is Chinese and the hotel profile carries an English/alias name, query with
+ * the alias while keeping the original name for identity checks and display.
+ */
+export function pickSupplierHotelName(primary: string, aliases: string[] = []): string {
+  if (!/[\u3400-\u9fff]/.test(primary)) return primary;
+  return hotelNameCandidates(primary, aliases).find(name =>
+    /\p{Script=Latin}/u.test(name) && !/[\u3400-\u9fff]/.test(name)
+  ) || primary;
+}
+
 export function cityNamesCompatible(queryCity: string | undefined, candidateCity: string | undefined): boolean {
   const q = asString(queryCity)?.normalize('NFKC').toLowerCase().replace(/[\s,，]+/g, '') || '';
   const c = asString(candidateCity)?.normalize('NFKC').toLowerCase().replace(/[\s,，]+/g, '') || '';
@@ -358,6 +386,8 @@ export function decideHotelMatch<T>(
     idOf?: (item: T) => string | undefined;
     confirmedProviderId?: string;
     minimumScore?: number;
+    /** Extra names (for example the English profile name) accepted as the same hotel. */
+    alternateQueries?: string[];
   },
 ): HotelMatchDecision<T> {
   if (!Array.isArray(items) || !items.length) return { status: 'none' };
@@ -375,7 +405,7 @@ export function decideHotelMatch<T>(
   const scored: Array<{ item: T; score: number; cityVerified: boolean }> = [];
   for (const item of items) {
     const name = options.nameOf(item) || '';
-    const score = hotelNameMatchScore(query, name);
+    const score = bestHotelNameMatchScore(query, name, options.alternateQueries);
     if (score < minimum) continue;
     const candidateCity = options.cityOf ? options.cityOf(item) : undefined;
     if (asString(options.city) && asString(candidateCity) && !cityNamesCompatible(options.city, candidateCity)) continue;

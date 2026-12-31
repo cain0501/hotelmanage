@@ -20,6 +20,7 @@
     status:'',
     statusClass:'',
     statusHtml:'',
+    lastError:'',
   };
   const CONNECTION_LABELS={
     connected:'已连接',
@@ -28,7 +29,7 @@
     missing_authorization:'未授权',
     paused:'服务暂停',
     not_implemented:'未实现',
-    disabled:'已停用',
+    disabled:'未启用',
     test_failed:'连接测试失败',
   };
   const PRICING_LABELS={
@@ -138,19 +139,28 @@
     return Boolean(draft.enabled&&draft.isDefault);
   }
   function isDirty(){
+    return dirtyCount()>0;
+  }
+  function dirtyCount(){
+    let count=0;
     for(const channel of state.channels){
       if(!channel.available)continue;
       const draft=draftFor(channel);
-      if(Boolean(draft.enabled)!==Boolean(channel.enabled)||Boolean(draft.isDefault)!==Boolean(channel.isDefault))return true;
+      if(Boolean(draft.enabled)!==Boolean(channel.enabled)||Boolean(draft.isDefault)!==Boolean(channel.isDefault))count+=1;
     }
-    return false;
+    return count;
   }
   function updateDirty(){
     const dirty=isDirty();
     const dirtyNode=byId('travelChannelDirty');
     if(dirtyNode){
-      dirtyNode.textContent=dirty?'有未保存的渠道设置，请点击“保存渠道设置”。':'设置来自服务端当前状态。';
-      dirtyNode.className=`ai-channel-dirty${dirty?' is-dirty':''}`;
+      if(state.lastError){
+        dirtyNode.textContent=state.lastError;
+        dirtyNode.className='ai-channel-dirty is-error';
+      }else{
+        dirtyNode.textContent=dirty?`有 ${dirtyCount()} 个渠道设置未保存，请点右侧“保存渠道设置”后才会生效。`:'设置来自服务端当前状态。';
+        dirtyNode.className=`ai-channel-dirty${dirty?' is-dirty':''}`;
+      }
     }
     const button=byId('saveTravelChannels');
     if(button)button.disabled=!state.schemaReady||state.saving||!dirty||!adminNow();
@@ -289,7 +299,7 @@
     const stateGrid=`<dl class="ai-channel-detail-grid ai-channel-state-grid">
       <div><dt>已配置</dt><dd class="${channel.available?'ok':''}">${channel.available?'已配置':'未配置'}</dd></div>
       <div><dt>测试结果</dt><dd class="${esc(test.className)}">${esc(testLabel)}</dd></div>
-      <div><dt>启用</dt><dd class="${enabled?'ok':''}">${enabled?'已启用':'已停用'}</dd></div>
+      <div><dt>启用</dt><dd class="${enabled?'ok':''}">${enabled?'已启用':'未启用'}</dd></div>
       <div><dt>默认参与</dt><dd class="${isDefault?'ok':''}">${isDefault?'默认参与':'不默认参与'}</dd></div>
     </dl>`;
     return `<article class="ai-channel-card" data-channel-card="${esc(channel.id)}" data-connection="${esc(connection)}">
@@ -302,11 +312,11 @@
       ${metaTable}
       ${notes}
       <div class="ai-channel-controls">
-        <label class="ai-channel-switch ${canToggle?'':'is-disabled'}" title="${canToggle?'启用后参与查询':'当前未满足启用条件'}">
+        <label class="ai-channel-switch ${canToggle?'':'is-disabled'}" title="${canToggle?'允许该渠道被查询；普通查价自动加入还需打开“默认参与比价”':'当前未满足启用条件'}">
           <input type="checkbox" data-channel-enabled="${esc(channel.id)}" ${enabled?'checked':''} ${canToggle?'':'disabled'} aria-label="启用 ${esc(channel.serviceName||channel.label)}" />
           <span class="track"></span><span>启用</span>
         </label>
-        <label class="ai-channel-switch ${defaultDisabled?'is-disabled':''}" title="${channel.isHelper?'仅作酒店身份解析，不参与价格比较':defaultDisabled?'先启用渠道':'设为默认参与比价'}">
+        <label class="ai-channel-switch ${defaultDisabled?'is-disabled':''}" title="${channel.isHelper?'仅作酒店身份解析，不参与价格比较':defaultDisabled?'先打开“启用”':'普通查价自动加入该渠道'}">
           <input type="checkbox" data-channel-default="${esc(channel.id)}" ${isDefault?'checked':''} ${defaultDisabled?'disabled':''} aria-label="默认参与比价 ${esc(channel.serviceName||channel.label)}" />
           <span class="track"></span><span>${channel.isHelper?'仅辅助解析':'默认参与比价'}</span>
         </label>
@@ -399,7 +409,7 @@
       enabled:effectiveEnabled(channel),
       isDefault:channel.isHelper?false:effectiveDefault(channel),
     }));
-    state.saving=true;updateDirty();
+    state.saving=true;state.lastError='';updateDirty();
     setStatus('正在保存渠道设置…');
     const userId=currentUser?.id||'',epoch=typeof sessionEpoch==='number'?sessionEpoch:0;
     try{
@@ -407,10 +417,12 @@
       if(!sessionStillValid(userId,epoch)||!adminNow())return;
       state.drafts.clear();
       applyServerData(data,{resetDrafts:true});
+      state.lastError='';
       setStatus('渠道设置已保存，立即用于后续 AI 查询。','success');
     }catch(error){
       if(!sessionStillValid(userId,epoch)||!adminNow())return;
-      setStatus(error instanceof Error?error.message:'保存渠道设置失败','error');
+      state.lastError=error instanceof Error?error.message:'保存渠道设置失败';
+      setStatus(state.lastError,'error');
     }finally{
       state.saving=false;updateDirty();
     }
@@ -608,6 +620,7 @@
       const channel=channelById(enabledInput.dataset.channelEnabled);if(!channel||!channel.available)return;
       const current=draftFor(channel);
       const enabled=Boolean(enabledInput.checked);
+      state.lastError='';
       state.drafts.set(channel.id,{enabled,isDefault:enabled?Boolean(current.isDefault):false});
       clearDraftsFor(channel);render();return;
     }
@@ -615,6 +628,7 @@
     if(defaultInput){
       const channel=channelById(defaultInput.dataset.channelDefault);if(!channel||channel.isHelper)return;
       const current=draftFor(channel);
+      state.lastError='';
       state.drafts.set(channel.id,{enabled:Boolean(current.enabled),isDefault:Boolean(defaultInput.checked)});
       clearDraftsFor(channel);updateDirty();return;
     }
