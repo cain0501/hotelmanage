@@ -220,11 +220,11 @@
 | `offers[].bed_class` | 两者安全值 | `two_bedroom`、`king`、`twin`、`double`、`single`、`unknown`；由房型/床型文字保守判断 |
 | `offers[].breakfast_count` | 两者安全值 | `0`、`1`、`2`、`4`、`null`；未知绝不填 0 |
 | `offers[].cancellation_class` | 两者安全值 | `non_refundable`、`free_cancel`、`conditional`、`unknown` |
-| `offers[].commission_estimate_percent` | 内部 | FlyBest 预计比例，固定 8 |
+| `offers[].commission_estimate_percent` | 内部 | FlyBest 预计比例：担保/未全款 8，原文明确全款/预订时付清 9（2027-01-01 按负责人指示更新） |
 | `offers[].commission_pretax_total` | 内部 | 已验证的全程税前基础房费；缺失不填 |
-| `offers[].commission_estimate` | 内部 | 税前基数 × 8% 的预估金额；仅在基数可用时出现 |
+| `offers[].commission_estimate` | 内部 | 税前基数 × 对应比例（8% 或 9%）的预估金额；仅在基数可用时出现 |
 | `offers[].commission_estimate_currency` | 内部 | 预估币种，与原币种一致，不做汇率换算 |
-| `offers[].commission_estimate_note` | 内部 | 给人看的预估说明；基数缺失时明确“按税前房费 × 8% 预估，待核税前房费” |
+| `offers[].commission_estimate_note` | 内部 | 给人看的预估说明；基数缺失时明确“按税前房费 × 8%/9% 预估，待核税前房费” |
 | `offers[].points_value_per_10k` | 内部 | 每万分价值（同条件现金总价 − 补款 − 额外费用）÷ 全程积分 × 10,000；无法计算时不填 |
 | `offers[].points_value_currency` | 内部 | 估值币种 |
 | `offers[].points_benchmark_per_10k` | 内部 | 参考基准：万豪 400、IHG 330、凯悦 1,000（可调整，集中管理） |
@@ -256,7 +256,7 @@
 - `match_summary` 的计数来自供应商本次返回；`total_offers` 不是酒店真实总房型数，`truncated:false` 也不能推断“酒店没有更多方案”。
 - `upstream_truncated: true` 仅表示供应商自己声明还截断了行；没有该字段不代表供应商一定返回了全部方案（例如供应商不提供截断标志）。
 - 缺少现金对照、全程积分或补款/额外费用时，不计算积分每万分价值，不用 0 代替。
-- FlyBest 只有含税总价时，`commission_estimate_percent` 仍可为 8，但不能出现 `commission_estimate`；不得用含税总价 × 8%。
+- FlyBest 没有可拆分税前基数（日本 ÷1.265 或税费/服务费构成）时，只保留 `commission_estimate_percent`（8 或 9）与待核提示，不出现 `commission_estimate`；不得直接用含税总价乘百分比。可拆分时按该基数与对应比例估算，并标明“估算”。
 - 状态行无结果时 `offers: []`；`not_found` 不等于售罄或无房。
 
 ### 3.2 稳定标识
@@ -363,5 +363,6 @@
 3. 酒店资料库新字段（集团、积分计划、权益/积分资格、Sabre/酒店代码、核验时间）默认 `unknown`/空；`confirmed` 必须同时有 `eligibility_verified_at`。这些字段会触发付费查询，因此只能由服务端管理员能力（service role/后台 SQL）写入；账号主人通过 REST 更新普通资料字段可以，但不能改写资格、核验时间或供应商代码（数据库触发器和 CHECK 约束会拒绝）。后续酒店资料库编辑 UI 必须走管理员服务端接口，不能直接由浏览器写入这些字段。默认查询不会盲查积分/权益接口。
 4. 任何字段改名先同步，再同时更新样例与测试。
 5. 酒店资料别名行与跨语言匹配（2027-01-01 服务端补充，字段不变）：`hotel_profiles` 按 `(user_id, match_key)` 保存，同一家酒店可能因保存了不同别名而出现多行。服务端会把同一 `provider_id`（无编号时按城市 + 英文名/中文名）的匹配行合并成一份资料，任一别名行已确认的权益/积分资格视为酒店级确认；不同编号或不同城市的同名酒店仍拒绝合并。查询城市为英文而资料城市为中文时，可用已验证的英文酒店名确认城市，无关城市仍拒绝。对返回英文名的境外供应商，服务端会用资料里的英文名/别名请求并匹配（Trivago、Skiplagged、LiteAPI、FlyBest 的 MyTour 解析），同时保留中文原名匹配。`hotel_profiles.provider_id` 是酒店资料库（RollingGo 目录）的编号，不会作为 LiteAPI 等其他供应商自己的酒店 ID 复用。
-6. 2027-01-01 第三轮“目标优先”调整（协议字段向后兼容）：`compare_travel_hotels` 新增可选 `hotel_name_en`，模型能确定酒店英文名时传入；内部查询不再要求预存权益/积分资格或 Directrate 酒店代码：只要渠道启用/可用且设为默认参与，FlyBest 可由内部查询直接调用，Directrate 在集团明确时由服务端通过其 `hotels` 工具自动解析酒店代码（会消耗 credits），FlyBest 在 MyTour 无覆盖时回退到自己的 `sabre_hotel_search`。客户视图仍保留 FlyBest 权益资格确认、Directrate 完全不调用/隐藏。内部选路 `channel_label` 仍是通用标签；管理员内部展示应使用真实渠道名（道旅 RollingGo、Trivago、Skiplagged、LiteAPI / Nuitée、FlyBest、Directrate、携程问道），普通用户及客户报价才使用对客名称（奢隐、海外公开价、海外优惠价、高端权益价、公开住宿价渠道二、携程问道；Directrate 隐藏）。FlyBest 文本摘要中的“含双早/含双人早餐”及英文 “breakfast for up to two” 等写法会解析为结构化早餐数 2 参与筛选；未返回早餐/床型等信息的渠道在对应筛选条件下不展示，并给出筛选说明。
+6. 2027-01-01 第三轮“目标优先”调整（协议字段向后兼容）：`compare_travel_hotels` 新增可选 `hotel_name_en`，模型能确定酒店英文名时传入；内部查询不再要求预存权益/积分资格或 Directrate 酒店代码：只要渠道启用/可用且设为默认参与，FlyBest 可由内部查询直接调用，Directrate 在集团明确时由服务端通过其 `hotels` 工具自动解析酒店代码（会消耗 credits）。**FlyBest 不再使用城市搜索 `sabre_hotel_search`**；它由服务端通过 SVAMI/MyTour `find_hotel` 查 Sabre 连锁/酒店代码后再直达 `sabre_hotel_rates_coded`（详见第 8 条）。客户视图仍保留 FlyBest 权益资格确认、Directrate 完全不调用/隐藏。内部选路 `channel_label` 仍是通用标签；管理员内部展示应使用真实渠道名（道旅 RollingGo、Trivago、Skiplagged、LiteAPI / Nuitée、FlyBest、Directrate、携程问道），普通用户及客户报价才使用对客名称（奢隐、海外公开价、海外优惠价、高端权益价、公开住宿价渠道二、携程问道；Directrate 隐藏）。FlyBest 文本摘要中的“含双早/含双人早餐”及英文 “breakfast for up to two” 等写法会解析为结构化早餐数 2 参与筛选；未返回早餐/床型等信息的渠道在对应筛选条件下不展示，并给出筛选说明。
 7. 模型上下文隔离（2027-01-01，字段不变）：内部查询结果除供应商安全字段外，模型可见版本还会删除 `customer_quotes`（对客加价报价仅供前端员工预览/复制/导出和客户报价使用）；内部 AI 摘要只引用内部 `rows`，避免混用 +7% 对客价。前端 SSE/卡片仍收到原始 `customer_quotes`，普通用户及客户视图只能拿到对客脱敏数据。
+8. 2027-01-01 MUSE FlyBest 流程（协议字段向后兼容，新增内部字段）：SVAMI/MyTour `find_hotel` 的 `q` 填酒店名，读取 `gds.sabre`（如 `RW 324222`）拆 `chain_code` / `hotel_code`；每个名称重试、尝试英文名/别名/中文原名/加城市名，阈值 0.9，整体 30 秒上限；查不到不猜代码。FlyBest `sabre_hotel_rates_coded` 传代码、日期、人数、`with_perks: true`、`perks_top_n: 10`（供应商上限）、`negotiated_only: false`、`max_rows: 400`、`currency: CNY`。文本方案逐条解析为 `TravelOffer`：计划名含 Virtuoso/STARS/Privé/PenClub/Destined/Elite 或 `NEGOTIATED partner rate` 为 `price_kind=perks`；`public rate` 为 `cash` + `price_basis=public_price`；会员专属/不可预订行不输出；只有公开价时模型须写“无权益价/仅公开价”，客户视图 FlyBest 只接收权益价。内部 `TravelOffer` 新增可选 `flyBestEstimateRate`（8 或 9）：担保默认 8%，原文 `charge_at_booking` 等于总价（全款/预订时付清）为 9%；供应商返回的佣金字段不引用。税前基数日本按含税总价 ÷ 1.265；其他地区按 `tax breakdown` 税费加已包含服务费拆分；缺基数只输出百分比与待核提示，不输出金额。外币保留原币，使用 FlyBest 返回的 `≈ CNY`（Sabre 换算估算）标注人民币估算，未返回则不猜汇率。`rate_plan_name`、`bed_type`、`meal_plan`、`breakfast_count`、`cancel_policy`、`cancel_deadline`、`perks` 均按方案输出；解析失败/无 `[N]` 块时仍走 `reference_text` 兜底。

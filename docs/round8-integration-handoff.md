@@ -3,7 +3,7 @@
 更新时间：2027-01-01（Asia/Shanghai）。
 
 > **给 GPT/Codex 的提示**
-> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的状态。经负责人授权，本分支已推送并合入 `main`，用于更新 GitHub Pages 前端网站；2027-01-01 已部署线上 `ai-accounting` **v65** 与 `admin-travel-channels` **v9**、应用增量迁移。负责人随后明确“付费和额度不是阻塞项，实现目标优先”，因此内部查询不再要求预存酒店资料/资格/积分代码：FlyBest、LiteAPI、Directrate 已启用并设为默认参与，Directrate 自动解析酒店代码，FlyBest 在 MyTour 缺少覆盖时回退到自己的 `sabre_hotel_search`，管理员内部看真实渠道名（详见第 8、9、10 节）。客户视图仍保留 FlyBest 权益资格确认与 Directrate 完全隐藏。**根本的“模型多轮直接调度各渠道 MCP”仍未实现，见第 10.2 节末段。**
+> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的状态。经负责人授权，本分支已推送并合入 `main`，用于更新 GitHub Pages 前端网站；2027-01-01 已部署线上 `ai-accounting` **v70** 与 `admin-travel-channels` **v10**、应用增量迁移。负责人随后明确“付费和额度不是阻塞项，实现目标优先”，因此内部查询不再要求预存酒店资料/资格/积分代码：FlyBest、LiteAPI、Directrate 已启用并设为默认参与，Directrate 自动解析酒店代码。FlyBest 查价现在按负责人提供的 MUSE 流程实现：SVAMI/MyTour `find_hotel` 查 Sabre 代码（重试、中英文/加城市名变体）→ FlyBest 直达 `sabre_hotel_rates_coded` → 逐条解析权益价/公开价、餐食、取消、税费、佣金；不再使用城市搜索 `sabre_hotel_search`（详见第 10.4 节）。客户视图仍保留 FlyBest 权益资格确认与 Directrate 完全隐藏。**根本的“模型多轮直接调度各渠道 MCP”仍未实现，见第 10.2 节末段。**
 > 工作目录为 `E:\hotelmanage-ui`；`round8-integration` 已合入 `main`，原 `round8-ui` 与 `round8-pricing` 分支保留不动。
 
 ## 1. 集成分支与提交
@@ -12,7 +12,7 @@
 - 合入：`round8-pricing@c662ed4`（含后端实现、分身自审修复 `e07b9e5` 和服务端交接文档）。
 - 合并提交：`6c9123f` `merge: combine round8 backend and UI for integration`（无冲突）。
 - 本集成交接文档与后续协议适配的提交：`fix: integrate round8 UI with updated backend contract`（在 `round8-integration` 上）。
-- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**2027-01-01 已部署线上 `ai-accounting` v65、`admin-travel-channels` v9 并应用增量迁移；11 条既有酒店资料保留，除广州瑰丽权益资格改为 `confirmed` 外其余资格仍为 `unknown`；FlyBest/LiteAPI/Directrate 已启用并设为默认参与，其余渠道行和授权未批量改动。内部查询的资格/代码/资料门槛已按负责人要求移除（详见第 10 节）。当前 `main` 最新提交为 `a47f9fb`，Pages 已发布该版本（站点 `Last-Modified` 2026-12-31 17:38:47 UTC）。**
+- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**2027-01-01 已部署线上 `ai-accounting` v70、`admin-travel-channels` v10 并应用增量迁移；11 条既有酒店资料保留，除广州瑰丽权益资格改为 `confirmed` 外其余资格仍为 `unknown`；FlyBest/LiteAPI/Directrate 已启用并设为默认参与，其余渠道行和授权未批量改动。内部查询的资格/代码/资料门槛已按负责人要求移除（详见第 10 节）。当前 `main` 最新提交为 `c3cb46e`，Pages 已发布最新前端（站点 `app.js` 的 `Last-Modified` 为 2026-12-31 17:58:09 UTC，包含方案名显示和 SVAMI/MyTour 渠道名映射）。**
 - `round8-integration` 基于 `round8-ui`，因此包含完整 UI 改动与所有服务端改动；两个原分支没有删除或改写。
 
 ## 2. 合并后补充的后端契约适配
@@ -182,13 +182,19 @@ $env:ROUND8_BRANCH = 'round8-integration'
 - `78d939d` `fix: resolve FlyBest codes via its search and reject loose Skiplagged matches`：FlyBest 在 MyTour 缺覆盖时回退到 FlyBest 自带 `sabre_hotel_search`（解析其文本行中的 Sabre 酒店/连锁码）；Trivago/Skiplagged 名称匹配阈值收紧到 0.9，避免把“中国大酒店”等相似名误认为目标酒店。
 - `63064f6` `fix: reject Skiplagged near-matches and parse English double-breakfast text`：补交 `travel-keyless-providers.ts` 的 Skiplagged 0.9 阈值（`78d939d` 当时漏提交该文件）；早餐识别新增英文 “breakfast for up to two / two breakfasts” 等写法（FlyBest 原始摘要为 “INCLUDES BREAKFAST FOR UP TO TWO REGISTERED GUESTS”）。
 - `a47f9fb` `fix: keep marked-up customer quotes out of internal AI summaries`：`travel-public.ts` 的 `travelToolResultForModel` 删除 `customer_quotes`，模型不再同时看到内部 rows 与对客加价报价；前端仍收到原始 `customer_quotes` 供员工预览客户报价；`app.js` 内部摘要补充真实渠道名映射（如 “奢隐参考价→道旅 RollingGo 参考价、海外公开价渠道→Trivago、权益价渠道→FlyBest、另一公开价渠道→Skiplagged”）。
+- `b5a642e` `feat: follow MUSE FlyBest flow via SVAMI and parse rate plans`：按负责人提供的 MUSE 流程重写 FlyBest：SVAMI/MyTour `find_hotel` 查号并重试/切换名称形式，移除 FlyBest 城市搜索 `sabre_hotel_search`；把 `sabre_hotel_rates_coded` 的文本逐条解析成结构化方案（权益价/公开价、方案名、房型床型、餐食/双早、取消/截止时间、税费拆分、外币 CNY 估算、8%/9% 预计佣金）；前端显示内部方案名。
+- `50ab971` `fix: cap SVAMI identity retries for FlyBest lookups`：每个名称 2 次尝试、8 秒超时、整体 30 秒上限，避免 SVAMI 挂起拖死整次查询。
+- `7298347` `fix: keep FlyBest perks lookup within its ten-row limit`：实测 FlyBest `perks_top_n` 最大 10，传 50 会返回 422；改为 10。
+- `5e22fb1` `fix: reject same-city SVAMI near matches for FlyBest`：SVAMI 对“中文名+城市”会返回同城酒店列表，旧 0.85 分把“Four Seasons Hotel Guangzhou”误当作广州粤海喜来登的代码；FlyBest 查号门槛提到 0.9，四季不再被匹配。
+- `a796a85` `fix: show SVAMI/MyTour instead of internal identity label`：内部摘要/失败行把重复的“酒店身份渠道”映射为 `SVAMI/MyTour`。
+- `c3cb46e` `feat: apply 9% commission to full-prepayment FlyBest quotes`：订单草稿和文字摘要路径也按同一“全款 9%、其余 8%”规则估算佣金。
 
 ### 10.2 现在的规则
 
 - **AI 工具**：`compare_travel_hotels` 支持 `hotel_name_en`；内部提示要求能量集团时传 `directrate_chain`，即使使用者没有单独说“积分”；内部回答使用真实渠道名：道旅 RollingGo、Trivago、Skiplagged、LiteAPI / Nuitée、FlyBest、Directrate、携程问道；普通用户仍使用 MD 规定的对客名称。
 - **内部渠道门槛**：内部（管理员/有 `travel.raw_price` 的员工）默认查询不再要求 FlyBest 权益资格或 Directrate 积分资格已 pre-confirmed，也不再要求预存 Directrate 酒店代码；只要渠道已启用/可用且管理员设为默认参与，就可调用。`not_applicable` 仍跳过；FlyBest 的儿童/多间房不支持条件仍直接返回缺输入，不减少人数/间数。客户视图仍要求 FlyBest confirmed 且永不调用 Directrate。
 - **Directrate 自动代码解析**：当内部查询选中 Directrate 且模型传了集团（如 `marriott`），适配器先调用 Directrate 的 `hotels` 工具（按酒店英文名/城市），按名称相似度匹配候选的 `hotel_code`，再调用 `award`；无合适候选/多个相近候选时明确返回缺输入，不猜代码。该操作会消耗 Directrate credits（负责人已明确接受）。
-- **FlyBest 身份解析**：先用 MyTour（现在也会校验候选名称），MyTour 无目标时调用 FlyBest 自己的只读 `sabre_hotel_search`（按其文本结果行解析 `hotel_code`、名称和 `[连锁码]`），再调用 `sabre_hotel_rates_coded`；实测 MyTour 对“喜来登广州”没有覆盖，而 FlyBest 搜索能返回 `106952 Sheraton Guangzhou Hotel ... [SI]`。
+- **FlyBest 身份解析（MUSE 流程）**：先调 SVAMI/MyTour 的 `find_hotel`，`q` 填酒店名（英文名优先，如 “Park Hyatt Kyoto”），从 `gds.sabre`（如 `RW 324222`）拆 `chain_code`/`hotel_code`；断连或空结果重试，并依次尝试英文名、资料别名、中文原名和“名称, 城市”形式，整体最多约 30 秒。**不再调用 FlyBest 城市搜索 `sabre_hotel_search`**（它只返回城市前 40 家，指定酒店常被截断）。实测 SVAMI 对“广州粤海喜来登酒店”的中英文名称/加城市变体都查不到代码，因此按 MUSE 的兜底如实返回“未解析到代码/无法确认 FlyBest 权益价”，不猜代码。
 - **语言与身份**：模型提供 `hotel_name_en` 作为英文/国际名；后端合并资料别名与该名称；资料查询中文城市对英文城市/英文名用已验证名称做兼容；LiteAPI 未给国家时按产品默认市场 CN 传入 `countryCode`。
 - **早餐/筛选**：FlyBest 文字摘要中的“含双早/含双人早餐”及英文 “breakfast for up to two” 会解析为结构化早餐数 2，参与“双早”筛选；未返回早餐/床型的渠道在对应筛选条件下不展示，并显示筛选说明；页头在筛选时显示“筛选前”，并把有积分的渠道数与现金渠道数分开显示（如“4 家渠道有报价（含积分）”“共 3 家现金渠道 · 5 种房型 · 14 个方案”）。
 - **模型上下文隔离**：`travelToolResultForModel` 除供应商安全字段外还删除 `customer_quotes`；内部 AI 摘要只用内部 rows，避免再次出现“看板显示道旅 RollingGo ¥2,615 券前价、摘要却引用 +7% 对客价 ¥2,798.05”的混用。对外（普通用户/客户视图）仍只拿到对客脱敏数据，不受影响。
@@ -197,8 +203,8 @@ $env:ROUND8_BRANCH = 'round8-integration'
 
 ### 10.3 验证与生产状态
 
-- Node 全套：**71/71 通过**（最终日志 `main-goal-unit-9.log`；改动过程中的 `main-goal-unit-6/7/8.log` 亦通过）；`tsconfig.round7.json`、`tsconfig.round6.json`、Edge shim 三套 typecheck 均 exit 0；Round 8 浏览器回归通过（`main-goal-browser-round8-3.log`）；Round 7 浏览器回归通过（`main-goal-browser-round7.log`）。`public/app.js`、`round8-quote-model.js`、`round8-quote-ui.js` 语法检查 exit 0。
-- 生产函数：`ai-accounting` **v65**（2026-12-31 17:37:57 UTC），`admin-travel-channels` **v9**（2026-12-31 17:35:38 UTC）；当前 main 已推送 `a47f9fb`，Pages 已发布更新（站点 `Last-Modified` 2026-12-31 17:38:47 UTC，`app.js` 已包含新增内部渠道名映射）。
+- Node 全套：**72/72 通过**（最终日志 `muse-unit-final.log`）；`tsconfig.round7.json`、`tsconfig.round6.json` 两套 typecheck 均 exit 0；Round 8 浏览器回归通过（`muse-browser-round8-final.log`）；Round 7 浏览器回归通过（`muse-browser-round7-final.log`）。新增 `tests/round9-flybest-muse-regression.mjs`：MUSE 查号重试/变体、拒绝四季误配、权益价/公开价分类、双早/取消/床型、日本 ÷1.265、8%/9% 佣金、隐藏会员不可订行、客户视图不包装公开价。
+- 生产函数：`ai-accounting` **v70**（2026-12-31 17:57:18 UTC），`admin-travel-channels` **v10**（2026-12-31 17:50:32 UTC）；当前 main 已推送 `c3cb46e`，Pages 已发布最新前端（`app.js` 的 `Last-Modified` 2026-12-31 17:58:09 UTC，`round8-quote-ui.js` 含 `ratePlanName` 显示，`app.js` 含 `SVAMI/MyTour` 映射）。
 - 渠道开关（`travel_channel_settings`）：`flybest`、`liteapi`、`directrate` 为 `preference_configured=true, enabled=true, is_default=true`；`rollinggo/trivago/skiplagged/mytour` 仍未保存偏好，按服务端默认启用/参与；`ctrip` 未启用。
 - 酒店资料：广州瑰丽两条重复资料 `perks_eligibility=confirmed`、`eligibility_verified_at=2026-12-31 15:20:27.393931 UTC`，`points_eligibility=unknown`；其他酒店资格仍为 `unknown`，未批量修改。
 - **真实浏览器实测（Edge，负责人真实账号，北京时间 2027-01-01）**：
@@ -206,7 +212,27 @@ $env:ROUND8_BRANCH = 'round8-integration'
   - **01:33（v63，新前端）广州粤海喜来登复测**：FlyBest 经自身 `sabre_hotel_search` 回退成功，返回文本摘要（约 CNY 1,399.20，1 King/城景/入住前 1 天可取消）；Skiplagged 正确显示未匹配；Directrate 仍自动查出 **47,000 分/晚**（万豪，标准积分房，剩 1 间）；页面显示“4 家渠道有报价（含积分）：道旅 RollingGo、Trivago、FlyBest、Directrate”“共 3 家现金渠道 · 5 种房型 · 14 个方案”，折叠条“其他 4 个房型（含 Trivago、FlyBest）9 个方案”。模型自主传的 `hotel_name_en`、`directrate_chain` 与内部真实渠道名均由 `assistant_tool_calls` 与页面对照确认。
   - **01:36（v64）广州瑰丽**、2027-01-10 至 2027-01-11、1 间 2 成人：3 家渠道有报价：道旅 RollingGo、Trivago、FlyBest；Directrate 因未确认集团未查询（正确，无积分）。点击“双早”后显示 `筛选结果：1 个方案 · 1 家渠道 · 1 种房型`，出现 FlyBest“权益价摘要（未结构化）”、餐食“双早”。该次 AI 摘要曾错误引用对客加价（¥2,798.05）与对客渠道名，定位为 `customer_quotes` 泄漏给模型，随后 `a47f9fb` 修复。
   - **01:38（v65，摘要隔离后）广州瑰丽复测**：AI 摘要恢复内部价格与真实渠道名：道旅 RollingGo 参考价 **¥2,615/间夜起**（券前参考价，不含早、不可免费取消；另有约 ¥2,789 起可免费取消档）；Trivago ¥2,547 起（房型/早餐/税费口径未返回）；Skiplagged 未匹配；FlyBest 文本摘要约 ¥3,358.08 含税含费/晚（King Bedroom，含双早、WiFi、升级、可免费取消至 2027-01-09 16:00）；LiteAPI / Nuitée 为沙盒凭据；Directrate 未查询；携程问道未启用。左侧看板“3 家渠道有报价：道旅 RollingGo、Trivago、FlyBest”“共 3 家渠道 · 11 种房型 · 14 个方案”，AI 摘要与看板价格一致。
-- **已确认的限制**：生产 `LITEAPI_API_KEY` 当前为沙盒/测试凭据，日常查询不返回可用价格（页面已提示），需要生产 Key 才能显示净价；Skiplagged 只返回城市前 100 家，独立脚本对 ranking/price/value/discount 四种排序均未找到广州瑰丽或广州粤海喜来登，因此这两家它只能显示未匹配（不是代码 bug）；FlyBest 对部分酒店只返回文字摘要，价格/早餐等只能按摘要标注，不保证全部结构化；携程问道未启用。
+  - **01:52（v67）广州瑰丽**：线上首次返回 FlyBest 失败；定位为 `perks_top_n: 50` 被 FlyBest 以 422 拒绝（最大 10）。`7298347` 修复。
+  - **01:54（v68）广州瑰丽复测**：FlyBest 现在返回 18 条结构化方案（7 条顾问权益价、11 条公开价）。AI 摘要能区分 **ELITE FLEXIBLE RATE 权益价 ¥3,358.08** 与 **FLEXIBLE RATE 公开价同为 ¥3,358.08**，列出含双早、含税、2027-01-09 16:00 前免费取消、每日双人早餐/免费 WiFi/视房态升级/欢迎礼遇；更高权益价约 ¥4,057.68（Premier Room）起。看板“3 家渠道有报价：道旅 RollingGo、Trivago、FlyBest”“共 3 家渠道 · 15 种房型 · 25 个方案”；点“双早”后 `筛选结果：6 个方案 · 1 家渠道 · 6 种房型`，6 条全部是 FlyBest 权益价，King Bedroom ¥3,358.08 显示“预计佣金 ¥230.4”，与税前 2,880 × 8% 一致。
+  - **01:55（v68）广州粤海喜来登**：SVAMI 对“广州粤海喜来登酒店, Guangzhou”返回同城酒店列表，旧 0.85 分误匹配 **Four Seasons Hotel Guangzhou**，FlyBest 返回四季房价；模型正确识别“与本酒店不匹配”，但服务端不应放行。`5e22fb1` 把 FlyBest 查号门槛提高到 0.9。
+  - **01:56（v69）广州粤海喜来登复测**：SVAMI 所有变体均未匹配到目标酒店，FlyBest 如实返回“未解析到目标酒店的 Sabre 连锁/酒店代码（已重试并尝试英文名、别名与加城市名）；无法确认 FlyBest 权益价，未使用城市搜索猜测”；不再出现四季酒店。Directrate 自动查出 **47,000 分/晚**（万豪标准积分房，剩 1 间）；道旅 RollingGo ¥1,116 起、Trivago ¥1,166。看板“3 家渠道有报价（含积分）：道旅 RollingGo、Trivago、Directrate”“共 2 家现金渠道 · 7 种房型 · 13 个方案”。
+- **已确认的限制**：生产 `LITEAPI_API_KEY` 当前为沙盒/测试凭据，日常查询不返回可用价格（页面已提示），需要生产 Key 才能显示净价；Skiplagged 只返回城市前 100 家，独立脚本对 ranking/price/value/discount 四种排序均未找到广州瑰丽或广州粤海喜来登，因此这两家它只能显示未匹配（不是代码 bug）；SVAMI 对广州粤海喜来登的中英文名/加城市变体都无结果，按 MUSE 流程 FlyBest 只能如实报未找到，不再用城市搜索代替；FlyBest `perks_top_n` 最大 10，超过 10 条/计划的权益描述只对最短价前 10 条查询（解析器会把未查询的行标成“权益描述未查询”）；FlyBest 会员专属价需要会员号且 `bookable_now=false`，不作为公开/权益价展示；携程问道未启用。
+
+### 10.4 MUSE FlyBest 流程实现（2027-01-01 01:41–01:58）
+
+负责人提供了 MUSE 查 FlyBest 的四步流程。本轮按该流程重写了服务端 FlyBest 适配器，不是只改模型提示词：
+
+1. **SVAMI 查号**：`find_hotel` 的 `q` 填酒店名（英文名优先，如 `Park Hyatt Kyoto`），从返回的 `gds.sabre`（如 `EB 322373`、`RW 324222`）拆出 `chain_code` 与 `hotel_code`。SVAMI 经常断连，因此每次名称最多 2 次尝试、单次 8 秒超时、整体 30 秒上限；名称依次尝试英文名、资料别名、中文原名和“名称, 城市”。匹配门槛 0.9，并要求城市兼容。实测 SVAMI 对广州粤海喜来登的中英文名/加城市变体均无结果；对“广州粤海喜来登酒店, Guangzhou”会返回同城酒店列表，其中 `Four Seasons Hotel Guangzhou` 旧评分 0.85 会误配，已由 0.9 门槛拒绝。
+2. **FlyBest 直达查价**：不再调用 `sabre_hotel_search`。拿到 SVAMI 的代码后调用 `sabre_hotel_rates_coded`，传 `hotel_code`、`chain_code`、`hotel_name`、日期、人数、`with_perks: true`、`perks_top_n: 10`、`negotiated_only: false`、`cheapest_first: true`、`max_rows: 400`、`currency: CNY`。FlyBest 实测 `perks_top_n` 上限 10，超过会返回 422（曾因传 50 让线上查询失败）。
+3. **逐条判断字段**：把 FlyBest 文本中的每个 `[N] 计划名` 块解析成独立方案：
+   - 计划名含 Virtuoso / STARS / Privé / PenClub / Destined / Elite，或价格行明确 `💎NEGOTIATED partner rate`，才标 `price_kind=perks`（权益价）；明确 `public rate` 的标 `cash` + `price_basis=public_price`（公开价）。`bookable_now=false` 的会员专属行直接排除，不冒充公开/权益价。
+   - 解析含税总价、均价（`/nt` 或总价 ÷ 晚数）、含税标识；外币行保留原币与原始总价，并读取 FlyBest 返回的 `≈ CNY … (Sabre conversion estimate)` 作为人民币估算标注；未返回换算时不猜汇率。
+   - 房型/床型：`King Bedroom` 等房型名保留，`1x King Bed` 归为大床、`2x Twin Bed` 归为双床/两张单人床、`Double` 单列为双人床；床型缺失时只从明确描述里识别，不猜。
+   - 权益：解析 `✨partner benefits` 与 `✅ included`，把双早、消费额度、延迟退房、升级、欢迎礼遇、WiFi 等逐条放入权益列；`WHAT'S INCLUDED` 这类标题不作为权益；权益未查询/未列明单独标注。
+   - 取消：`cancel_now=free until …` → 可免费取消并给出截止时间；`no free cancellation now` / 罚金明确 `NON-REFUNDABLE` → 不可退款；`cancel 14 days before arrival` 这类没有具体截止时刻的保留原文并标“是否免费待核”；没写就标“取消条款未注明”，不猜。
+   - 餐食：从 `meal Breakfast` 与权益原文识别早餐人数；`INCLUDES BREAKFAST FOR UP TO TWO REGISTERED GUESTS`、`DAILY FULL ENGLISH BREAKFAST FOR TWO` 等解析为双早，`meal Breakfast` 但没有人数时只写“含早餐”，不硬算双早。
+   - 佣金：**不引用 FlyBest 返回的供应商佣金字段**。游虾预计佣金由服务端按税前基础房费重算：担保/未全款默认 8%；供应商原文 `charge_at_booking` 金额等于含税总价（预订时付清全款）时 9%。税前基数：日本按含税总价 ÷ 1.265；其他地区优先用 `tax breakdown` 的税费与 `(already in the total … fees)` 的服务费从总价中拆出；缺税费构成时不出金额，只显示“按税前房费 × 8%/9% 预估，待核税前房费”，不用含税总价直接乘。订单草稿/文字摘要路径同步支持“全款 9%”。
+4. **兜底**：SVAMI 查不到代码时返回 `not_found` 并说明已重试、已尝试中英文/加城市名，**不调用城市搜索、不猜代码、不拿别的酒店代替**；FlyBest 返回 0 条、只有会员专属行或全部不可订时如实说明。没有 `[N] 计划名` 块的纯文字返回仍保留 `reference_text` 兜底，不硬猜结构化价格。只有公开价时内部仍展示为公开价，模型被明确要求写“无权益价/仅公开价”；客户视图的 FlyBest 只允许 `price_kind=perks` 的权益价进入，公开价不会被包装成“高端权益价”。
 
 ## 11. 相关文档
 
