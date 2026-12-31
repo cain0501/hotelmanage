@@ -1,13 +1,13 @@
 # 第八轮 DS 服务端复审交接
 
 更新时间：2026-12-31（Asia/Shanghai）。
-分支：`round8-pricing`（其提交已通过 `round8-integration` 合入 `main` 并推送前端网站；**生产后端服务端、函数和迁移仍未部署**）。
+分支：`round8-pricing`（其提交已通过 `round8-integration` 合入 `main` 并推送；**2027-01-01 已部署生产 `ai-accounting` v60 并应用增量迁移**）。
 
-> 集成后补充：本文件记录 `round8-pricing` 服务端交付（最后提交 `c662ed4`）。该分支已与 `round8-ui@418dabb` 合并到 `round8-integration`，并经负责人授权合入 `main` 推送前端网站；联合验证与 UI 侧协议适配见[集成交接](round8-integration-handoff.md)。本文件中的“`public/` 零改动”是本服务端分支的事实；集成分支/main 的 `public/` 包含 UI 分支改动；生产后端未部署。
+> 集成后补充：本文件记录 `round8-pricing` 服务端交付（最后提交 `c662ed4`）。该分支已与 `round8-ui@418dabb` 合并到 `round8-integration`，并经负责人授权合入 `main` 推送前端网站；联合验证与 UI 侧协议适配见[集成交接](round8-integration-handoff.md)。本文件中的“`public/` 零改动”是本服务端分支的事实；集成分支/main 的 `public/` 包含 UI 分支改动；2027-01-01 已部署生产函数 v60 并应用增量迁移（详见集成交接第 8 节）。
 
 > **给下次醒来的 GPT/Codex 的快速提示**
 > 1. DS 已完成一次独立分身自审并修复确认的问题：先看[分身自审记录](round8-self-review.md)，再看本文件的验收对照和第 6 节残留限制；修复提交是 `e07b9e5`。
-> 2. 分支关系：服务端/协议改动原在 `round8-pricing`，UI 在 `round8-ui@418dabb`（已推送）；两者已合入 `round8-integration`，并由负责人授权合入 `main` + 推送前端网站。`main` 的 `public/` 包含 UI 改动，后端函数/迁移仍未部署；视觉终审与生产后端发布仍需 Codex/负责人确认。
+> 2. 分支关系：服务端/协议改动原在 `round8-pricing`，UI 在 `round8-ui@418dabb`（已推送）；两者已合入 `round8-integration`，并由负责人授权合入 `main` + 推送前端网站。`main` 的 `public/` 包含 UI 改动；2027-01-01 已部署生产 `ai-accounting` v60 并应用迁移。生产渠道开关仍全部关闭、资格资料均 `unknown`，真实渠道/供应商联调仍待完成；视觉终审待 Codex。
 > 3. 请优先确认：① 携程客户“明确点名才调用并返回脱敏摘要”的解释；② FlyBest/Directrate 以“资格确认 + 管理员默认参与”才自动调用；③ 酒店资料新资格/代码字段改由 service-role 管理接口写入（浏览器直写会被数据库拒绝）；④ 是否需要补 SSE 断线重放/临时结果存储。
 > 4. 新协议要点已写入[数据协议](round8-data-protocol.md)：客户版严格 `comparable_groups` 现在可以非空；严格/参考组基于全部匹配分组计算，组内报价可能不在 `rows[].offers` 首屏 12 条内；`match_summary` 新增可选 `upstream_truncated`。
 
@@ -15,7 +15,7 @@
 
 - 需求依据：[第八轮优化｜奢隐智能查价与 AI 报价界面](round8-smart-pricing-and-ui.md)。
 - 基线：`main@b4547d4`（在需求文档标注的 `main@edbcf34` 之上只增加了第八轮需求文档）。
-- 交付提交（已通过 `round8-integration` 合入 `main` 并推送；生产后端未部署）：
+- 交付提交（已通过 `round8-integration` 合入 `main` 并推送；2027-01-01 已部署生产函数 v60 与迁移）：
 
 | 提交 | 内容 |
 |---|---|
@@ -71,7 +71,7 @@
 - 通过 `to_regclass('public.hotel_profiles')` 保护：本地 README 风格空库表尚未存在时 no-op，不创建/修改缺失的表；生产已有该表。纯增量、不重写已有行、重放幂等。
 - **同时更新了 `supabase/pending/20261230130000_hotel_profiles.sql`**：在 pending 建表定义中直接包含新列、CHECK 和触发器，解决“空库先 migrations（no-op）后 pending 建表”时新列/触发器丢失的问题。`scripts/check-round2-sql.mjs` 的空白库与模拟线上路径均已通过。
 - `tests/round8-hotel-intelligence-sql-regression.mjs` 在 PGlite 验证新增列、默认值、CHECK、时间戳要求、账号 owner 写 guard、service_role 更新、既有行保留、迁移重放幂等。
-- **迁移未应用、未部署；生产现有 `hotel_profiles` 的存在、RLS/角色权限仍须上线前核实。** 后续酒店资料编辑 UI 必须通过管理员 service-role 接口写新字段，不能由浏览器直接写。
+- **迁移已于 2027-01-01 应用到生产**：生产 `hotel_profiles` 原有 12 列增至 21 列，11 条既有资料保留且新资格字段均 `unknown`；两条 CHECK 与 `round8_hotel_profile_verification_guard` 触发器已在线上核实，迁移历史记录版本 `20261231120000`。RLS/角色权限仍需在真实账号写入过程中继续观察。后续酒店资料编辑 UI 必须通过管理员 service-role 接口写新字段，不能由浏览器直接写。
 
 ### 2.4 对外行为补充
 
@@ -142,7 +142,7 @@
 ## 6. 未完成 / 部分完成 / 需要协同
 
 1. **酒店资料资格数据与录入 UI**：新字段仍没有管理界面；生产既有酒店资料默认 `unknown`，默认查询**不会**自动调用 FlyBest/Directrate。更重要的是，自审修复后这些字段只能由 service-role 管理员能力写入，浏览器/账号 owner 通过 REST 改资格/代码会被触发器拒绝。后续酒店资料库编辑 UI 必须走管理员服务端接口；`confirmed` 必须带 `eligibility_verified_at`。上线前建议先给获准样例酒店补资料。
-2. **迁移尚未应用**：文件未执行、未部署；生产 `hotel_profiles` 是否存在及实际 RLS/角色权限需上线前核实。迁移在表不存在时为 no-op；空库初始化路径已通过同步更新 pending 建表定义覆盖。迁移包含新 CHECK 与触发器，属于增量但有写入行为变化，需在变更窗口执行。
+2. **迁移已应用（2027-01-01）**：生产 `hotel_profiles` 已新增 9 列、两条 CHECK 与触发器，并有迁移历史记录；11 条既有资料保留，资格均为 `unknown`。实际 RLS/角色权限仍需在真实账号写入过程中观察。迁移在表不存在时为 no-op；空库初始化路径已通过同步更新 pending 建表定义覆盖。
 3. **携程客户口径是显式解释**：客户默认/all 不调用；客户明确点名且渠道可用时调用，返回脱敏自然语言摘要，不产生结构化价格/客户报价。若复审期望客户完全不可调用携程，需回退点：`travel-pricing.ts` 的 `travelChannelCustomerReferenceEligible`（去掉 ctrip 特例）、`index.ts` 客户酒店工具可用性、`travel-comparison.ts` 客户执行列表过滤及 `buildCustomerHotelOffer` 的 ctrip 分支，以及同步相关测试与协议。当前摘要已过滤更多品牌/返现词，但普通金额文本仍可能保留，需产品决定是否进一步收紧。
 4. **截断后的继续查看**：多渠道 12、单渠道 60 上限目前只有 `truncated` 与计数，尚无游标/下一页接口；供应商 `upstream_truncated` 是独立标志。严格/参考组已改为基于全部匹配分组计算，组内 offer 可能不在首屏 12 条内；Codex 需按组内对象展示或提示展开，当前没有“查看全部/继续查看”的服务端分页接口。
 5. **供应商上游截断残留**：LiteAPI `maxRatesPerHotel` 已由 5 提到 100，但供应商对 50+ 酒店搜索可能强制降到 5；FlyBest `max_rows` 提到 400（工具上限），极端情况仍可能截断且会透出 `upstream_truncated`；LiteAPI 之外的供应商不一定提供截断标志；没有分页。未能用真实供应商验证这些行为。
@@ -155,6 +155,8 @@
 12. **A11/A12 新 UI**：第 8 轮界面、响应式、客户预览/复制/导出和浏览器回归由 Codex 完成；DS 只确认既有 `public/` 未被改动且旧浏览器回归通过。
 
 ## 7. 上线顺序与回滚建议
+
+> 2027-01-01 更新：以下第 2 步（生产迁移）和第 3 步的服务端函数部署已经执行，详见[集成交接](round8-integration-handoff.md)第 8 节；渠道开关、授权与资格资料未改。本节保留原始上线顺序和回滚说明。
 
 1. 复审 `b4547d4..HEAD`，尤其 `e07b9e5`、第 5 节旧测试调整、[分身自审记录](round8-self-review.md)与第 6 节限制。
 2. 生产先备份/确认 `public.hotel_profiles` 存在并检查现有 RLS/角色权限，再应用 `20261231120000_round8_hotel_intelligence.sql`（只增列/CHECK/触发器；建议在变更窗口执行）。新触发器会阻止账号 owner 写入资格/代码字段，需确认没有依赖旧写法的流程。

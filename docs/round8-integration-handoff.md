@@ -1,10 +1,10 @@
 # 第八轮服务端 + UI 集成交接
 
-更新时间：2026-12-31（Asia/Shanghai）。
+更新时间：2027-01-01（Asia/Shanghai）。
 
 > **给 GPT/Codex 的提示**
-> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的状态。经负责人授权，本分支已推送并合入 `main`，用于更新 GitHub Pages 前端网站以便测试；生产后端函数、数据库迁移和生产数据仍未部署/修改。
-> 分支为 `round8-integration`（本地），工作目录同样是 `E:\hotelmanage-ui`。原 `round8-ui` 与 `round8-pricing` 分支保留不动。
+> 这是在 GPT 额度恢复之前，由 DS 主代理把已完成的 UI 分身成果与后端自审修复合并后的状态。经负责人授权，本分支已推送并合入 `main`，用于更新 GitHub Pages 前端网站；2027-01-01 已部署线上 `ai-accounting` 函数 v60 并应用增量迁移，未重写生产数据、未改渠道开关或授权（详见第 8 节）。
+> 工作目录为 `E:\hotelmanage-ui`；`round8-integration` 已合入 `main`，原 `round8-ui` 与 `round8-pricing` 分支保留不动。
 
 ## 1. 集成分支与提交
 
@@ -12,7 +12,7 @@
 - 合入：`round8-pricing@c662ed4`（含后端实现、分身自审修复 `e07b9e5` 和服务端交接文档）。
 - 合并提交：`6c9123f` `merge: combine round8 backend and UI for integration`（无冲突）。
 - 本集成交接文档与后续协议适配的提交：`fix: integrate round8 UI with updated backend contract`（在 `round8-integration` 上）。
-- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**后端函数、数据库迁移和生产数据未部署/未修改。**
+- **已推送到 `origin/round8-integration`，并经负责人授权合并到 `main` 并推送**，以更新 GitHub Pages 前端网站。`round8-ui` 已存在于 `origin/round8-ui`（`418dabb`）；`round8-pricing` 仍为本地分支，但其提交已包含在合入 `main` 的 `round8-integration` 中。**2027-01-01 已部署线上 `ai-accounting` v60 并应用增量迁移；11 条既有酒店资料保留、资格均默认 `unknown`，渠道开关和授权未改动。**
 - `round8-integration` 基于 `round8-ui`，因此包含完整 UI 改动与所有服务端改动；两个原分支没有删除或改写。
 
 ## 2. 合并后补充的后端契约适配
@@ -86,12 +86,13 @@ $env:ROUND8_BRANCH = 'round8-integration'
 3. 两端已在 `round8-integration` 合并，70/70 单测、三套 typecheck、四组 SQL、三套浏览器回归全部通过；该分支已推送并合入 `main`，用于前端网站测试。
 4. 新协议的客户 `match_summary`、`on_request` 参考标记、供应商截断提示已在 UI 侧适配并有测试。
 5. 2027-01-01 线上测试后的补充修复：旧后端 400 文本校验响应会回退到旧 AI 对话；城市字段不再显示/不要求用户填写，新搜索由 AI 解析城市和酒店（详见第 7 节）。
+6. 2027-01-01 生产部署：`ai-accounting` v60 已上线；`20261231120000_round8_hotel_intelligence.sql` 已应用并记录在生产迁移历史中（详见第 8 节）。
 
 上线前仍需完成/确认：
 
-1. **前端网站发布**：`round8-integration` 已合并到 `main` 并推送，GitHub Pages 发布 `public/` 前端；打开 [网站](https://cain0501.github.io/hotelmanage/) 登录即可测试新界面。生产后端函数、数据库迁移仍未部署，所以线上直接询价仍会回退旧对话查价；完整后端联调和生产发布仍需 Codex/负责人确认。
-2. **真实后端联调**：真实 JWT/CORS、`travel_quote` SSE 在 Edge/Cloudflare 下的缓冲与断开、真实渠道调用次数、真实 OAuth/API Key、真实模型与历史消息隔离。UI 在接口 404/405 或不支持 mode 时会回退旧对话路径，但真实后端必须部署并保持字段约定。
-3. **生产迁移**：`20261231120000_round8_hotel_intelligence.sql` 尚未应用；生产 `hotel_profiles` 的 RLS/角色权限、触发器行为需核实。新资格/代码字段只能由 service-role 管理接口写入，不能由浏览器直写。
+1. **生产使能配置（测试前置）**：前端与后端均已上线，但生产 `travel_channel_settings` 当前 9 个渠道全部 `enabled=false`、`is_default=false`；11 条 `hotel_profiles` 的新资格字段全部 `unknown`、酒店代码为空。管理员需在渠道管理中启用并设为默认参与要测的现金渠道，才可能返回报价；FlyBest/积分还要补资格/代码与核验时间。部署未修改这些开关和授权。
+2. **真实后端端到端联调**：`ai-accounting` v60 已部署，但尚未用真实账号完成 JWT/CORS、`travel_quote` SSE 在 Edge/Cloudflare 下的缓冲与断开、真实渠道调用次数、真实 OAuth/API Key、真实模型与历史消息隔离的验证。
+3. **生产迁移状态**：`20261231120000_round8_hotel_intelligence.sql` 已于 2027-01-01 应用，生产 `hotel_profiles` 从 12 列增至 21 列，11 条既有资料保留，两个 CHECK 与 `round8_hotel_profile_verification_guard` 触发器存在，迁移历史版本记为 `20261231120000`。新资格/代码字段仍只能由 service-role 管理接口写入，不能由浏览器直写；实际 RLS/角色权限需要在真实账号写入测试中继续观察。
 4. **真实素材**：真实字体、真实酒店/房型图片及其 CSP/授权链接、真实 CDN 失败回退未验证。
 5. **UI 专项缺口**（仍见 UI 交接单）：A03 MASON PATTAYA 干扰样例、A04 4 份早餐/床型专用 fixture 未由 UI 现场验证；复制/导出按钮未做剪贴板端到端断言；既有 AI 录单/附件/草稿确认/机票/活动只由既有测试覆盖，新增脚本未逐项重测。
 6. **后端残留**：SSE 断线重放/临时结果存储未实现（UI 会标记不完整并保留已返回行，不自动重试）；没有“继续查看”分页接口；LiteAPI 50+ 酒店可能被供应商强制降档；Directrate 实际扣点/剩余额度与到店费未完整遥测；旧单渠道工具只做了默认参与门控。
@@ -118,9 +119,19 @@ $env:ROUND8_BRANCH = 'round8-integration'
 - 第七轮浏览器回归与既有全量浏览器 E2E：通过（`main-city-ai-browser-round7.log`、`main-city-ai-browser-existing.log`）。
 - 前端语法检查（`round8-quote-ui.js`、`app.js`、回归脚本）：exit 0。
 
-生产后端仍未部署：这台机器有 Supabase CLI（`C:\Users\Administrator\AppData\Local\supabase\supabase.exe`），但未登录且没有 `SUPABASE_ACCESS_TOKEN`；`supabase login` 无法在非交互式环境中自动完成。需要负责人在本机登录 Supabase 或提供可用部署方式，之后才能部署 `ai-accounting` 函数和迁移，完整测试新的后端查价。
+生产后端已于 2027-01-01 部署，详见下一节。
 
-## 8. 相关文档
+## 8. 生产部署记录（2027-01-01）
+
+- **项目**：`hotel-operations`（ref `onomizgpzhqrmiuqeikf`，Supabase 线上项目）。
+- **函数**：用 Supabase CLI（`C:\Users\Administrator\AppData\Local\supabase\supabase.exe`，登录由负责人完成）执行 `functions deploy ai-accounting --use-api --remote=onomizgpzhqrmiuqeikf --yes`。结果 **ACTIVE v60**，更新时间 2026-12-31 16:15:43 UTC（北京时间 2027-01-01 00:15:43）。所有新模块（`travel-quote-stream.ts`、`travel-room-match.ts`、`travel-identity.ts`、`travel-query-cache.ts` 等）均随函数上传。
+- **迁移**：`db push --dry-run` 的直连数据库失败（连接被中断），改用 `supabase db query --file supabase/migrations/20261231120000_round8_hotel_intelligence.sql --remote=onomizgpzhqrmiuqeikf --yes` 成功执行；随后把版本 `20261231120000`、名称 `round8_hotel_intelligence` 记录到 `supabase_migrations.schema_migrations`（`created_by=ds-agent`，`statements` 留空）。
+- **迁移核对（只读查询）**：`hotel_profiles` 原有 12 列 + 新 9 列；`points_eligibility`/`perks_eligibility` 默认 `unknown`；两条 `confirmed` 必须有 `eligibility_verified_at` 的 CHECK 存在；`round8_hotel_profile_verification_guard` 触发器存在；已有 **11 条**资料全部保留且两条资格均为 `unknown`。
+- **未改动**：没有改 9 个渠道的启用/默认状态或授权，没有补酒店资格/代码，没有写订单、流水、会话或历史消息。
+- **当前线上配置现状**：`travel_channel_settings` 的 9 个渠道均 `enabled=false`、`is_default=false`，因此默认查价会因“无可用渠道”不返回报价；需要管理员在渠道管理中自行开启并设为默认参与。FlyBest/积分的资格/代码还需要管理员按酒店补齐。
+- **证据日志**：`E:\hotelmanage-round7-evidence\round8\deploy-ai-accounting.log`、`apply-round8-migration.log`、`db-push-dry-run.log`。
+
+## 9. 相关文档
 
 - [服务端复审交接](round8-review-handoff.md)
 - [服务端分身自审记录](round8-self-review.md)

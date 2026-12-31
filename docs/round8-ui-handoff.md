@@ -2,7 +2,7 @@
 
 更新时间：2026-12-31（Asia/Shanghai）
 
-> 集成后补充：本单记录 `round8-ui@418dabb` 的原始 UI 交付。与 `round8-pricing` 合并后的 `round8-integration` 已按负责人授权合入 `main` 并推送前端网站；协议适配（客户 `match_summary`/`on_request`/供应商截断提示）和全套联合验证见[集成交接](round8-integration-handoff.md)。本单内部关于“后端未修改/协议尚未上线”的描述指 UI 分支本身；后端函数与迁移仍未部署。
+> 集成后补充：本单记录 `round8-ui@418dabb` 的原始 UI 交付。与 `round8-pricing` 合并后的 `round8-integration` 已按负责人授权合入 `main` 并推送前端网站；协议适配（客户 `match_summary`/`on_request`/供应商截断提示）和全套联合验证见[集成交接](round8-integration-handoff.md)。本单内部关于“后端未修改/协议尚未上线”的描述指 UI 分支本身；2027-01-01 生产 `ai-accounting` v60 与迁移已部署（详见集成交接第 8 节）。
 
 - 工作目录：`E:\hotelmanage-ui`
 - 分支：`round8-ui`（只提交并推送此分支，未合并 `main`，未部署）
@@ -136,7 +136,7 @@ $files = (Get-ChildItem tests -Filter '*.mjs' | Sort-Object Name | ForEach-Objec
 
 ## 5. 未接齐字段与真实联调待办
 
-1. **真实 `travel_quote` mode 尚未联调**：前端已按协议实现 `POST /functions/v1/ai-accounting` + SSE；后端未部署或返回不支持时会自动回退现有对话查价。真实 JWT/CORS/流式响应和真实渠道调度需后端部署后复核；本轮所有流均为本地测试桩，不能写成“真实供应商通过”。
+1. **真实 `travel_quote` mode 尚未完成真实供应商联调**：前端已按协议实现 `POST /functions/v1/ai-accounting` + SSE；生产 `ai-accounting` v60 已部署，仍需要用真实账号复核真实 JWT/CORS、流式响应和真实渠道调度。后端不可用或返回不支持时会自动回退现有对话查价；本轮所有流测试仍是本地测试桩，不能写成“真实供应商通过”。
 2. **酒店封面字段**：协议样例未携带封面。UI 兼容 `hotel_image_url`、`hotel_cover_url`、`image_url`、`hotel.image_url/cover_url`、`hotel_profile.image_url/cover_url/manual_cover`、`planning.hotel.image_url/cover_url/manual_cover`，并只接受当前 CSP 白名单 `image-cdn.rollinggo.cn` / `image-cdn.rollinggo.ai`。后端若使用其他字段或其他授权图片域名，需要先确认 CSP 和图片授权，再同步适配；否则会按设计回退占位。未实测真实 CDN 图片加载，只实测了占位、404 坏图和加载失败回退。
 3. **严格组与参考组**：八份样例的 `comparable_groups` 均为空，参考组存在；严格组逻辑已用合成数据测试。后端需保证严格组只在所有关键条件完全一致时产生，并正确处理 `lowest_total_price` / `lowest_price_per_night`；字段或口径变化需同步调整模型。
 4. **`planning.skipped`**：内部视图会显示跳过的渠道及后端原因；客户结果没有 `planning`，因此不显示。需要后端继续保证客户结果永不携带 `planning`、`channel_id`、`price_basis` 内部口径或佣金字段。
