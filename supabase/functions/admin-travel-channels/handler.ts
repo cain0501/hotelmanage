@@ -4,6 +4,7 @@
  * with injected auth, fetch and database doubles.
  */
 import { travelChannelStatuses } from '../ai-accounting/travel-channels.ts';
+import { trialSample, runTrial } from './trial.ts';
 import {
   loadTravelChannelSettings,
   mergeTravelChannelSettings,
@@ -177,6 +178,30 @@ export async function handleAdminTravelChannels(request: Request, deps: AdminTra
         generatedAt: new Date().toISOString(),
       },
     });
+  }
+
+  if (action === 'trial_preview' || action === 'trial') {
+    const id = String(body.channelId || '');
+    const sample = trialSample(id, deps.now?.() || new Date());
+    if (!sample) return json({ error: '该渠道不支持试查' }, 400);
+    const state = await loadAdminState(adminClient, env);
+    if (!state.settings.schemaReady || !state.views.find(v => v.id === id)?.manageable) {
+      return json({ error: '请先检查渠道配置和授权状态' }, 409);
+    }
+    if (action === 'trial_preview') return json({ data: { label: sample.label } });
+    if (body.confirmed !== true || body.label !== sample.label) {
+      return json({ error: '请重新核对试查样例并确认' }, 400);
+    }
+    try {
+      const result = await runTrial(id, sample, {
+        env, rows: state.settings.rows, fetchImpl, now: deps.now,
+        flybestToken: state.flybestToken, oauthClient: adminClient,
+      });
+      await writeAudit(adminClient, user.id, 'travel_channel_trial', { channelId: id, status: result.status });
+      return json({ data: result });
+    } catch {
+      return json({ error: '试查未完成，未自动重试。请核对渠道额度。' }, 502);
+    }
   }
 
   if (action === 'test') {

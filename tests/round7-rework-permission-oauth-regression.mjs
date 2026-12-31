@@ -175,6 +175,29 @@ async function callAdmin(backend, env, token, body, fetchImpl) {
   assert.equal(liteapi.available, true, 'LiteAPI is configured but not implicitly enabled');
   assert.equal(liteapi.enabled, false, 'paid channel without an admin preference defaults off');
   assert.equal(liteapi.isDefault, false);
+  const trial = { action:'trial', channelId:'trivago' };
+  const noNetwork = async () => { throw new Error('no supplier calls expected'); };
+  for (const token of ['normal-token','employee-token','pending-admin-token']) {
+    assert.equal((await callAdmin(backend, env, token, trial, noNetwork)).status, 403);
+  }
+  const preview = await callAdmin(backend, env, 'admin-token', { ...trial, action:'trial_preview' }, noNetwork);
+  assert.match(preview.json.data.label, /Rosewood Guangzhou/);
+  assert.equal((await callAdmin(backend, env, 'admin-token', trial, noNetwork)).status, 400);
+  assert.equal((await callAdmin(backend, env, 'admin-token', { ...trial, channelId:'all', confirmed:true }, noNetwork)).status, 400);
+  const stale = makeMcpServer({url:'https://mcp.trivago.com/mcp', tools:[{name:'trivago-accommodation-search'}]});
+  let prices=0;
+  const beforeTrial=JSON.stringify(backend.table('travel_channel_settings'));
+  const checked = await callAdmin(backend, env, 'admin-token', { ...trial, confirmed:true, label:preview.json.data.label }, async (url, init)=>{
+    if(JSON.parse(init.body).method==='tools/call'){
+      prices++;
+      return new Response('private-error',{status:404});
+    }
+    return stale.fetchImpl(url,init);
+  });
+  assert.equal(checked.status,200);
+  assert.equal(prices,1);
+  assert.equal(checked.text.includes('private-error'),false);
+  assert.equal(JSON.stringify(backend.table('travel_channel_settings')),beforeTrial);
   const ctrip = adminList.json.data.channels.find(channel => channel.id === 'ctrip');
   assert.equal(ctrip.testMayCharge, true, 'admin list must flag the live-query test cost');
   const trivago = adminList.json.data.channels.find(channel => channel.id === 'trivago');

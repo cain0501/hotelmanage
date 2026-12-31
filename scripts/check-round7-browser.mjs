@@ -325,6 +325,8 @@ async function handleAdminRoute(route) {
   const body = JSON.parse(request.postData() || '{}');
   apiCalls.push({ action: body.action, body: clone(body), at: Date.now() });
   const ok = data => route.fulfill({ status: 200, headers, body: JSON.stringify({ data }) });
+  if (body.action === 'trial_preview') return ok({label:'Rosewood Guangzhou'});
+  if (body.action === 'trial') return ok({status:'ok',offers:[{currency:'CNY',total:800}]});
   if (body.action === 'list') return ok({ channels, schemaReady: true, schemaMessage: '', generatedAt: new Date().toISOString() });
   if (body.action === 'save') {
     const changes = Array.isArray(body.changes) ? body.changes : [];
@@ -451,6 +453,14 @@ assert.equal(saveCall.body.changes.every(change => typeof change.enabled === 'bo
 assert.match(await page.locator('[data-channel-card="trivago"]').innerText(), /已停用/);
 
 // A real test button round-trip must refresh last test/quota metadata.
+const trialCard = page.locator('[data-channel-card="trivago"]');
+await trialCard.getByText('单次试查').click();
+await trialCard.locator('[data-channel-action="trial-cancel"]').click();
+assert.equal(apiCalls.some(c=>c.action==='trial'),false);
+await trialCard.getByText('单次试查').click();
+await trialCard.locator('[data-channel-action="trial-confirm"]').dblclick();
+await trialCard.getByText(/总价 CNY 800/).waitFor({timeout:4500});
+assert.equal(apiCalls.filter(c=>c.action==='trial').length,1);
 const chargeWarningBefore = apiCalls.filter(call => call.action === 'test').length;
 page.once('dialog', async dialog => {
   assert.match(dialog.message(), /额度|费用/, 'a live-query test must warn about possible quota/cost');

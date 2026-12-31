@@ -10,6 +10,7 @@
     "skipLibCheck": true
   },
   "files": [
+    "supabase/functions/admin-travel-channels/handler.ts",
     "supabase/functions/ai-accounting/travel-channels.ts",
     "supabase/functions/ai-accounting/travel-channel-settings.ts",
     "supabase/functions/ai-accounting/travel-channel-probe.ts",

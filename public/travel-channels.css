@@ -95,6 +95,10 @@
 .ai-channel-switch input:disabled+.track{opacity:.5;cursor:not-allowed}
 .ai-channel-switch.is-disabled{color:#a59c8f;cursor:not-allowed}
 .ai-channel-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:3px}
+.ai-trial{padding:12px;background:#f5f3ea;border:1px solid #ddd4c3;border-radius:10px;color:#274c45;font-size:12px;line-height:1.6;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ai-trial>div+div{margin-top:6px;border-top:1px solid #ded8ca;padding-top:6px}
+.ai-trial .button{min-height:34px;margin-right:6px}
+.ai-trial .button:last-child{color:white;background:#204c42}
 .ai-channel-actions .button,
 .ai-channel-actions .ai-channel-link{display:inline-flex;align-items:center;justify-content:center;min-height:30px;padding:6px 10px;border:1px solid #d9c9af;border-radius:8px;background:#fffdf8;color:#5f5545;font-size:10px;line-height:1.3;text-decoration:none;cursor:pointer}
 .ai-channel-actions .button:hover,

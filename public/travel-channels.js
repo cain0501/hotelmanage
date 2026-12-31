@@ -15,6 +15,7 @@
     loading:false,
     saving:false,
     testing:new Set(),
+    trials:new Map(),
     authorizing:false,
     status:'',
     statusClass:'',
@@ -116,6 +117,7 @@
     else{node.textContent=state.status;node.className=`ai-status ai-channel-status ${state.statusClass}`.trim();}
   }
   function clearChannelUI(){
+    state.trials.clear();
     state.channels=[];state.drafts.clear();state.loaded=false;state.schemaReady=true;state.schemaMessage='';
     state.status='';state.statusClass='';state.statusHtml='';
     if(byId('travelChannelList'))byId('travelChannelList').innerHTML='';
@@ -262,6 +264,9 @@
     if(canTest&&!(channel.id==='flybest'&&!channel.credentialsConfigured)){
       actions.push(`<button type="button" class="button quiet" data-channel-action="test" data-channel-id="${esc(channel.id)}" ${testRunning?'disabled':''}>${testRunning?'测试中…':'测试连接'}</button>`);
     }
+    if(channel.manageable&&!channel.isHelper&&state.schemaReady){
+      actions.push(`<button type="button" class="button quiet" data-channel-action="trial" data-channel-id="${esc(channel.id)}" ${testRunning?'disabled':''}>单次试查</button>`);
+    }
     if(channel.id==='flybest'){
       actions.push(`<button type="button" class="button ${channel.credentialsConfigured?'quiet':'primary'}" data-channel-action="authorize" data-channel-id="flybest" ${state.authorizing?'disabled':''}>${state.authorizing?'准备授权…':channel.credentialsConfigured?'重新授权':'登录授权'}</button>`);
       if(channel.credentialsConfigured)actions.push('<button type="button" class="button danger" data-channel-action="disconnect" data-channel-id="flybest">解除授权</button>');
@@ -310,6 +315,7 @@
         ${actions.join('')}
         <a class="ai-channel-link quiet" href="#" data-channel-action="details" data-channel-id="${esc(channel.id)}">接入说明</a>
       </div>
+      ${trialPanel(channel.id)}
       <div class="ai-channel-docs">
         ${authUrl?`<a href="${esc(authUrl)}" target="_blank" rel="noopener noreferrer">官方入口 ↗</a>`:''}
         ${docsUrl&&docsUrl!==authUrl?`<a href="${esc(docsUrl)}" target="_blank" rel="noopener noreferrer">接口文档 ↗</a>`:''}
@@ -407,6 +413,69 @@
       setStatus(error instanceof Error?error.message:'保存渠道设置失败','error');
     }finally{
       state.saving=false;updateDirty();
+    }
+  }
+
+  function trialPanel(id){
+    const item=state.trials.get(id);
+    if(!item)return '';
+    const lines=[];
+    if(item.label)lines.push(esc(item.label));
+    if(item.pending){
+      lines.push('仅本次可能消耗渠道额度，不更改开关或默认比价。'+(id==='ctrip'?'携程问道可能产生费用。':''));
+      lines.push(['cancel','confirm'].map((kind,i)=>`<button type="button" class="button quiet" data-channel-action="trial-${kind}" data-channel-id="${esc(id)}">${i?'确认查一次':'取消'}</button>`).join(' '));
+    }else if(item.message)lines.push(esc(item.message));
+    else{
+      const offers=item.offers||[];
+      const status={needs_input:'查询条件不足或需核对酒店',not_found:'未匹配到结果',error:'渠道请求失败',disabled:'渠道已关闭',unavailable:'渠道暂不可用'};
+      lines.push(esc(status[item.status]||(offers.length?'返回 '+offers.length+' 条 · 仅供核对':'未返回报价')));
+      const money=(v,c)=>esc(c||'币种未明')+' '+esc(v);
+      for(const o of offers){
+        const parts=[];
+        if(o.sandbox)parts.push('沙盒测试价');
+        if(o.summary)parts.push('返回文字摘要');
+        if(o.nightly!=null)parts.push(money(o.nightly,o.currency)+'/晚');
+        if(o.total!=null)parts.push((o.estimated?'估算总价 ':'总价 ')+money(o.total,o.currency));
+        if(o.from!=null)parts.push(money(o.from,o.currency)+' 起');
+        if(o.points!=null)parts.push(esc(o.points)+' 积分');
+        else if(o.nightlyPoints!=null)parts.push(esc(o.nightlyPoints)+' 积分/晚');
+        if(o.copay!=null)parts.push('另付 '+money(o.copay,o.currency));
+        if(id==='flybest'){
+          if(o.commission!=null)parts.push('佣金 '+money(o.commission,o.commissionCurrency));
+          if(o.rate!=null)parts.push('佣金率 '+esc(o.rate)+'%');
+          if(o.commission==null&&o.rate==null)parts.push('无可核实佣金');
+        }
+        lines.push(parts.join(' · ')||'未识别价格');
+      }
+      if(item.errorCode)lines.push(esc(item.errorCode));
+      if(id==='flybest'&&!offers.some(o=>o.commission!=null||o.rate!=null)){
+        lines.push(!item.rateToolCalled?'未取得房价接口响应。':item.commissionField?'发现佣金字段，未解析出可核实的金额或比例。':item.commissionMentioned?'仅在文字中发现佣金提示。':'本次响应未发现佣金字段。');
+      }
+    }
+    return `<div class="ai-trial" role="status">${lines.map(line=>'<div>'+line+'</div>').join('')}</div>`;
+  }
+
+  async function trialChannel(id,kind){
+    if(!adminNow()||state.testing.has(id)||!channelById(id))return;
+    const item=state.trials.get(id);
+    if(kind==='trial-cancel'){state.trials.delete(id);render();return;}
+    const confirm=kind==='trial-confirm';
+    if(confirm&&!item?.pending)return;
+    const userId=currentUser.id,epoch=typeof sessionEpoch==='number'?sessionEpoch:0;
+    const valid=()=>sessionStillValid(userId,epoch)&&adminNow();
+    state.testing.add(id);
+    state.trials.set(id,{message:confirm?'正在查询，不会自动重试…':'正在读取试查样例…'});
+    render();
+    try{
+      const result=confirm
+        ?await callAdmin('trial',{channelId:id,confirmed:true,label:item.label})
+        :await callAdmin('trial_preview',{channelId:id});
+      if(valid())state.trials.set(id,confirm?{...result,label:item.label}:{label:result.label,pending:true});
+    }catch{
+      if(valid())state.trials.set(id,{message:confirm?'试查未完成，未自动重试。请核对渠道额度。':'样例不可用，请检查授权和渠道配置。'});
+    }finally{
+      state.testing.delete(id);
+      if(valid())render();
     }
   }
 
@@ -572,6 +641,7 @@
       const id=action.dataset.channelId||'';
       if(kind==='details'){event.preventDefault();openDetails(id);return;}
       if(kind==='test'){event.preventDefault();testChannel(id);return;}
+      if(['trial','trial-confirm','trial-cancel'].includes(kind)){event.preventDefault();trialChannel(id,kind);return;}
       if(kind==='config'){event.preventDefault();const channel=channelById(id);if(channel)openSecretDialog(channel);return;}
       if(kind==='authorize'){event.preventDefault();startAuthorization();return;}
       if(kind==='disconnect'){event.preventDefault();disconnectAuthorization();return;}

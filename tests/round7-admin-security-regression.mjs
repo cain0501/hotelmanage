@@ -104,8 +104,8 @@ assert.match(migration, /comment on table public\.travel_channel_oauth_tokens[\s
 // Frontend: admin-only render, four-state status, no secrets, price-rule quote button.
 assert.match(uiHtml, /id="aiChannelPanel"[^>]*class="[^"]*admin-only|class="[^"]*admin-only[^"]*"[^>]*id="aiChannelPanel"/, 'the panel must be admin-only in markup');
 assert.match(uiHtml, /id="aiChannelPanel"[^>]*hidden/, 'the panel must start hidden');
-assert.match(uiHtml, /travel-channels\.js\?v=20261231-104/, 'the channel manager script must be versioned');
-assert.match(uiHtml, /travel-channels\.css\?v=20261231-101/, 'the channel manager stylesheet must be versioned');
+assert.match(uiHtml, /travel-channels\.js\?v=20261231-105/, 'the channel manager script must be versioned');
+assert.match(uiHtml, /travel-channels\.css\?v=20261231-105/, 'the channel manager stylesheet must be versioned');
 assert.match(uiHtml, /app\.js\?v=20261231-139/, 'app.js version must be current');
 assert.match(frontend, /currentProfile\?\.role==='admin'/, 'the UI must check the admin role');
 assert.match(frontend, /hostname!=='ai\.flybest\.org'/, 'OAuth windows must be restricted to the official FlyBest host');
