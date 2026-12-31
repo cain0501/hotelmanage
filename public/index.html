@@ -358,6 +358,7 @@
     <link rel="stylesheet" href="data-pages.css?v=20261230-117" />
     <link rel="stylesheet" href="journal.css?v=125" />
     <link rel="stylesheet" href="travel-channels.css?v=20261231-105" />
+    <link rel="stylesheet" href="round8-quote-ui.css?v=20261231-140" />
 </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -707,6 +708,37 @@
                 <div id="aiMemoryDraftPanel" class="ai-draft-panel memory-draft-panel" hidden></div>
                 <div id="analysisResult" class="analysis-result" hidden></div>
               </div>
+              <section class="r8-quote-sheet" id="round8QuoteSheet" hidden aria-labelledby="round8QuoteSheetTitle">
+                <form class="r8-quote-form" id="round8QuoteForm" novalidate>
+                  <header class="r8-sheet-head">
+                    <div>
+                      <p class="r8-kicker">ROOM RATE ENQUIRY</p>
+                      <h3 class="r8-sheet-title" id="round8QuoteSheetTitle">酒店查价</h3>
+                      <p class="r8-sheet-copy">核对酒店、城市和入住条件后直接查询。条件不全时只补缺项；只读参考，不锁价、不预订。</p>
+                    </div>
+                    <button type="button" class="r8-sheet-close" id="round8QuoteSheetClose" aria-label="关闭查价表单">×</button>
+                  </header>
+                  <div class="r8-sheet-grid">
+                    <label class="r8-sheet-field is-wide">酒店名称<input id="round8QuoteHotel" name="hotel_name" type="text" autocomplete="organization" placeholder="如：Rosewood Guangzhou" required /></label>
+                    <label class="r8-sheet-field">城市<input id="round8QuoteCity" name="city" type="text" autocomplete="address-level2" placeholder="如：Guangzhou" required /></label>
+                    <label class="r8-sheet-field">入住日期<input id="round8QuoteCheckIn" name="check_in" type="date" required /></label>
+                    <label class="r8-sheet-field">离店日期<input id="round8QuoteCheckOut" name="check_out" type="date" required /></label>
+                    <label class="r8-sheet-field is-narrow">间数<input id="round8QuoteRooms" name="rooms" type="number" min="1" max="8" step="1" inputmode="numeric" value="1" /></label>
+                    <label class="r8-sheet-field is-narrow">每间成人<input id="round8QuoteAdults" name="adults" type="number" min="1" max="8" step="1" inputmode="numeric" value="2" /></label>
+                    <label class="r8-sheet-field is-narrow">儿童人数<input id="round8QuoteChildren" name="children" type="number" min="0" max="6" step="1" inputmode="numeric" value="0" /></label>
+                    <label class="r8-sheet-field">儿童年龄<input id="round8QuoteChildAges" name="child_ages" type="text" inputmode="numeric" placeholder="按人数填写，如 8、10" /></label>
+                    <label class="r8-sheet-field">币种<select id="round8QuoteCurrency" name="currency"><option value="CNY">CNY 人民币</option><option value="USD">USD 美元</option><option value="HKD">HKD 港币</option><option value="JPY">JPY 日元</option><option value="EUR">EUR 欧元</option><option value="SGD">SGD 新加坡元</option><option value="GBP">GBP 英镑</option><option value="AUD">AUD 澳元</option></select></label>
+                    <label class="r8-sheet-field">房型关键词<input id="round8QuoteRoomKeyword" name="room_keyword" type="text" placeholder="可选，如 双卧 / 大床" /></label>
+                  </div>
+                  <footer class="r8-sheet-foot">
+                    <p class="r8-form-status" id="round8QuoteFormStatus" role="status"></p>
+                    <div class="r8-sheet-actions">
+                      <button type="button" class="r8-button r8-button-quiet" id="round8QuoteFormCancel">取消</button>
+                      <button type="submit" class="r8-button r8-button-primary" id="round8QuoteFormSubmit">开始查价</button>
+                    </div>
+                  </footer>
+                </form>
+              </section>
               <div class="ai-entry-body" id="aiEntryBody">
                 <div id="assistantBusinessContext" class="assistant-business-context" hidden></div>
                 <textarea id="aiAccountingText" class="ai-textarea" rows="2" placeholder="继续补充订单信息，或开始下一件事…"></textarea>
@@ -722,6 +754,7 @@
                   <div class="ai-composer-actions">
                     <button class="button quiet ai-run-control" id="aiStopButton" type="button" hidden>停止</button>
                     <button class="button quiet ai-run-control" id="aiRetryButton" type="button" hidden>重试</button>
+                    <button class="button quiet r8-quote-entry" id="round8QuoteEntry" type="button">酒店查价</button>
                     <button class="button quiet ai-attach-button" id="toggleAssistantMaterials" type="button"><svg class="nav-svg" aria-hidden="true"><use href="#icon-attach"></use></svg>附件</button>
                     <button class="button primary" id="aiParseButton" type="button">发送</button>
                   </div>
@@ -1080,8 +1113,11 @@
 <script src="hotels.js?v=123"></script>
 <script src="operations.js?v=121"></script>
 <script src="journal.js?v=122"></script>
-<script src="app.js?v=20261231-139"></script>
+<script src="app.js?v=20261231-140"></script>
 <script src="travel-channels.js?v=20261231-106"></script>
+    <script src="round8-quote-model.js?v=20261231-140"></script>
+    <script src="round8-quote-stream.js?v=20261231-140"></script>
+    <script src="round8-quote-ui.js?v=20261231-140"></script>
     <script src="dusk-motion.js?v=20261230-117"></script>
   </body>
 </html>

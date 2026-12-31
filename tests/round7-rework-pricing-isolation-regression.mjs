@@ -48,9 +48,9 @@ const cashOffer = (overrides = {}) => ({
 
 function assertCustomerWhitelist(offer) {
   const allowed = new Set([
-    'price_kind', 'currency', 'price_per_night', 'total_price', 'price_per_room_per_night',
-    'price_all_rooms_per_night', 'tax_included', 'room_name', 'bed_type', 'meal_plan',
-    'cancel_policy', 'cancel_deadline', 'refundable', 'perks', 'inventory_status',
+    'offer_id', 'price_kind', 'currency', 'price_per_night', 'total_price', 'price_per_room_per_night',
+    'price_all_rooms_per_night', 'tax_included', 'room_name', 'bed_type', 'bed_class', 'meal_plan',
+    'breakfast_count', 'cancel_policy', 'cancel_deadline', 'refundable', 'cancellation_class', 'perks', 'inventory_status',
     'inventory_remaining', 'is_on_request', 'hotel_name', 'price_note', 'is_customer_price',
   ]);
   for (const key of Object.keys(offer)) {
@@ -159,7 +159,17 @@ function assertCustomerWhitelist(offer) {
 
   // Extra customer shape checks for reference/points/perks.
   assert.equal(buildCustomerHotelOffer({ ...cashOffer(), priceKind: 'points' }, 'directrate', NIGHTS, ROOMS), null);
-  assert.equal(buildCustomerHotelOffer({ ...cashOffer(), priceKind: 'reference_text' }, 'ctrip', NIGHTS, ROOMS), null);
+  const ctripReference = buildCustomerHotelOffer({
+    ...cashOffer(),
+    priceKind: 'reference_text',
+    referenceText: '携程问道摘要：参考价 CNY 3,000；FlyBest 佣金 300；RollingGo 更低。',
+  }, 'ctrip', NIGHTS, ROOMS);
+  assert.ok(ctripReference, 'an explicitly requested Ctrip reference may be shown as a sanitized summary');
+  assert.equal(ctripReference.price_kind, 'reference_text');
+  assert.equal('total_price' in ctripReference, false, 'a natural-language reference must not become a structured customer price');
+  assert.equal(ctripReference.reference_text.includes('FlyBest'), false, 'other supplier brands must be removed from a customer summary');
+  assert.equal(ctripReference.reference_text.includes('300'), false, 'commission-like internal amounts must not leak in the customer summary');
+  assert.equal(ctripReference.reference_text.includes('携程'), true, 'the customer-facing Ctrip reference keeps its public name');
   assert.equal(buildCustomerHotelOffer({ ...cashOffer(), isSandbox: true }, 'liteapi', NIGHTS, ROOMS), null);
   assert.deepEqual(buildCustomerHotelOffer({ ...cashOffer(), payment: 'private note' }, 'trivago', NIGHTS, ROOMS), trivagoCustomer, 'extra non-whitelisted supplier fields are dropped');
 }
@@ -666,8 +676,11 @@ function assertCustomerWhitelist(offer) {
     {total_before_tax:{amount:2500,currency:'USD'}},{total_before_tax:2500,pre_tax_total:2400}]){
     assert.equal((await sample(fields)).commission_estimate,undefined);
   }
-  const summary = text => buildInternalHotelOffer({priceKind:'reference_text',referenceText:text},'flybest',2,1,'权益价');
+  const summary = (text, currency = 'USD') => buildInternalHotelOffer({priceKind:'reference_text',referenceText:text,currency},'flybest',2,1,'权益价');
   assert.equal(summary('税前房费合计：USD 1,200.50\n含税总价：USD 1400').commission_estimate,96.04);
+  const currencyMismatch = summary('税前房费合计：USD 1,200.50\n含税总价：CNY 1400','CNY');
+  assert.equal(currencyMismatch.commission_estimate,undefined, 'a USD pre-tax base must not be paired with a CNY offer');
+  assert.equal(currencyMismatch.commission_estimate_percent,8);
   assert.equal(summary('税前房费合计：USD 200\n税前房费合计：USD 300').commission_estimate,undefined);
   assert.equal(summary('含税总价：CNY 3000').commission_estimate,undefined);
   const draft = {intent:'order',order:{type:'hotel',settlement_mode:'guest_pay_commission'}};

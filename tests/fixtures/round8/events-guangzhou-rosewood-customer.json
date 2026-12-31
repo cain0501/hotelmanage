@@ -1,0 +1,786 @@
+{
+  "fixture": "r8-guangzhou-rosewood-customer",
+  "audience": "customer",
+  "scenario": "A01/A07",
+  "description": "广州瑰丽，2 晚 1 间 2 成人；默认查询包含现金与有资格的 FlyBest，积分/问道/机票/活动零调用。",
+  "generated_at": "2027-01-01T00:00:00.000Z",
+  "note": "Synthetic customer-safe protocol sample; not real supplier data. Prices are illustrative.",
+  "mock_calls": {
+    "rollinggo": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "searchHotels",
+        "getHotelDetail"
+      ]
+    },
+    "trivago": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "hotel_search"
+      ]
+    },
+    "skiplagged": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "hotel_search"
+      ]
+    },
+    "mytour": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "flybest": {
+      "called": true,
+      "adapter_calls": 1,
+      "upstream_tools": [
+        "sabre_hotel_rates_coded"
+      ]
+    },
+    "liteapi": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "directrate": {
+      "called": false,
+      "adapter_calls": 0,
+      "upstream_tools": [
+        "award"
+      ]
+    },
+    "ctrip": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "kiwi": {
+      "called": false,
+      "adapter_calls": 0
+    },
+    "viator": {
+      "called": false,
+      "adapter_calls": 0
+    }
+  },
+  "events": [
+    {
+      "type": "query_started",
+      "request_id": "r8-guangzhou-rosewood",
+      "conversation_id": "r8-chat",
+      "seq": 1,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": true,
+      "query": {
+        "hotel_name": "Rosewood Guangzhou",
+        "city": "Guangzhou",
+        "country": "CN",
+        "check_in": "2027-03-15",
+        "check_out": "2027-03-17",
+        "nights": 2,
+        "rooms": 1,
+        "adults_per_room": 2,
+        "children": 0,
+        "child_ages": [],
+        "currency": "CNY",
+        "room_keyword": null
+      },
+      "plan": {
+        "mode": "default",
+        "selected": [
+          {
+            "channel_label": "奢隐",
+            "role": "cash"
+          },
+          {
+            "channel_label": "海外公开价",
+            "role": "cash"
+          },
+          {
+            "channel_label": "公开住宿价渠道二",
+            "role": "cash"
+          },
+          {
+            "channel_label": "高端权益价",
+            "role": "benefits"
+          }
+        ]
+      }
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-guangzhou-rosewood",
+      "conversation_id": "r8-chat",
+      "seq": 2,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": true,
+      "row_id": "row_0d173a27194402f2",
+      "channel_label": "奢隐",
+      "role": "cash"
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-guangzhou-rosewood",
+      "conversation_id": "r8-chat",
+      "seq": 3,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": true,
+      "row_id": "row_0d6c3860551659bc",
+      "channel_label": "海外公开价",
+      "role": "cash"
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-guangzhou-rosewood",
+      "conversation_id": "r8-chat",
+      "seq": 4,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": true,
+      "row_id": "row_02fb5f236d382b7c",
+      "channel_label": "公开住宿价渠道二",
+      "role": "cash"
+    },
+    {
+      "type": "channel_started",
+      "request_id": "r8-guangzhou-rosewood",
+      "conversation_id": "r8-chat",
+      "seq": 5,
+      "at": "2027-01-01T00:00:00.000Z",
+      "customer_pricing": true,
+      "row_id": "row_3d11da872121c0eb",
+      "channel_label": "高端权益价",
+      "role": "benefits"
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-guangzhou-rosewood",
+      "conversation_id": "r8-chat",
+      "seq": 6,
+      "at": "2027-01-01T00:00:01.200Z",
+      "customer_pricing": true,
+      "row_id": "row_0d6c3860551659bc",
+      "row": {
+        "row_id": "row_0d6c3860551659bc",
+        "channel_label": "海外公开价",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-01T00:00:01.200Z",
+        "offers": [
+          {
+            "offer_id": "offer_002f0b7a2516e175",
+            "price_kind": "cash",
+            "currency": "CNY",
+            "price_per_night": 2150,
+            "total_price": 4300,
+            "price_per_room_per_night": 2150,
+            "price_all_rooms_per_night": 2150,
+            "tax_included": false,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation until 2027-03-13 18:00",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "hotel_name": "Rosewood Guangzhou",
+            "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+            "is_customer_price": true
+          }
+        ],
+        "match_summary": {
+          "total_offers": 1,
+          "matched_offers": 1,
+          "returned_offers": 1,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
+      }
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-guangzhou-rosewood",
+      "conversation_id": "r8-chat",
+      "seq": 7,
+      "at": "2027-01-01T00:00:01.800Z",
+      "customer_pricing": true,
+      "row_id": "row_02fb5f236d382b7c",
+      "row": {
+        "row_id": "row_02fb5f236d382b7c",
+        "channel_label": "公开住宿价渠道二",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-01T00:00:01.800Z",
+        "offers": [
+          {
+            "offer_id": "offer_ae3edd7932f12c85",
+            "price_kind": "cash",
+            "currency": "CNY",
+            "price_per_night": 2125,
+            "total_price": 4250,
+            "price_per_room_per_night": 2125,
+            "price_all_rooms_per_night": 2125,
+            "tax_included": null,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation until 2027-03-13 18:00",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "hotel_name": "Rosewood Guangzhou",
+            "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+            "is_customer_price": true
+          }
+        ],
+        "match_summary": {
+          "total_offers": 1,
+          "matched_offers": 1,
+          "returned_offers": 1,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
+      }
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-guangzhou-rosewood",
+      "conversation_id": "r8-chat",
+      "seq": 8,
+      "at": "2027-01-01T00:00:02.500Z",
+      "customer_pricing": true,
+      "row_id": "row_0d173a27194402f2",
+      "row": {
+        "row_id": "row_0d173a27194402f2",
+        "channel_label": "奢隐",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-01T00:00:02.500Z",
+        "offers": [
+          {
+            "offer_id": "offer_75d4671998d70be5",
+            "price_kind": "cash",
+            "currency": "CNY",
+            "price_per_night": 2193.5,
+            "total_price": 4387,
+            "price_per_room_per_night": 2193.5,
+            "price_all_rooms_per_night": 2193.5,
+            "tax_included": null,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Room only",
+            "breakfast_count": 0,
+            "cancel_policy": "Non-refundable",
+            "refundable": false,
+            "cancellation_class": "non_refundable",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "hotel_name": "Rosewood Guangzhou",
+            "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+            "is_customer_price": true
+          },
+          {
+            "offer_id": "offer_b5e0ddae008212d3",
+            "price_kind": "cash",
+            "currency": "CNY",
+            "price_per_night": 2461,
+            "total_price": 4922,
+            "price_per_room_per_night": 2461,
+            "price_all_rooms_per_night": 2461,
+            "tax_included": null,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "hotel_name": "Rosewood Guangzhou",
+            "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+            "is_customer_price": true
+          }
+        ],
+        "match_summary": {
+          "total_offers": 2,
+          "matched_offers": 2,
+          "returned_offers": 2,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
+      }
+    },
+    {
+      "type": "channel_result",
+      "request_id": "r8-guangzhou-rosewood",
+      "conversation_id": "r8-chat",
+      "seq": 9,
+      "at": "2027-01-01T00:00:03.200Z",
+      "customer_pricing": true,
+      "row_id": "row_3d11da872121c0eb",
+      "row": {
+        "row_id": "row_3d11da872121c0eb",
+        "channel_label": "高端权益价",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-01T00:00:03.200Z",
+        "offers": [
+          {
+            "offer_id": "offer_c3be4e96702cd4cc",
+            "price_kind": "perks",
+            "currency": "CNY",
+            "price_per_night": 2300,
+            "total_price": 4600,
+            "price_per_room_per_night": 2300,
+            "price_all_rooms_per_night": 2300,
+            "tax_included": null,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation before 2027-03-14 18:00",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "perks": [
+              "每日双早",
+              "酒店消费额度 CNY 100"
+            ],
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "hotel_name": "Rosewood Guangzhou",
+            "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+            "is_customer_price": true
+          },
+          {
+            "offer_id": "offer_901080d1759a3e72",
+            "price_kind": "perks",
+            "currency": "CNY",
+            "price_per_night": 2400,
+            "total_price": 4800,
+            "price_per_room_per_night": 2400,
+            "price_all_rooms_per_night": 2400,
+            "tax_included": null,
+            "room_name": "Deluxe King Room",
+            "bed_type": "1 King Bed",
+            "bed_class": "king",
+            "meal_plan": "Breakfast for 2",
+            "breakfast_count": 2,
+            "cancel_policy": "Free cancellation before 2027-03-14 18:00",
+            "refundable": true,
+            "cancellation_class": "free_cancel",
+            "perks": [
+              "每日双早"
+            ],
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "hotel_name": "Rosewood Guangzhou",
+            "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+            "is_customer_price": true
+          }
+        ],
+        "match_summary": {
+          "total_offers": 2,
+          "matched_offers": 2,
+          "returned_offers": 2,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false
+        }
+      }
+    },
+    {
+      "type": "query_completed",
+      "request_id": "r8-guangzhou-rosewood",
+      "conversation_id": "r8-chat",
+      "seq": 10,
+      "at": "2027-01-01T00:00:03.300Z",
+      "customer_pricing": true,
+      "elapsed_ms": 3300,
+      "result": {
+        "kind": "hotel_channel_comparison",
+        "query": {
+          "hotel_name": "Rosewood Guangzhou",
+          "city": "Guangzhou",
+          "country": "CN",
+          "check_in": "2027-03-15",
+          "check_out": "2027-03-17",
+          "nights": 2,
+          "rooms": 1,
+          "adults_per_room": 2,
+          "children": 0,
+          "child_ages": [],
+          "currency": "CNY",
+          "room_keyword": null
+        },
+        "retrieved_at": "2027-01-01T00:00:03.300Z",
+        "rows": [
+          {
+            "row_id": "row_0d173a27194402f2",
+            "channel_label": "奢隐",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-01T00:00:02.500Z",
+            "offers": [
+              {
+                "offer_id": "offer_75d4671998d70be5",
+                "price_kind": "cash",
+                "currency": "CNY",
+                "price_per_night": 2193.5,
+                "total_price": 4387,
+                "price_per_room_per_night": 2193.5,
+                "price_all_rooms_per_night": 2193.5,
+                "tax_included": null,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Room only",
+                "breakfast_count": 0,
+                "cancel_policy": "Non-refundable",
+                "refundable": false,
+                "cancellation_class": "non_refundable",
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "hotel_name": "Rosewood Guangzhou",
+                "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+                "is_customer_price": true
+              },
+              {
+                "offer_id": "offer_b5e0ddae008212d3",
+                "price_kind": "cash",
+                "currency": "CNY",
+                "price_per_night": 2461,
+                "total_price": 4922,
+                "price_per_room_per_night": 2461,
+                "price_all_rooms_per_night": 2461,
+                "tax_included": null,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "hotel_name": "Rosewood Guangzhou",
+                "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+                "is_customer_price": true
+              }
+            ],
+            "match_summary": {
+              "total_offers": 2,
+              "matched_offers": 2,
+              "returned_offers": 2,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
+          },
+          {
+            "row_id": "row_0d6c3860551659bc",
+            "channel_label": "海外公开价",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-01T00:00:01.200Z",
+            "offers": [
+              {
+                "offer_id": "offer_002f0b7a2516e175",
+                "price_kind": "cash",
+                "currency": "CNY",
+                "price_per_night": 2150,
+                "total_price": 4300,
+                "price_per_room_per_night": 2150,
+                "price_all_rooms_per_night": 2150,
+                "tax_included": false,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "hotel_name": "Rosewood Guangzhou",
+                "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+                "is_customer_price": true
+              }
+            ],
+            "match_summary": {
+              "total_offers": 1,
+              "matched_offers": 1,
+              "returned_offers": 1,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
+          },
+          {
+            "row_id": "row_02fb5f236d382b7c",
+            "channel_label": "公开住宿价渠道二",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-01T00:00:01.800Z",
+            "offers": [
+              {
+                "offer_id": "offer_ae3edd7932f12c85",
+                "price_kind": "cash",
+                "currency": "CNY",
+                "price_per_night": 2125,
+                "total_price": 4250,
+                "price_per_room_per_night": 2125,
+                "price_all_rooms_per_night": 2125,
+                "tax_included": null,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "hotel_name": "Rosewood Guangzhou",
+                "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+                "is_customer_price": true
+              }
+            ],
+            "match_summary": {
+              "total_offers": 1,
+              "matched_offers": 1,
+              "returned_offers": 1,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
+          },
+          {
+            "row_id": "row_3d11da872121c0eb",
+            "channel_label": "高端权益价",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-01T00:00:03.200Z",
+            "offers": [
+              {
+                "offer_id": "offer_c3be4e96702cd4cc",
+                "price_kind": "perks",
+                "currency": "CNY",
+                "price_per_night": 2300,
+                "total_price": 4600,
+                "price_per_room_per_night": 2300,
+                "price_all_rooms_per_night": 2300,
+                "tax_included": null,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation before 2027-03-14 18:00",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "perks": [
+                  "每日双早",
+                  "酒店消费额度 CNY 100"
+                ],
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "hotel_name": "Rosewood Guangzhou",
+                "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+                "is_customer_price": true
+              },
+              {
+                "offer_id": "offer_901080d1759a3e72",
+                "price_kind": "perks",
+                "currency": "CNY",
+                "price_per_night": 2400,
+                "total_price": 4800,
+                "price_per_room_per_night": 2400,
+                "price_all_rooms_per_night": 2400,
+                "tax_included": null,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "bed_class": "king",
+                "meal_plan": "Breakfast for 2",
+                "breakfast_count": 2,
+                "cancel_policy": "Free cancellation before 2027-03-14 18:00",
+                "refundable": true,
+                "cancellation_class": "free_cancel",
+                "perks": [
+                  "每日双早"
+                ],
+                "inventory_status": "unknown",
+                "inventory_remaining": null,
+                "is_on_request": null,
+                "hotel_name": "Rosewood Guangzhou",
+                "price_note": "对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。",
+                "is_customer_price": true
+              }
+            ],
+            "match_summary": {
+              "total_offers": 2,
+              "matched_offers": 2,
+              "returned_offers": 2,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "keyword": null,
+              "keyword_matched": null,
+              "fallback_used": false
+            }
+          }
+        ],
+        "comparable_groups": [],
+        "reference_groups": [
+          {
+            "is_reference": true,
+            "not_strict_lowest": true,
+            "basis": "同酒店、同日期与入住条件；房型/床型可对应、早餐份数相同、取消大类一致、同币种、同一价格口径。仅作参考比较，不是严格最低价。",
+            "currency": "CNY",
+            "lowest_price_per_night": 2125,
+            "lowest_total_price": 4250,
+            "offers": [
+              {
+                "offer_id": "offer_ae3edd7932f12c85",
+                "channel_label": "公开住宿价渠道二",
+                "price_per_night": 2125,
+                "total_price": 4250,
+                "price_per_room_per_night": 2125,
+                "price_all_rooms_per_night": 2125,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "meal_plan": "Breakfast for 2",
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00",
+                "tax_included": null,
+                "inventory_status": "unknown",
+                "flags": [
+                  "tax_included_unknown",
+                  "inventory_unknown",
+                  "on_request_unknown"
+                ]
+              },
+              {
+                "offer_id": "offer_002f0b7a2516e175",
+                "channel_label": "海外公开价",
+                "price_per_night": 2150,
+                "total_price": 4300,
+                "price_per_room_per_night": 2150,
+                "price_all_rooms_per_night": 2150,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "meal_plan": "Breakfast for 2",
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00",
+                "tax_included": false,
+                "inventory_status": "unknown",
+                "flags": [
+                  "inventory_unknown",
+                  "on_request_unknown"
+                ]
+              },
+              {
+                "offer_id": "offer_c3be4e96702cd4cc",
+                "channel_label": "高端权益价",
+                "price_per_night": 2300,
+                "total_price": 4600,
+                "price_per_room_per_night": 2300,
+                "price_all_rooms_per_night": 2300,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "meal_plan": "Breakfast for 2",
+                "cancel_policy": "Free cancellation before 2027-03-14 18:00",
+                "tax_included": null,
+                "inventory_status": "unknown",
+                "flags": [
+                  "tax_included_unknown",
+                  "inventory_unknown",
+                  "on_request_unknown"
+                ]
+              },
+              {
+                "offer_id": "offer_b5e0ddae008212d3",
+                "channel_label": "奢隐",
+                "price_per_night": 2461,
+                "total_price": 4922,
+                "price_per_room_per_night": 2461,
+                "price_all_rooms_per_night": 2461,
+                "room_name": "Deluxe King Room",
+                "bed_type": "1 King Bed",
+                "meal_plan": "Breakfast for 2",
+                "cancel_policy": "Free cancellation until 2027-03-13 18:00 (hotel local time)",
+                "tax_included": null,
+                "inventory_status": "unknown",
+                "flags": [
+                  "tax_included_unknown",
+                  "inventory_unknown",
+                  "on_request_unknown"
+                ]
+              }
+            ]
+          }
+        ],
+        "customer_pricing": true,
+        "customer_sanitized": true,
+        "read_only": true,
+        "notes": [
+          "只读参考价：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。",
+          "不同渠道的房型、早餐份数、税费、权益和取消条件可能不同；只有同一条件组内的报价才可直接比较，其余不得宣称最低。",
+          "对客报价最终以奢隐确认为准；库存未确认或需人工确认时会明确提示。"
+        ]
+      }
+    }
+  ]
+}

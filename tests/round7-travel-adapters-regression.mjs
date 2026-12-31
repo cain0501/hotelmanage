@@ -383,7 +383,7 @@ function trivagoPayload(price = '¥100', options = {}) {
     },
   });
   const result = await queryDirectRateAward({
-    hotelName: 'The Times Square EDITION', city: 'New York', chain: 'marriott', checkIn: DATE_IN, checkOut: DATE_OUT,
+    hotelName: 'The Times Square EDITION', city: 'New York', chain: 'marriott', hotelCode: 'NYCED', checkIn: DATE_IN, checkOut: DATE_OUT,
     adults: 2, rooms: 1, childAges: [8], currency: 'USD',
   }, { apiKey: 'dr_test_key', fetchImpl: server.fetchImpl });
   assert.equal(result.status, 'ok');
@@ -395,8 +395,13 @@ function trivagoPayload(price = '¥100', options = {}) {
   assert.equal(result.offers[0].inventoryStatus, 'known');
   assert.equal(result.offers[0].inventoryRemaining, 2);
   assert.equal(result.metadata.credits_charged, 1);
-  assert.ok(server.calls.some(call => call.name === 'hotels'));
+  assert.equal(server.calls.some(call => call.name === 'hotels'), false, 'a verified hotel code must skip the extra city lookup');
   assert.ok(server.calls.some(call => call.name === 'award'));
+  const noCode = await queryDirectRateAward({
+    hotelName: 'The Times Square EDITION', city: 'New York', chain: 'marriott', checkIn: DATE_IN, checkOut: DATE_OUT,
+    adults: 2, rooms: 1, currency: 'USD',
+  }, { apiKey: 'dr_test_key', fetchImpl: server.fetchImpl });
+  assert.equal(noCode.status, 'needs_input', 'a city alone must not trigger a paid code-resolution lookup');
   const noChain = await queryDirectRateAward({
     hotelName: 'The Times Square EDITION', city: 'New York', checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, rooms: 1,
   }, { apiKey: 'dr_test_key', fetchImpl: server.fetchImpl });

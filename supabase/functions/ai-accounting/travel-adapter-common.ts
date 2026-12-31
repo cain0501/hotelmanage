@@ -50,6 +50,8 @@ export type TravelOffer = {
   ratePlanName?: string;
   bedType?: string;
   mealPlan?: string;
+  /** Explicit meal/breakfast count from the supplier, when available. */
+  mealAmount?: number;
   cancellationPolicy?: string;
   refundable?: boolean | null;
   pointsPerNight?: number;
@@ -59,6 +61,10 @@ export type TravelOffer = {
   centsPerPoint?: number;
   lowestCash?: number;
   lowestCashCurrency?: string;
+  /** Award program id (for example marriott/ihg/hyatt); never a live currency rate. */
+  awardProgram?: string;
+  /** Explicit additional cash fees for an award booking, when returned. */
+  cashFees?: number;
   inventoryStatus?: 'known' | 'unknown';
   inventoryRemaining?: number | null;
   isOnRequest?: boolean | null;
