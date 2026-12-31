@@ -254,9 +254,11 @@ function assertNoInternal(value, message) {
   assert.equal('commission_known' in byId.get('liteapi').offers[0], false);
   assert.equal(byId.get('liteapi').offers[0].net_total, 1000);
   assert.equal(byId.get('liteapi').offers[0].total_price, 1000);
-  assert.equal(byId.get('flybest').offers[0].commission_amount, 300);
-  assert.equal(byId.get('flybest').offers[0].commission_rate_percent, 10);
-  assert.equal(byId.get('flybest').offers[0].room_name, 'Deluxe Room - Commission 10%', 'internal view keeps supplier room text and commission');
+  assert.equal('commission_amount' in byId.get('flybest').offers[0], false, 'advisor/supplier commission must be ignored even when FlyBest returns it');
+  assert.equal('commission_rate_percent' in byId.get('flybest').offers[0], false, 'advisor/supplier commission rate must be ignored');
+  assert.equal(byId.get('flybest').offers[0].commission_estimate_percent, 8, 'internal view uses the system 8% estimate instead');
+  assert.equal('commission_estimate' in byId.get('flybest').offers[0], false, 'no pretax base means no estimated amount');
+  assert.equal(byId.get('flybest').offers[0].room_name, 'Deluxe Room - Commission 10%', 'internal view keeps supplier room text');
   const directrate = byId.get('directrate');
   assert.equal(directrate.channel_label, '积分渠道');
   assert.equal(directrate.offers[0].price_kind, 'points');

@@ -458,7 +458,8 @@ function assertCustomerWhitelist(offer) {
 }
 
 // ---------------------------------------------------------------------------
-// 6. FlyBest: structured commission only, perks never absorb commission text.
+// 6. FlyBest: advisor/supplier commission is ignored (游虾 calculates its own
+// 8%/9% estimate), and perks never absorb commission text.
 // ---------------------------------------------------------------------------
 {
   const mytour = makeMcpServer({
@@ -485,19 +486,22 @@ function assertCustomerWhitelist(offer) {
   }, { accessToken: 'fly_test_token', fetchImpl: routerFetch([mytour, flybestServer]) });
   assert.equal(result.status, 'ok');
   const raw = result.offers[0];
-  assert.equal(raw.commissionKnown, true);
-  assert.equal(raw.commissionAmount, 300);
-  assert.equal(raw.commissionCurrency, 'CNY');
-  assert.equal(raw.commissionRatePercent, 10);
-  assert.equal(raw.commissionBasis, 'room_total');
+  assert.equal(raw.commissionKnown, false, 'advisor/supplier commission is not trusted');
+  assert.equal(raw.commissionAmount, undefined);
+  assert.equal(raw.commissionCurrency, undefined);
+  assert.equal(raw.commissionRatePercent, undefined);
+  assert.equal(raw.commissionBasis, undefined);
   assert.equal(raw.roomName, 'Deluxe Room - Commission 10%', 'internal room name keeps the supplier text');
   assert.equal(raw.ratePlanName, 'Virtuoso', 'the rate-plan name is kept separately, never merged into the room name');
   assert.deepEqual(raw.perks, ['每日早餐', 'USD 100 酒店消费额度', 'FlyBest 专属礼遇'], 'commission text must not be included in perks; internal text is kept raw');
   assert.equal(raw.cancellationPolicy, '2027-01-16 前可免费取消；FlyBest 权益价方案');
   const internal = buildInternalHotelOffer(raw, 'flybest', 2, 1, '权益渠道');
-  assert.equal(internal.commission_amount, 300);
+  assert.equal('commission_amount' in internal, false, 'advisor commission never reaches the internal offer');
+  assert.equal('commission_rate_percent' in internal, false);
+  assert.equal(internal.commission_estimate_percent, 8, 'system estimate uses its own 8% rule');
+  assert.equal('commission_estimate' in internal, false, 'no verified pretax base means no amount');
   assert.deepEqual(internal.perks, ['每日早餐', 'USD 100 酒店消费额度', 'FlyBest 专属礼遇'], 'internal perks keep supplier wording');
-  assert.equal(internal.room_name, 'Deluxe Room - Commission 10%', 'internal offer keeps the original room text and commission fields');
+  assert.equal(internal.room_name, 'Deluxe Room - Commission 10%', 'internal offer keeps the original room text; advisor commission fields are ignored');
   assert.equal(internal.rate_plan_name, 'Virtuoso');
   assert.equal(internal.cancel_policy, '2027-01-16 前可免费取消；FlyBest 权益价方案');
   const customer = buildCustomerHotelOffer(raw, 'flybest', 2, 1);
@@ -533,8 +537,10 @@ function assertCustomerWhitelist(offer) {
   assert.equal(employee.customer_pricing, false);
   assert.equal(employee.rows[0].channel_id, 'flybest');
   assert.equal(employee.rows[0].channel_label, '权益价渠道二', 'internal labels keep the real channel identity for employees');
-  assert.equal(employee.rows[0].offers[0].commission_amount, 300, 'employees keep structured commission');
-  assert.equal(employee.rows[0].offers[0].commission_rate_percent, 10);
+  assert.equal('commission_amount' in employee.rows[0].offers[0], false, 'advisor/supplier commission is ignored end-to-end');
+  assert.equal('commission_rate_percent' in employee.rows[0].offers[0], false, 'advisor/supplier commission rate is ignored end-to-end');
+  assert.equal(employee.rows[0].offers[0].commission_estimate_percent, 8, 'employees see the system 8% estimate rule');
+  assert.equal('commission_estimate' in employee.rows[0].offers[0], false, 'no verified pretax base means no estimated amount');
   assert.equal(employee.rows[0].offers[0].room_name, 'Deluxe Room - Commission 10%');
   assert.equal(employee.customer_quotes.length, 1);
   assert.equal(employee.customer_quotes[0].channel_label, '高端权益价', 'employee-generated customer quotes use the public channel name');
@@ -671,7 +677,9 @@ function assertCustomerWhitelist(offer) {
   assert.equal(estimate.commission_estimate_currency,'CNY');
   assert.equal(estimate.total_price,3000);
   assert.equal(estimate.commission_known,false);
-  assert.equal((await sample({total_before_tax:2500,commission:0})).commission_estimate,undefined);
+  const zeroAdvisorCommission = await sample({ total_before_tax: 2500, commission: 0 });
+  assert.equal(zeroAdvisorCommission.commission_known, false, 'advisor zero commission is ignored');
+  assert.equal(zeroAdvisorCommission.commission_estimate, 200, 'our own 8% estimate still applies');
   for(const fields of [{},{total_before_tax:'2500 per night'},{total_before_tax:3100},
     {total_before_tax:{amount:2500,currency:'USD'}},{total_before_tax:2500,pre_tax_total:2400}]){
     assert.equal((await sample(fields)).commission_estimate,undefined);

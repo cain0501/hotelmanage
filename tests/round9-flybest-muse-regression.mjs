@@ -229,6 +229,42 @@ const ratesText = [
   assert.ok(result.offers.some(offer => offer.currency === 'JPY' && offer.priceKind === 'perks'));
 }
 
+// Even if FlyBest returns a structured JSON rate with an advisor commission
+// field, that field is ignored; our own 8% estimate is used from the pretax
+// base instead.
+{
+  const mytour = makeMcpServer({
+    url: 'https://mytour.travel/mcp',
+    handlers: { find_hotel: () => ({ count: 1, candidates: [{ name: 'Rosewood Guangzhou', city: 'Guangzhou', gds: { sabre: 'RW 324222' } }] }) },
+  });
+  const flybest = makeMcpServer({
+    url: 'https://ai.flybest.org/mcp',
+    handlers: {
+      sabre_hotel_rates_coded: () => ({
+        rates: [{
+          room_name: 'Deluxe Room', rate_name: 'Virtuoso', total_price: 3000, currency: 'CNY',
+          pretax_room_total: 2500, breakfast_included: true, refundable: true, perks: ['每日早餐'],
+          commission: { amount: 300, currency: 'CNY', rate: 10, basis: 'room_total' },
+        }],
+      }),
+    },
+  });
+  const result = await queryFlyBestHotel({
+    hotelName: '广州瑰丽酒店', hotelNameAliases: ['Rosewood Guangzhou'], city: 'Guangzhou',
+    checkIn: DATE_IN, checkOut: DATE_OUT, adults: 2, rooms: 1, currency: 'CNY',
+  }, { accessToken: 'fly_test_token', fetchImpl: routerFetch([mytour, flybest]) });
+  assert.equal(result.status, 'ok');
+  const offer = result.offers[0];
+  assert.equal(offer.commissionKnown, false, 'advisor commission is not trusted');
+  assert.equal(offer.commissionAmount, undefined, 'advisor commission amount is not copied');
+  assert.equal(offer.commissionRatePercent, undefined, 'advisor commission rate is not copied');
+  assert.equal(offer.pretaxRoomTotal, 2500);
+  const internal = buildInternalHotelOffer(offer, 'flybest', 1, 1, '权益价渠道二');
+  assert.equal(internal.commission_estimate_percent, 8);
+  assert.equal(internal.commission_estimate, 200, 'system estimate uses 2500 × 8%');
+  assert.equal('commission_amount' in internal, false, 'advisor commission never reaches the internal offer');
+}
+
 // Draft/order commission uses the same 8% / 9% rule when the source text
 // explicitly says the booking is paid in full at booking.
 {

@@ -1017,90 +1017,6 @@ function findFlyBestRateRecords(payload: unknown, depth = 0): Record<string, unk
   return [];
 }
 
-const FLYBEST_COMMISSION_AMOUNT_KEYS = [
-  'commission', 'commission_amount', 'commissionAmount', 'supplier_commission', 'supplierCommission',
-  'total_commission', 'totalCommission',
-];
-const FLYBEST_COMMISSION_RATE_KEYS = ['commission_rate', 'commissionRate', 'commission_percent', 'commissionPercent'];
-const FLYBEST_COMMISSION_BASIS_KEYS = ['commission_basis', 'commissionBasis'];
-
-/**
- * FlyBest commission is shown only when the supplier returns a structured
- * amount (or an explicit zero). Natural-language text, percentages without a
- * verified basis, and other channels' rates are never converted into an amount.
- */
-function flyBestCommission(record: Record<string, unknown>): {
-  known: boolean;
-  amount?: number;
-  currency?: string;
-  ratePercent?: number;
-  basis?: string;
-} {
-  let ratePercent: number | undefined;
-  for (const key of FLYBEST_COMMISSION_RATE_KEYS) {
-    const value = record[key];
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      ratePercent = value;
-      break;
-    }
-  }
-  let basis: string | undefined;
-  for (const key of FLYBEST_COMMISSION_BASIS_KEYS) {
-    const value = asString(record[key]);
-    if (value) {
-      basis = value.slice(0, 80);
-      break;
-    }
-  }
-  const presentKeys = FLYBEST_COMMISSION_AMOUNT_KEYS.filter((key) => {
-    const value = record[key];
-    return value !== null && value !== undefined && value !== '';
-  });
-  if (!presentKeys.length) return { known: false, ...(ratePercent !== undefined ? { ratePercent } : {}), ...(basis ? { basis } : {}) };
-  const parsed: Array<{ amount: number; currency?: string }> = [];
-  for (const key of presentKeys) {
-    const value = record[key];
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      parsed.push({
-        amount: value,
-        currency: asString(record.commission_currency) || asString(record.commissionCurrency),
-      });
-      continue;
-    }
-    if (isRecord(value)) {
-      const amount = asNumber(value.amount ?? value.total ?? value.value);
-      if (amount === undefined) continue;
-      parsed.push({
-        amount,
-        currency: asString(value.currency) || asString(value.currency_code)
-          || asString(record.commission_currency) || asString(record.commissionCurrency),
-      });
-      if (ratePercent === undefined) {
-        const nestedRate = asNumber(value.rate ?? value.percent ?? value.percentage);
-        if (nestedRate !== undefined) ratePercent = nestedRate;
-      }
-      if (!basis) {
-        const nestedBasis = asString(value.basis) || asString(value.basis_type) || asString(value.applies_to);
-        if (nestedBasis) basis = nestedBasis.slice(0, 80);
-      }
-      continue;
-    }
-    // A free-text string is not a verifiable structured commission field.
-    return { known: false, ...(ratePercent !== undefined ? { ratePercent } : {}), ...(basis ? { basis } : {}) };
-  }
-  if (!parsed.length) return { known: false, ...(ratePercent !== undefined ? { ratePercent } : {}), ...(basis ? { basis } : {}) };
-  const unique = new Map(parsed.map(item => [`${item.amount}|${item.currency || ''}`, item]));
-  if (unique.size > 1) return { known: false, ...(ratePercent !== undefined ? { ratePercent } : {}), ...(basis ? { basis } : {}) };
-  const only = Array.from(unique.values())[0];
-  return {
-    known: true,
-    amount: only.amount,
-    ...(only.currency ? { currency: only.currency } : {}),
-    ...(ratePercent !== undefined ? { ratePercent } : {}),
-    ...(basis ? { basis } : {}),
-  };
-}
-
 function flyBestPerks(record: Record<string, unknown>): string[] {
   const source = record.perks ?? record.benefits ?? record.inclusions ?? record.amenities;
   const raw: unknown[] = Array.isArray(source) ? source : source === undefined || source === null ? [] : [source];
@@ -1173,7 +1089,6 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
     ? refundableRaw
     : typeof freeCancel === 'boolean' ? freeCancel : null;
   const perks = flyBestPerks(record);
-  const commission = flyBestCommission(record);
   const bases = ['pretax_room_total','room_total_before_tax','total_before_tax','totalBeforeTax','pre_tax_total']
     .filter(key => record[key] != null).map(key => {
       const raw = record[key];
@@ -1215,12 +1130,11 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
     isOnRequest: null,
     hotelName,
     perks,
-    commissionKnown: commission.known,
+    // FlyBest's own commission field belongs to the advisor. 游虾's expected
+    // commission is calculated only from the verified pretax base (8%, or 9%
+    // for a clearly full-prepaid row) by buildInternalHotelOffer.
+    commissionKnown: false,
     ...(verifiedBase ? { pretaxRoomTotal:base.amount, pretaxCurrency:baseCurrency } : {}),
-    ...(commission.known && commission.amount !== undefined ? { commissionAmount: commission.amount } : {}),
-    ...(commission.currency ? { commissionCurrency: commission.currency } : {}),
-    ...(commission.ratePercent !== undefined ? { commissionRatePercent: commission.ratePercent } : {}),
-    ...(commission.basis ? { commissionBasis: commission.basis } : {}),
     priceNote: [
       'FlyBest 权益价，只查价不在该渠道下单',
       rateName ? `方案：${rateName}` : '',
