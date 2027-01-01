@@ -360,6 +360,7 @@
     <link rel="stylesheet" href="travel-channels.css?v=20261231-105" />
     <link rel="stylesheet" href="round8-quote-ui.css?v=20270101-0315" />
     <link rel="stylesheet" href="round8-price-table.css?v=20270101-0315" />
+    <link rel="stylesheet" href="ui-polish.css?v=20270101-1730" />
 </head>
   <body>
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -384,6 +385,7 @@
         <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5M6.5 10.5L12 5l5.5 5.5"/></symbol>
         <symbol id="icon-doc" viewBox="0 0 24 24"><path d="M7 3.5h7l3 3V20H7z"/><path d="M14 3.5V7h3M9.5 12h5M9.5 15.5h5"/></symbol>
         <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 7l5 5-5 5"/></symbol>
+        <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="M15.4 15.4l4.1 4.1"/></symbol>
       </defs>
     </svg>
 
@@ -696,9 +698,9 @@
             <span>会话</span>
             <button class="assistant-new-chat" id="newAssistantConversation" type="button"><svg class="nav-svg" aria-hidden="true"><use href="#icon-plus"></use></svg>新建对话</button>
           </div>
-          <label class="assistant-history-search"><input id="assistantHistorySearch" type="search" aria-label="搜索会话" placeholder="搜索酒店、日期或任务" autocomplete="off" /></label>
+          <label class="assistant-history-search"><svg class="assistant-search-icon nav-svg" aria-hidden="true"><use href="#icon-search"></use></svg><input id="assistantHistorySearch" type="search" aria-label="搜索会话" placeholder="搜索酒店、日期或任务" autocomplete="off" /></label>
           <div id="assistantConversationHistory" class="assistant-history"></div>
-          <button class="assistant-history-toggle" id="toggleAssistantHistory" type="button"><span id="toggleAssistantHistoryLabel">查看全部会话</span><svg class="nav-svg" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
+          <button class="assistant-history-toggle" id="toggleAssistantHistory" type="button" aria-controls="assistantConversationHistory" aria-expanded="false"><span id="toggleAssistantHistoryLabel">查看全部会话</span><svg class="nav-svg" aria-hidden="true"><use href="#icon-arrow"></use></svg></button>
         </section>
         <div class="ai-workbench" id="aiWorkbench">
             <section class="ai-chat-pane">
@@ -1114,7 +1116,7 @@
 <script src="hotels.js?v=123"></script>
 <script src="operations.js?v=121"></script>
 <script src="journal.js?v=122"></script>
-<script src="app.js?v=20261231-140"></script>
+<script src="app.js?v=20270101-1730"></script>
 <script src="travel-channels.js?v=20261231-106"></script>
     <script src="round8-quote-model.js?v=20261231-140"></script>
     <script src="round8-quote-stream.js?v=20261231-140"></script>

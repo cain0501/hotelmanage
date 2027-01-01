@@ -1881,7 +1881,9 @@ function showView(view){
   document.querySelectorAll('.ai-topbar-only').forEach(el=>el.classList.toggle('hidden',view!=='ai'));
   const titles={hotels:'酒店资料库',home:'工作台',calendar:'入住日历',dashboard:'经营报表',orders:'订单中心',ledger:'资金流水',otherIncome:'其它收入',quality:'数据待办',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置'};
   const currentConversation=assistantConversations.find(item=>item.id===assistantConversationId);
-  byId('viewTitle').textContent=view==='ai'?(currentConversation?assistantConversationLabel(currentConversation):'AI 工作台'):(titles[view]||'AI 工作台');
+  const viewTitle=byId('viewTitle');
+  const nextViewTitle=view==='ai'?(currentConversation?assistantConversationLabel(currentConversation):'AI 工作台'):(titles[view]||'AI 工作台');
+  if(viewTitle){viewTitle.textContent=nextViewTitle;viewTitle.title=nextViewTitle;}
   byId('viewEyebrow').textContent=view==='ai'?'AI 工作台 / 当前会话':'奢隐旅业工作台';
   if(view==='ai')renderAssistantConversationHistory();
   if(view==='ai'||view==='settings')syncAiSettingsForm();
@@ -3327,25 +3329,28 @@ async function initApp(){
 }
 function assistantConversationLabel(conversation){const title=String(conversation?.title||'').trim();if(title&&title!=='AI 工作台')return title;const summary=String(conversation?.summary||'').replace(/\s+/g,' ').trim();return summary?summary.slice(0,28):(title||'未命名对话');}
 function assistantConversationStatusLabel(status){return status==='archived'?'已归档':'使用中';}
-function updateAssistantConversationHeader(){const conversation=assistantConversations.find(item=>item.id===assistantConversationId);const title=byId('assistantConversationTitle'),meta=byId('assistantConversationMeta');if(title)title.textContent=assistantConversationLabel(conversation);if(meta)meta.textContent=conversation?`${assistantConversationStatusLabel(conversation.status)} · 只保留最近 100 条消息，清空不会影响订单和知识库`:'聊天记录会保存在当前会话中';if(activeView==='ai'){const viewTitle=byId('viewTitle');if(viewTitle)viewTitle.textContent=conversation?assistantConversationLabel(conversation):'AI 工作台';}}
+function updateAssistantConversationHeader(){
+  const conversation=assistantConversations.find(item=>item.id===assistantConversationId);
+  const title=byId('assistantConversationTitle'),meta=byId('assistantConversationMeta');
+  const label=conversation?assistantConversationLabel(conversation):'';
+  if(title){title.textContent=label||'未命名对话';title.title=label||'未命名对话';}
+  if(meta)meta.textContent=conversation?`${assistantConversationStatusLabel(conversation.status)} · 只保留最近 100 条消息，清空不会影响订单和知识库`:'聊天记录会保存在当前会话中';
+  if(activeView==='ai'){
+    const viewTitle=byId('viewTitle');
+    if(viewTitle){const next=label||'AI 工作台';viewTitle.textContent=next;viewTitle.title=next;}
+  }
+}
 function assistantConversationTimeLabel(item){
   const raw=item?.updated_at||item?.created_at;if(!raw)return '';
   const date=new Date(raw);if(Number.isNaN(date.getTime()))return '';
-  const now=new Date();
-  if(date.toDateString()===now.toDateString())return date.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
-  return `${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+  // The date group already carries the day; each row only needs the time.
+  // Use the same China calendar as assistantConversationDay so both agree.
+  return date.toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:false});
 }
 function assistantConversationDay(item){
   const raw=item?.updated_at||item?.created_at;if(!raw)return '';
   const date=new Date(raw);if(Number.isNaN(date.getTime()))return '';
   return new Date(date.getTime()+8*60*60*1000).toISOString().slice(0,10);
-}
-function assistantConversationDuplicateHint(item){
-  const when=String(item?.updated_at||item?.created_at||'').trim();
-  let label='';
-  if(when){const date=new Date(when);if(!Number.isNaN(date.getTime()))label=date.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});}
-  const summary=String(item?.summary||'').replace(/\s+/g,' ').trim().slice(0,28);
-  return [label,summary].filter(Boolean).join(' · ')||`会话 ${String(item?.id||'').slice(0,8)}`;
 }
 function renderAssistantConversationHistory(){
   const panel=byId('assistantConversationHistory');if(!panel)return;
@@ -3355,7 +3360,10 @@ function renderAssistantConversationHistory(){
   const query=String(assistantHistoryQuery||'').trim().toLowerCase();
   const source=assistantHistoryOpen||query?assistantConversations:activeConversations.slice(0,6);
   const visible=query?source.filter(item=>[assistantConversationLabel(item),item.summary,item.id].filter(Boolean).join(' ').toLowerCase().includes(query)):source;
-  const toggleLabel=byId('toggleAssistantHistoryLabel');if(toggleLabel)toggleLabel.textContent=assistantHistoryOpen?'收起会话':'查看全部会话';
+  const toggle=byId('toggleAssistantHistory'),toggleLabel=byId('toggleAssistantHistoryLabel');
+  if(toggleLabel)toggleLabel.textContent=assistantHistoryOpen?'收起会话':'查看全部会话';
+  if(toggle){toggle.setAttribute('aria-expanded',assistantHistoryOpen?'true':'false');toggle.setAttribute('aria-controls','assistantConversationHistory');}
+  toggle?.closest('.assistant-sidebar')?.classList.toggle('is-history-open',assistantHistoryOpen);
   if(!visible.length){panel.innerHTML=`<div class="assistant-history-empty">${query?'没有匹配的会话':'还没有会话'}</div>`;return;}
   const titleCounts=new Map();
   for(const item of assistantConversations){const title=assistantConversationLabel(item);titleCounts.set(title,(titleCounts.get(title)||0)+1);}
@@ -3371,8 +3379,10 @@ function renderAssistantConversationHistory(){
     const archived=item.status==='archived',active=item.id===assistantConversationId;
     const title=assistantConversationLabel(item);
     const duplicate=(titleCounts.get(title)||0)>1;
-    const context=duplicate?assistantConversationDuplicateHint(item):String(item.summary||'').replace(/\s+/g,' ').trim().slice(0,32);
-    return `<div class="assistant-history-item ${archived?'archived':''} ${active?'current':''}"><button class="assistant-history-open" type="button" data-open-assistant-conversation="${escapeHtml(item.id)}" title="${escapeHtml([title,context].filter(Boolean).join(' · '))}" ${archived?'disabled':''}><span class="assistant-history-title">${escapeHtml(title)}</span>${context?`<span class="assistant-history-context">${escapeHtml(context)}</span>`:''}<span class="assistant-history-time">${escapeHtml(assistantConversationTimeLabel(item))}</span></button>${archived?`<button class="assistant-history-restore" type="button" data-restore-assistant-conversation="${escapeHtml(item.id)}">恢复</button>`:''}</div>`;
+    const summary=String(item.summary||'').replace(/\s+/g,' ').trim();
+    const fullContext=duplicate?(summary&&summary!==title?summary:'同名会话'):summary;
+    const context=fullContext.slice(0,40);
+    return `<div class="assistant-history-item ${archived?'archived':''} ${active?'current':''}"><button class="assistant-history-open" type="button" data-open-assistant-conversation="${escapeHtml(item.id)}" title="${escapeHtml([title,fullContext].filter(Boolean).join(' · '))}" ${archived?'disabled':''}><span class="assistant-history-title">${escapeHtml(title)}</span>${context?`<span class="assistant-history-context">${escapeHtml(context)}</span>`:''}<span class="assistant-history-time">${escapeHtml(assistantConversationTimeLabel(item))}</span></button>${archived?`<button class="assistant-history-restore" type="button" data-restore-assistant-conversation="${escapeHtml(item.id)}">恢复</button>`:''}</div>`;
   }).join('')}</div>`).join('');
 }
 async function loadAssistantConversations(){
@@ -3465,14 +3475,44 @@ async function loadAssistantWorkspace(){
     renderAssistantConversation();renderKnowledgeList();renderMemoryList();
   }
 }
+function assistantConversationTitleFromQuestion(question,data){
+  const draft=data?.draft;
+  if(draft?.intent==='order'&&draft.order?.supplier)return `${String(draft.order.supplier).trim()} · 订单草稿`;
+  const firstLine=String(question||'').split(/\n/).map(line=>line.trim()).find(Boolean)||'';
+  if(!firstLine)return '';
+  const cleanClause=clause=>clause.replace(/\s+/g,' ')
+    .replace(/20\d{2}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2}\s*[日号]?)?/g,' ')
+    .replace(/\d{1,2}\s*月\s*\d{1,2}\s*[日号]/g,' ')
+    .replace(/(?:入住|离店)/g,' ')
+    .replace(/(?:住|共)\s*\d+\s*(?:晚|间|天)?/g,' ')
+    .replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1')
+    .replace(/\s+/g,' ').trim();
+  const clauses=firstLine.split(/[，,。；;！!？?]/).map(item=>item.trim()).filter(Boolean);
+  let title='';
+  for(const clause of clauses){
+    const candidate=cleanClause(clause)
+      .replace(/^(?:(?:麻烦|请)\s*)?(?:帮我|帮忙)?\s*/,'')
+      .replace(/^(?:查一下|看一下|看看|查询|查价|搜索|搜一下|找一下|预订|订一下)\s*/,'')
+      .replace(/^[的至到关于有关\s:：]+/,'')
+      .replace(/^[，,。；;：:\s]+|[，,。；;：:\s]+$/g,'')
+      .trim();
+    if(candidate&&!/^[\d\s年月日号./-]+$/.test(candidate)){title=candidate;break;}
+  }
+  if(!title)title=cleanClause(firstLine);
+  if(!title||/^[\d\s年月日号./-]+$/.test(title))return '';
+  if(title.length>22)title=title.slice(0,22).replace(/[\s,，。；;：:]+$/,'')+'…';
+  return title;
+}
 async function autoTitleAssistantConversation(question,data,conversationId=assistantConversationId,userId=currentUser?.id){
   const conversation=assistantConversations.find(item=>item.id===conversationId);
-  if(!conversation||(conversation.title&&conversation.title!=='AI 工作台'))return;
-  const draft=data?.draft;
-  let title='';
-  if(draft?.intent==='order'&&draft.order?.supplier)title=`${String(draft.order.supplier).trim()} · 订单草稿`;
-  if(!title){const first=String(question||'').split(/\n/).map(line=>line.trim()).find(Boolean)||'';title=first.replace(/\s+/g,' ').slice(0,26);}
-  if(!title||title==='AI 工作台')return;
+  if(!conversation)return;
+  const firstLine=String(question||'').split(/\n/).map(line=>line.trim()).find(Boolean)||'';
+  const legacyAutoTitle=firstLine.replace(/\s+/g,' ').slice(0,26);
+  const legacyAutoTitleHasDetail=/(?:20\d{2}\s*[-/.年]\s*\d{1,2}|\d{1,2}\s*月\s*\d{1,2}\s*[日号]|(?:入住|离店|住|共)\s*\d)/.test(legacyAutoTitle);
+  const replaceLegacyTitle=conversation.title===legacyAutoTitle&&(legacyAutoTitle.length===26||legacyAutoTitleHasDetail);
+  if(conversation.title&&conversation.title!=='AI 工作台'&&!replaceLegacyTitle)return;
+  const title=assistantConversationTitleFromQuestion(question,data);
+  if(!title||title==='AI 工作台'||title===conversation.title)return;
   if(!supabaseClient||!currentUser)return;
   const {error}=await supabaseClient.from('assistant_conversations').update({title}).eq('id',conversationId).eq('user_id',userId);
   if(error){console.warn('assistant conversation title update failed',error.message);return;}
