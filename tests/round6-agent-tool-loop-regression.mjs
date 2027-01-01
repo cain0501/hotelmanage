@@ -1665,6 +1665,8 @@ const travelResultRows = result => result.body.data.travel_results?.[0]?.rows ||
     toolCalls: [{ name: 'compare_travel_hotels', arguments: {
       hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
       check_in: '2027-03-15', adults: 2, rooms: 1,
+      // Simulate a model that still echoes last turn's hidden identifiers.
+      directrate_chain: 'marriott', directrate_hotel_code: 'GZ-SH',
     } }],
     finalAnswer: '已切换到广州瑰丽。',
   });
@@ -1672,6 +1674,8 @@ const travelResultRows = result => result.body.data.travel_results?.[0]?.rows ||
   const rosewoodResult = rosewood.body.data.travel_results[0];
   assert.equal(rosewoodResult.query.hotel_name, 'Rosewood Guangzhou');
   assert.equal(rosewoodResult.query.directrate_chain, undefined, 'the old Sheraton group must not leak into Rosewood');
+  assert.equal(rosewood.body.tool_calls[0].arguments.directrate_chain, undefined, 'stale hidden group hint is stripped before execution');
+  assert.equal(rosewood.body.tool_calls[0].arguments.directrate_hotel_code, undefined, 'old hotel code is never reused for a different hotel');
   assert.equal(rosewoodResult.planning.selected.some(item => item.channel_id === 'directrate'), false);
   assert.equal(rosewoodResult.rows.some(row => row.channel_id === 'directrate'), false);
   const awardAfterRosewood = awardCalls();

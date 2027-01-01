@@ -12,6 +12,7 @@ import { hasAnyTravelChannel, travelChannelStatuses } from './travel-channels.ts
 import { mergeTravelChannelSettings } from './travel-channel-settings.ts';
 import { recordTravelChannelObservations } from './travel-channel-settings.ts';
 import {
+  inferLoyaltyChainFromHotelNames,
   legacyDefaultHotelChannelAvailable,
   loadTravelComparisonRuntime,
   runTravelActivityComparison,
@@ -1382,6 +1383,42 @@ function buildTravelStaticRequest(args: Record<string, unknown>): { identifier: 
   };
 }
 
+function normalizeHotelContextName(value: unknown): string {
+  return String(value || '').normalize('NFKC').toLowerCase().replace(/[\s,，、.。·_\-()（）/]+/g, '');
+}
+
+/**
+ * A follow-up may switch hotels in the same sentence that still carries the
+ * previous turn's hidden identifiers. Keep a same-chain hint only when the new
+ * hotel name independently confirms that chain; always drop an old Directrate
+ * code so the new hotel is resolved from its own name/profile instead of
+ * borrowing the previous hotel's points code.
+ */
+function travelArgsForConversationContext(
+  toolName: string,
+  args: Record<string, unknown>,
+  context: Record<string, unknown> | null,
+): Record<string, unknown> {
+  if (toolName !== 'compare_travel_hotels' || !context || typeof context.query !== 'object' || !context.query) return args;
+  const query = context.query as Record<string, unknown>;
+  const previousNames = [query.hotel_name, query.hotel_name_en].map(normalizeHotelContextName).filter(Boolean);
+  const nextNames = [args.hotel_name, args.hotel_name_en].map(normalizeHotelContextName).filter(Boolean);
+  if (!previousNames.length || !nextNames.length) return args;
+  const sameHotel = nextNames.some(name => previousNames.includes(name));
+  if (sameHotel) return args;
+  const changed = { ...args };
+  const oldChain = String(query.directrate_chain || '').trim().toLowerCase();
+  if (oldChain && String(changed.directrate_chain || '').trim().toLowerCase() === oldChain) {
+    const inferred = inferLoyaltyChainFromHotelNames([String(changed.hotel_name || ''), String(changed.hotel_name_en || '')]);
+    if (inferred !== oldChain) delete changed.directrate_chain;
+  }
+  const oldCode = String(query.directrate_hotel_code || '').trim();
+  if (oldCode && String(changed.directrate_hotel_code || '').trim() === oldCode) {
+    delete changed.directrate_hotel_code;
+  }
+  return changed;
+}
+
 function buildHotelComparisonRequest(args: Record<string, unknown>, options: { defaultOneNight?: boolean } = {}): HotelComparisonRequest {
   // Reject out-of-range values before the lenient defaults below can clamp
   // them into a different occupancy than the one the user/model supplied.
@@ -2729,6 +2766,7 @@ Deno.serve(async (request) => {
           } catch {
             normalizedArgs = args;
           }
+          normalizedArgs = travelArgsForConversationContext(toolName, normalizedArgs, recentTravelContext);
           const failureSignature = `${toolName}:${JSON.stringify(normalizedArgs)}`;
           const priorFailures = toolFailureCounts.get(failureSignature) || 0;
           const blockedByRejectedContext = rejectedBusinessContextBlocksToolCall({
@@ -2808,7 +2846,7 @@ Deno.serve(async (request) => {
           if (toolResult.travel_reference) travelResults.push(toolResult.travel_reference as Record<string, unknown>);
           const clientVisibleArgs = customerTravelView && ALL_TRAVEL_TOOL_NAMES.has(toolName)
             ? customerTravelToolArguments(toolName, normalizedArgs)
-            : args;
+            : ALL_TRAVEL_TOOL_NAMES.has(toolName) ? normalizedArgs : args;
           await recordAssistantToolCall(adminClient, user.id, conversationId, runId, toolName, clientVisibleArgs, travelToolResultForStorage(toolName, toolResult));
           toolCalls.push({ name: toolName, arguments: clientVisibleArgs, status: toolResult.error ? 'failed' : 'completed' });
           const modelToolResult = toolResult.travel_reference ? travelToolResultForModel(toolResult) : toolResult;
