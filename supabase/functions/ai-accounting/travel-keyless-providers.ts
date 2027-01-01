@@ -104,15 +104,28 @@ function offerFromTrivagoDeal(deal: Record<string, unknown>, accommodation: Reco
   const pricePerNight = nightly.amount;
   if (pricePerNight === undefined || !(pricePerNight > 0)) return null;
   const currency = asString(deal.currency) || nightly.currency || requestedCurrency;
-  const attributes = Array.isArray(deal.price_attributes)
-    ? deal.price_attributes.filter(isRecord).map(item => String(item.id || item.name || '').toLowerCase()).filter(Boolean)
+  const rawAttributes = Array.isArray(deal.price_attributes)
+    ? deal.price_attributes.filter(isRecord)
     : [];
-  const breakfast = attributes.some(item => /breakfast/.test(item));
+  const attributes = rawAttributes
+    .map(item => String(item.id || item.name || '').toLowerCase())
+    .filter(Boolean);
+  const attributeNames = rawAttributes
+    .map(item => String(item.name || ''))
+    .filter(Boolean);
+  // Trivago often sends roomOnly plus a localized "不含早餐" name. The old
+  // parser only looked for "breakfast" in ids and therefore dropped the
+  // explicit room-only fact, leaving the meal column empty.
+  const roomOnly = attributes.some(item => /^(?:room[\s_-]?only|no[\s_-]?meal|no[\s_-]?breakfast)$/.test(item))
+    || attributeNames.some(name => /不含早|无早|无早餐/.test(name));
+  const breakfastIncluded = attributes.some(item => /breakfast/.test(item))
+    || attributeNames.some(name => /含早(?:餐)?/.test(name) && !/不含早/.test(name));
+  const breakfast = !roomOnly && breakfastIncluded;
   const nonRefundable = attributes.some(item => /non.?refund|nonrefund/.test(item));
   const freeCancel = attributes.some(item => /free.?cancel|refundable/.test(item));
   const payAtProperty = attributes.some(item => /pay.?at.?property/.test(item));
   const refundable = nonRefundable ? false : freeCancel ? true : null;
-  const mealPlan = breakfast ? '含早餐（广告商标注）' : undefined;
+  const mealPlan = roomOnly ? '无早' : breakfast ? '含早餐（广告商标注）' : undefined;
   return {
     priceKind: 'cash',
     currency,
@@ -121,7 +134,10 @@ function offerFromTrivagoDeal(deal: Record<string, unknown>, accommodation: Reco
     totalIsEstimate: stay.amount === undefined,
     priceBasis: 'public_price',
     taxIncluded: null,
-    roomName: undefined,
+    // Trivago's deal payload has no room type. Product decision: label the
+    // otherwise-unspecified room as the base room category rather than
+    // leaving the quote without a room name. Bed and tax fields stay unknown.
+    roomName: '基础房型',
     mealPlan,
     cancellationPolicy: nonRefundable ? '不可取消（广告商标注）' : freeCancel ? '可免费取消（广告商标注，截止时间未返回）' : undefined,
     refundable,
@@ -131,7 +147,7 @@ function offerFromTrivagoDeal(deal: Record<string, unknown>, accommodation: Reco
     providerHotelId: asString(accommodation.accommodation_id),
     bookingUrl: safeHttpUrl(deal.deal_url),
     priceNote: [
-      '公开住宿价，房型细节未返回，税费口径需到广告商页面核对',
+      '公开住宿价，Trivago 未返回具体房型，按基础房型展示；税费口径需到广告商页面核对',
       payAtProperty ? '可能需到店付款' : '',
     ].filter(Boolean).join('；'),
     rawDetails: {
