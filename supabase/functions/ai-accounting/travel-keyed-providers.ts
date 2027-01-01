@@ -1209,18 +1209,25 @@ export async function queryFlyBestHotel(
     }
     const requestedCurrency = String(input.currency || 'CNY').toUpperCase();
     const resolvedHotel = { name: match.name, chain_code: match.chainCode, hotel_code: match.hotelCode, sabre: match.sabreCode };
+    const fullText = textContent.join('\n');
+    // A one-block FlyBest text response contains "[0]" and can look like a
+    // JSON number array to the generic JSON extractor. Treat the known
+    // rate-text shape as text, not as structured content.
+    const textRateShape = /^\s*\d+\s+rates?\s+for\s+hotel\b/im.test(fullText)
+      && /(?:^|\n)\s*\[\d+\]\s+\S+/.test(fullText);
     let payload: unknown = toolResult.structuredContent;
     if (payload === undefined || payload === null) {
-      for (const item of textContent) {
-        const parsed = parseJsonText(item);
-        if (parsed !== undefined) {
-          payload = parsed;
-          break;
+      if (!textRateShape) {
+        for (const item of textContent) {
+          const parsed = parseJsonText(item);
+          if (parsed !== undefined) {
+            payload = parsed;
+            break;
+          }
         }
       }
     }
     if (payload === undefined || payload === null) {
-      const fullText = textContent.join('\n');
       const parsedText = flyBestOffersFromText(fullText, nights, requestedCurrency, match.name || input.hotelName);
       if (parsedText.rateBlocks > 0) {
         if (parsedText.offers.length) {

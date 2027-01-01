@@ -1105,13 +1105,10 @@ export function planHotelComparisonChannels(
         addSkipped(view, role, 'eligibility_not_applicable');
         continue;
       }
-      // Internal/admin view may query FlyBest from its own verified rates
-      // without a pre-saved eligibility flag. Customer view still requires a
-      // confirmed hotel-level eligibility before automatic perks queries.
-      if (customerView && eligibility.benefits !== 'confirmed') {
-        addSkipped(view, role, 'eligibility_unknown');
-        continue;
-      }
+      // Owner policy: ordinary customers may query the enabled/default
+      // benefits channel too. Customer output is still rebuilt through the
+      // explicit allow-list (perks only, FlyBest price unchanged, no
+      // commission/cost/internal ids). An explicit not_applicable flag wins.
       if (mode === 'default' && !view.isDefault) {
         addSkipped(view, role, 'not_default');
         continue;

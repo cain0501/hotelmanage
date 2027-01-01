@@ -94,8 +94,9 @@ const stRegis = {
   assert.equal(skipped(nonDefault, 'directrate').reason_code, 'not_default');
 }
 
-// A02: no-award hotel and unknown hotel must not query Directrate. Unknown
-// eligibility also blocks default-participating benefits/points channels.
+// A02: no-award hotel and unknown hotel must not query Directrate. FlyBest
+// may be queried without a pre-saved hotel profile; Directrate still needs
+// its own eligibility/code rules.
 {
   const noAward = planFor(withDefaultCash({ directrate: { enabled: true, isDefault: true } }), rosewood);
   assert.equal(selectedIds(noAward).includes('directrate'), false);
@@ -119,7 +120,8 @@ const stRegis = {
   });
   assert.equal(selectedIds(pointsUnknown).includes('directrate'), true, 'known chain + enabled/default Directrate must be selected even when eligibility/code are not pre-saved');
   const customerUnknown = planFor(withDefaultCash(), undefined, {}, true);
-  assert.equal(selectedIds(customerUnknown).includes('flybest'), false, 'customer view still requires confirmed benefits eligibility');
+  assert.deepEqual(selectedIds(customerUnknown), ['flybest', 'rollinggo', 'trivago'], 'customer view must include the enabled/default FlyBest channel even without a saved hotel profile');
+  assert.equal(customerUnknown.selected.find(item => item.view.id === 'flybest').selection, 'eligible_benefits');
 }
 
 // A02: unknown eligibility really produces zero adapter traffic when only
@@ -285,4 +287,4 @@ const stRegis = {
   assert.match(result.rows[0].message, /1-10/);
 }
 
-console.log('Round 8 channel planner regression passed: eligibility-gated benefits/points with admin default participation, strict explicit scope, unknown-channel fail-closed, missing points code, Sabre code reuse, zero calls for ineligible channels, helper reuse, children/multi-room skip, legacy gate and Ctrip/customer boundaries');
+console.log('Round 8 channel planner regression passed: customer FlyBest without a saved profile, Directrate eligibility gating, admin default participation, strict explicit scope, unknown-channel fail-closed, missing points code, Sabre code reuse, zero calls for ineligible channels, helper reuse, children/multi-room skip, legacy gate and Ctrip/customer boundaries');
