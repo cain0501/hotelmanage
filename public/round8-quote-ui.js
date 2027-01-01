@@ -347,7 +347,7 @@
     const mealButtons = [
       controlChip('全部', `data-r8-meal="all" data-r8-focus="meal:all:${esc(scope)}"`, filters.meal === 'all'),
       controlChip('无早', `data-r8-meal="none" data-r8-focus="meal:none:${esc(scope)}"`, filters.meal === 'none'),
-      controlChip('双早', `data-r8-meal="double" data-r8-focus="meal:double:${esc(scope)}"`, filters.meal === 'double'),
+      controlChip('含早', `data-r8-meal="double" data-r8-focus="meal:double:${esc(scope)}"`, filters.meal === 'double'),
     ].join('');
     const bedButtons = [
       controlChip('任意床型', `data-r8-bed="all" data-r8-focus="bed:all:${esc(scope)}"`, filters.bed === 'all'),
@@ -454,9 +454,10 @@
   }
 
   function renderOfferFacts(view) {
+    const mealPlan = view.mealPlan && view.mealPlan !== view.breakfastLabel ? view.mealPlan : '';
     const rows = [
       ['床型', `${view.bedLabel}${view.bedType && view.bedType !== view.bedLabel ? ` · ${view.bedType}` : ''}`],
-      ['餐食', `${view.breakfastLabel}${view.mealPlan ? ` · ${view.mealPlan}` : ''}`],
+      ['餐食', `${view.breakfastLabel}${mealPlan ? ` · ${mealPlan}` : ''}`],
       ['税费', view.taxLabel],
       ['库存', `${view.inventoryLabel} · ${view.onRequestLabel}`],
       ['取消政策', view.cancelPolicy || view.cancellationLabel],
@@ -545,7 +546,7 @@
 
   function renderFilterEmptyState(scope, filters) {
     const details = [
-      filters.meal === 'none' ? '无早' : filters.meal === 'double' ? '双早' : '',
+      filters.meal === 'none' ? '无早' : filters.meal === 'double' ? '含早' : '',
       filters.freeCancel ? '免费取消' : '',
       filters.bed !== 'all' ? (M.BED_LABELS[filters.bed] || '指定床型') : '',
     ].filter(Boolean).join('、');
@@ -824,13 +825,19 @@
   }
 
   function rateBenefitText(view) {
-    const text = (Array.isArray(view.perks) ? view.perks : []).join(' ');
-    const meal = /^(?:双早|单早|含早餐|\d+\s*份早餐)$/.test(view.breakfastLabel || '') ? view.breakfastLabel : '';
-    const doubleBreakfast = meal === '双早' || /双早|双人早餐|二人早餐|两份早餐|双份早餐/.test(text);
-    if (!doubleBreakfast && !meal) return '';
-    const credit = rateCreditText(view.perks);
-    const label = meal || '双早';
-    return credit ? `${label} + ${credit}` : label;
+    const list = Array.isArray(view.perks) ? view.perks : [];
+    const breakfast = view.breakfastLabel || '';
+    const meal = /^含早/.test(breakfast)
+      ? '含早'
+      : /^(?:双早|单早|含早餐|\d+\s*份早餐)$/.test(breakfast) ? breakfast : '';
+    const breakfastPerk = !meal
+      && !/^(?:无早|不含早)/.test(breakfast)
+      && /含早|早餐|双早|双人早餐|二人早餐|breakfast/i.test(list.join(' '))
+      ? '含早'
+      : '';
+    const credit = rateCreditText(list);
+    const promotion = list.find(perk => /^(?:住三付二|住四付三|住五付四)$/.test(perk)) || '';
+    return [meal || breakfastPerk, credit, promotion].filter(Boolean).join(' + ');
   }
 
   function ratePlanLabel(view) {
@@ -930,7 +937,7 @@
     else if (view.isReferenceText) addBadge('摘要参考', 'outline');
     else if (view.priceBasisLabel) addBadge(view.priceBasisLabel, 'outline');
     if (view.priceKind === 'perks' && view.priceBasisLabel && view.priceBasisLabel !== '权益价') addBadge(view.priceBasisLabel, 'outline');
-    if (view.breakfastLabel && view.breakfastLabel !== '餐食未返回') addBadge(view.breakfastLabel, view.breakfastLabel === '双早' ? 'soft' : 'outline');
+    if (view.breakfastLabel && view.breakfastLabel !== '餐食未返回') addBadge(view.breakfastLabel, /^含早/.test(view.breakfastLabel) ? 'soft' : 'outline');
     if (strictIds.has(view.id)) addBadge('组内最低', 'strict');
     if (view.isSandbox) addBadge('沙盒价 · 不可报价', 'warn');
     addBadge(view.taxLabel, view.taxIncluded === true ? 'soft' : view.taxIncluded === false ? 'warn' : 'outline');

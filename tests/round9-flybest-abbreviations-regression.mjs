@@ -53,7 +53,7 @@ assert.equal(parsed.publicRates, 1);
 
 const penclub = parsed.offers.find(offer => offer.ratePlanName === 'PENCLUB10 MORE TIME WITH OUR C');
 assert.ok(penclub);
-assert.equal(penclub.mealPlan, '双早', 'BFAST + FOR 2 must become 双早');
+assert.equal(penclub.mealPlan, '含早', 'BFAST + FOR 2 must stay the generic breakfast-included label');
 assert.equal(penclub.mealAmount, 2);
 assert.ok(penclub.perks.includes('每日双人早餐'));
 assert.ok(penclub.perks.includes('$100 消费额度'), 'US100 CR must retain the credit amount');
@@ -63,7 +63,7 @@ assert.equal(penclub.refundable, true);
 
 const virt = parsed.offers.find(offer => offer.ratePlanName === 'VIRTUOSO' && offer.totalPrice === 3607.89);
 assert.ok(virt);
-assert.equal(virt.mealPlan, '双早', 'BFST + 2PP must become 双早');
+assert.equal(virt.mealPlan, '含早', 'BFST + 2PP must stay the generic breakfast-included label');
 assert.equal(virt.mealAmount, 2);
 assert.ok(virt.perks.includes('每日双人早餐'));
 assert.ok(virt.perks.includes('$100 消费额度'), 'HOTEL 100CR must retain the credit amount');
@@ -82,10 +82,10 @@ assert.match(publicRate.cancellationPolicy, /1 day before arrival/);
 
 const uiSource = readFileSync(new URL('../public/round8-quote-ui.js', import.meta.url), 'utf8');
 assert.match(uiSource, /r8-rate-bed" title=/, 'the price table must show parsed bed type next to the room name');
-assert.match(uiSource, /addBadge\(view\.breakfastLabel, view\.breakfastLabel === '双早' \? 'soft' : 'outline'\)/, 'the plan detail must expose a meal badge');
-assert.match(uiSource, /const meal = \/\^\(\?:双早\|单早\|含早餐\|\\d\+\\s\*份早餐\)\$\/\.test\(view\.breakfastLabel \|\| ''\) \? view\.breakfastLabel : ''/, 'the table benefit tag must use parsed breakfast even when perks do not repeat it');
+assert.match(uiSource, /addBadge\(view\.breakfastLabel, \/\^含早\/\.test\(view\.breakfastLabel\) \? 'soft' : 'outline'\)/, 'the plan detail must expose a meal badge');
+assert.match(uiSource, /const meal = \/\^含早\/\.test\(breakfast\)/, 'the table benefit tag must use the generic breakfast label even when perks do not repeat it');
 const priceCss = readFileSync(new URL('../public/round8-price-table.css', import.meta.url), 'utf8');
 assert.match(priceCss, /\.r8-rate-table \.r8-rate-bed \{/, 'the bed tag needs a stable inline style');
 const indexHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-assert.match(indexHtml, /round8-quote-ui\.js\?v=20270101-2110/);
-assert.match(indexHtml, /round8-price-table\.css\?v=20270101-2134/);
+assert.match(indexHtml, /round8-quote-ui\.js\?v=20270101-2233/);
+assert.match(indexHtml, /round8-price-table\.css\?v=20270101-2233/);

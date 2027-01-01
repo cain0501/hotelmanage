@@ -514,7 +514,7 @@ async function scenarioInternalDesktop() {
 
     // Benefits and internal commission are in the row details, not the customer view.
     const benefitsRow = page.locator('.r8-rate-row').filter({ hasText: 'FlyBest' }).first();
-    assert.match(normalize(await benefitsRow.innerText()), /双早 \+ ¥100/, 'perk summary is visible in the table row');
+    assert.match(normalize(await benefitsRow.innerText()), /含早 \+ ¥100/, 'perk summary is visible in the table row');
     assert.equal(normalize(await benefitsRow.innerText()).includes('预计佣金'), false, 'commission stays in the inline detail');
     assert.equal(await benefitsRow.locator('.r8-badge-soft').count(), 0, 'the duplicate 权益价 badge is suppressed');
     await benefitsRow.locator('[data-r8-rate-details]').click();

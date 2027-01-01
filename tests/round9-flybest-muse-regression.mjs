@@ -101,7 +101,7 @@ const ratesText = [
   assert.equal(elite.priceKind, 'perks');
   assert.equal(elite.priceBasis, 'perks_rate');
   assert.equal(elite.totalPrice, 3358.08);
-  assert.equal(elite.mealPlan, '双早');
+  assert.equal(elite.mealPlan, '含早');
   assert.equal(elite.mealAmount, 2);
   assert.ok(elite.perks.includes('每日双人早餐'));
   assert.ok(elite.perks.includes('免费 WiFi'));
@@ -126,7 +126,7 @@ const ratesText = [
   assert.match(eliteAdvance.cancellationPolicy, /不可退款/);
   assert.equal(eliteAdvance.flyBestEstimateRate, 9, 'charge_at_booking equals the total -> full prepayment');
   assert.equal(eliteAdvance.pretaxRoomTotal, 846, 'base = 1000 - 100 service charge - 54 VAT');
-  assert.match(eliteAdvance.mealPlan, /双早/);
+  assert.match(eliteAdvance.mealPlan, /含早/);
 
   assert.equal(publicAdvance.priceKind, 'cash');
   assert.equal(publicAdvance.flyBestEstimateRate, 9);

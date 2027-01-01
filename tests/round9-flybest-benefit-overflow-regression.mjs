@@ -23,7 +23,7 @@ const ratesText = [
 const parsed = flyBestOffersFromText(ratesText, 3, 'USD', 'The Peninsula New York');
 assert.equal(parsed.offers.length, 1);
 const offer = parsed.offers[0];
-assert.equal(offer.mealPlan, '双早');
+assert.equal(offer.mealPlan, '含早');
 assert.equal(offer.mealAmount, 2);
 assert.ok(offer.perks.includes('每日双人早餐'));
 assert.ok(offer.perks.includes('$100 消费额度'));

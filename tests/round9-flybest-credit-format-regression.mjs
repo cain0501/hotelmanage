@@ -34,7 +34,7 @@ assert.equal(parsed.offers.length, 2);
 const virtuoso = parsed.offers.find(offer => offer.ratePlanName === 'VIRTUOSO');
 assert.ok(virtuoso);
 assert.equal(virtuoso.totalPrice, 3016.96);
-assert.equal(virtuoso.mealPlan, '双早');
+assert.equal(virtuoso.mealPlan, '含早');
 assert.ok(virtuoso.perks.includes('每日双人早餐'));
 assert.ok(virtuoso.perks.includes('$100 消费额度'), '100USD HOTEL CREDIT must become $100 credit');
 assert.equal(virtuoso.perks.includes('酒店消费额度（金额未列明）'), false, 'a known credit amount must not remain unspecified');
@@ -42,7 +42,7 @@ assert.equal(virtuoso.perks.includes('酒店消费额度（金额未列明）'),
 const los = parsed.offers.find(offer => offer.ratePlanName === 'VIRTUOSO LOS OFFER');
 assert.ok(los);
 assert.equal(los.totalPrice, 2949.53);
-assert.equal(los.mealPlan, '双早');
+assert.equal(los.mealPlan, '含早');
 assert.ok(los.perks.includes('$100 消费额度'), '100USD MONETARY AMENITY CREDIT must also become $100 credit');
 assert.equal(los.perks.includes('酒店消费额度（金额未列明）'), false);
 

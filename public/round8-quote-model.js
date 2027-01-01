@@ -60,18 +60,31 @@
     if (offer?.refundable === true) return '可退（细则未返回）';
     return '退改未返回';
   };
+  const mealPlanLabel = value => {
+    const raw = text(value);
+    if (!raw) return '';
+    const notes = (raw.match(/[（(][^）)]*[）)]/g) || []).join('');
+    const base = raw.replace(/[（(][^）)]*[）)]/g, '').trim();
+    // Breakfast wording changes with occupancy and room capacity, so display
+    // the generic "含早" instead of asserting a fixed 1/2/4 count. Preserve
+    // supplier caveats such as "（广告商标注）".
+    if (/^(?:含)?(?:双早|单早|早餐|含早|含早餐)$/.test(base)) return `含早${notes}`;
+    return raw;
+  };
   const breakfastLabel = offer => {
     const count = offer?.breakfast_count;
-    const mealPlan = text(offer?.meal_plan);
+    const mealPlan = mealPlanLabel(offer?.meal_plan);
     // A supplier can confirm breakfast without stating how many guests it
-    // covers. That is "含早餐", not "餐食未返回"; keep the count unknown.
-    if (count === null || count === undefined) return mealPlan || '餐食未返回';
+    // covers. That is "含早", not "餐食未返回"; keep the count unknown.
+    if (count === null || count === undefined) {
+      // The primary meal label is the generic "含早"; supplier notes such as
+      // "（广告商标注）" remain in view.mealPlan for the detail block.
+      return /^含早/.test(mealPlan) ? '含早' : (mealPlan || '餐食未返回');
+    }
     const n = Number(count);
     if (!Number.isFinite(n) || n < 0) return mealPlan || '餐食未返回';
     if (n === 0) return '无早';
-    if (n === 1) return '单早';
-    if (n === 2) return '双早';
-    return `${n} 份早餐`;
+    return '含早';
   };
   const taxLabel = offer => offer?.tax_included === true ? '含税' : offer?.tax_included === false ? '未含税' : '税费未标明';
   const inventoryLabel = offer => {
@@ -374,7 +387,7 @@
       bedLabel: bedLabel(offer),
       breakfastCount: offer?.breakfast_count === null || offer?.breakfast_count === undefined ? null : number(offer?.breakfast_count),
       breakfastLabel: breakfastLabel(offer),
-      mealPlan: text(offer?.meal_plan),
+      mealPlan: mealPlanLabel(offer?.meal_plan),
       cancellationClass: text(offer?.cancellation_class) || 'unknown',
       cancellationLabel: cancellationLabel(offer),
       cancelPolicy: text(offer?.cancel_policy),
@@ -517,9 +530,12 @@
     return groups.flatMap(group => Array.isArray(group?.offers) ? group.offers : []);
   }
   function offerMatchesFilters(view, filters = {}) {
+    // The legacy 'double' filter id now means "含早": any breakfast inclusion,
+    // regardless of how many guests the room sleeps. 'none' covers explicit
+    // no-breakfast labels as well as a zero count.
     const meal = filters.meal === 'none' ? 'none' : filters.meal === 'double' ? 'double' : 'all';
-    if (meal === 'none' && view.breakfastCount !== 0) return false;
-    if (meal === 'double' && view.breakfastCount !== 2) return false;
+    if (meal === 'none' && !(view.breakfastCount === 0 || /^(?:无早|不含早)/.test(view.breakfastLabel || ''))) return false;
+    if (meal === 'double' && !(view.breakfastCount > 0 || /含早|早餐|breakfast/i.test(view.breakfastLabel || ''))) return false;
     if (filters.freeCancel === true && view.cancellationClass !== 'free_cancel') return false;
     if (filters.bed && filters.bed !== 'all' && view.bedClass !== filters.bed) return false;
     return true;

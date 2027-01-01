@@ -49,7 +49,7 @@ assert.deepEqual(
   'a dash room identifier must not replace the real room type with the rate-plan name',
 );
 assert.ok(regular.every(offer => offer.roomName !== offer.ratePlanName));
-assert.ok(regular.every(offer => offer.mealPlan === '含早餐'));
+assert.ok(regular.every(offer => offer.mealPlan === '含早'));
 assert.ok(regular.every(offer => offer.priceKind === 'cash' && offer.priceBasis === 'public_price'));
 assert.ok(regular.every(offer => offer.totalPrice === 6996));
 
@@ -58,12 +58,15 @@ assert.deepEqual(
   packages.map(offer => offer.roomName),
   ['Standard Guest Room', 'Guest Room'],
 );
-assert.ok(packages.every(offer => offer.mealPlan === '双早' && offer.mealAmount === 2));
+assert.ok(packages.every(offer => offer.mealPlan === '含早' && offer.mealAmount === 2));
 
 const model = globalThis.Round8QuoteModel;
-assert.equal(model.breakfastLabel({ breakfast_count: null, meal_plan: '含早餐' }), '含早餐');
+assert.equal(model.breakfastLabel({ breakfast_count: null, meal_plan: '含早餐' }), '含早');
 assert.equal(model.breakfastLabel({ breakfast_count: null, meal_plan: '' }), '餐食未返回');
-assert.equal(model.breakfastLabel({ breakfast_count: 2, meal_plan: '含早餐' }), '双早');
+assert.equal(model.breakfastLabel({ breakfast_count: 2, meal_plan: '含早餐' }), '含早');
+assert.equal(model.breakfastLabel({ breakfast_count: 1, meal_plan: '含早' }), '含早');
+assert.equal(model.breakfastLabel({ breakfast_count: 4, meal_plan: '含早' }), '含早');
+assert.equal(model.breakfastLabel({ breakfast_count: 0, meal_plan: '无早' }), '无早');
 
 const indexHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-assert.match(indexHtml, /round8-quote-model\.js\?v=20270101-2110/, 'the browser must load the updated quote model');
+assert.match(indexHtml, /round8-quote-model\.js\?v=20270101-2233/, 'the browser must load the updated quote model');

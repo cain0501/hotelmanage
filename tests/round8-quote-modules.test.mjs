@@ -79,8 +79,9 @@ assert.equal(M.strictLowestIds(points.result).size, 0);
 const filters = M.filterGroups(groups, { meal: 'none', freeCancel: false, bed: 'all' });
 assert.ok(filters.length >= 0);
 assert.ok(filters.flatMap(group => group.allItems).every(item => item.view.breakfastCount === 0));
-const double = M.filterGroups(groups, { meal: 'double', freeCancel: false, bed: 'all' });
-assert.ok(double.flatMap(group => group.allItems).every(item => item.view.breakfastCount === 2));
+const breakfast = M.filterGroups(groups, { meal: 'double', freeCancel: false, bed: 'all' });
+assert.ok(breakfast.flatMap(group => group.allItems).every(item =>
+  item.view.breakfastCount > 0 || /含早|早餐|breakfast/i.test(item.view.breakfastLabel || '')));
 const free = M.filterGroups(groups, { meal: 'all', freeCancel: true, bed: 'all' });
 assert.ok(free.flatMap(group => group.allItems).every(item => item.view.cancellationClass === 'free_cancel'));
 

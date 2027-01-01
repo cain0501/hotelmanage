@@ -644,18 +644,47 @@ function flyBestDeadlineLabel(value: string): string {
 }
 
 /**
- * FlyBest/Sabre often abbreviates breakfast as BFAST/BFST and "for 2 people"
- * as FOR 2PP. Normalize those supplier abbreviations before using the shared
- * breakfast-count rules so "双早" is not lost.
+ * Normalize FlyBest/Sabre meal shorthands before using the shared breakfast
+ * parser. Observed forms include BFAST, BFST, BKFST, FOR 2PP and bare 2PPL.
+ * The displayed fallback stays generic ("含早"); an explicit count is kept
+ * separately for matching/filtering.
  */
 function normalizeFlyBestMealText(value: string): string {
   return String(value || '')
-    .replace(/\b(?:BFAST|BFST)\b/gi, 'BREAKFAST')
-    .replace(/\bFOR\s+(?:UP\s+TO\s+)?(2|TWO)\s*(?:PP|PPL|PEOPLE|PERSONS|GUESTS)\b/gi, 'FOR $1');
+    .replace(/\b(?:BFAST|BFST|BKFST)\b/gi, 'BREAKFAST')
+    .replace(/\bFOR\s+(?:UP\s+TO\s+)?(2|TWO|4|FOUR|1|ONE)\s*(?:PP|PPL|PEOPLE|PERSONS|GUESTS?)\b/gi, 'FOR $1')
+    .replace(/\b(2|TWO|4|FOUR|1|ONE)\s*(?:PP|PPL|PEOPLE|PERSONS|GUESTS?)\b/gi, 'FOR $1');
+}
+
+/**
+ * Expanded benefit shorthands returned by FlyBest for negotiated rows, for
+ * example "COMP BKFST 2PPL DAILY,100USD HC PSTAY,WIFI,UPG/ECI/LCO IF AVA".
+ */
+function normalizeFlyBestBenefitText(value: string): string {
+  return normalizeFlyBestMealText(value)
+    .replace(/\bUPG\b/gi, 'UPGRADE')
+    .replace(/\bECI\b/gi, 'EARLY CHECK-IN')
+    .replace(/\bLCO\b/gi, 'LATE CHECK-OUT')
+    .replace(/\bHC\b/gi, 'HOTEL CREDIT')
+    .replace(/\bPSTAY\b/gi, 'PER STAY')
+    .replace(/\bDBL\s+POINTS?\b/gi, 'DOUBLE POINTS');
+}
+
+function flyBestPromotionLabels(planName: string, benefitRaw: string): string[] {
+  const source = `${planName}\n${benefitRaw}`.toUpperCase();
+  const labels: string[] = [];
+  if (/\b3RD\s+(?:NT|NIGHT)\s+FREE\b|\bTHIRD\s+NIGHT\s+FREE\b|\bSTAY\s+3\s+PAY\s+2\b/.test(source)) {
+    labels.push('住三付二');
+  }
+  if (/\b4TH\s+(?:NT|NIGHT)\s+FREE\b|\bFOURTH\s+NIGHT\s+FREE\b|\bSTAY\s+4\s+PAY\s+3\b/.test(source)) {
+    labels.push('住四付三');
+  }
+  return labels;
 }
 
 function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): string[] {
-  const text = normalizeFlyBestMealText(`${items.join('\n')}\n${fullRaw}`).toUpperCase();
+  const normalizedRaw = normalizeFlyBestBenefitText(fullRaw);
+  const text = normalizeFlyBestBenefitText(`${items.join('\n')}\n${fullRaw}`).toUpperCase();
   const labels: string[] = [];
   const add = (value: string) => {
     const clean = value.trim();
@@ -672,13 +701,13 @@ function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): 
     || /FOOD & BEVERAGE CREDIT|SERVICES CREDIT|DINING CREDIT/.test(text)
     || /(?:\$|£|€)\s*\d[\d,]*\s*(?:[A-Z &/]{0,30})CREDIT/.test(text);
   if (credit) {
-    const symbolMatch = fullRaw.match(/(?:\$|£|€)\s*(\d[\d,]*(?:\.\d+)?)/);
-    const codeMatch = fullRaw.match(/\b(USD|GBP|EUR|CNY|HKD|SGD|JPY|AUD|CAD|CHF|THB|KRW)\s*(\d[\d,]*(?:\.\d+)?)/i);
+    const symbolMatch = normalizedRaw.match(/(?:\$|£|€)\s*(\d[\d,]*(?:\.\d+)?)/);
+    const codeMatch = normalizedRaw.match(/\b(USD|GBP|EUR|CNY|HKD|SGD|JPY|AUD|CAD|CHF|THB|KRW)\s*(\d[\d,]*(?:\.\d+)?)/i);
     const currencySymbols: Record<string, string> = { USD: '$', GBP: '£', EUR: '€', CNY: '¥', HKD: 'HK$', JPY: '¥', SGD: 'S$', AUD: 'A$', CAD: 'C$' };
-    const usAbbreviation = fullRaw.match(/\bUS\s*(\d[\d,]*(?:\.\d+)?)\s*CR\b/i);
-    const hotelAbbreviation = fullRaw.match(/\bHOTEL\s*(\d[\d,]*(?:\.\d+)?)\s*CR\b/i);
-    const numberBeforeCredit = fullRaw.match(/\b(\d[\d,]*(?:\.\d+)?)\s+HOTEL\s+CREDIT\b/i);
-    const amountBeforeCode = fullRaw.match(/\b(\d[\d,]*(?:\.\d+)?)\s*(USD|GBP|EUR|CNY|HKD|SGD|JPY|AUD|CAD|CHF|THB|KRW)\b[^.\n]{0,80}?\bCREDIT\b/i);
+    const usAbbreviation = normalizedRaw.match(/\bUS\s*(\d[\d,]*(?:\.\d+)?)\s*CR\b/i);
+    const hotelAbbreviation = normalizedRaw.match(/\bHOTEL\s*(\d[\d,]*(?:\.\d+)?)\s*CR\b/i);
+    const numberBeforeCredit = normalizedRaw.match(/\b(\d[\d,]*(?:\.\d+)?)\s+HOTEL\s+CREDIT\b/i);
+    const amountBeforeCode = normalizedRaw.match(/\b(\d[\d,]*(?:\.\d+)?)\s*(USD|GBP|EUR|CNY|HKD|SGD|JPY|AUD|CAD|CHF|THB|KRW)\b[^.\n]{0,80}?\bCREDIT\b/i);
     const quoteCurrency = String(currency || '').toUpperCase();
     const fallbackSymbol = currencySymbols[quoteCurrency]
       || (quoteCurrency && quoteCurrency !== 'USD' ? `${quoteCurrency} ` : '$');
@@ -711,6 +740,7 @@ function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): 
   else if (/LATE CHECK-OUT/.test(text)) add('视房态延迟退房');
   if (/WELCOME/.test(text)) add('欢迎礼遇及欢迎信');
   if (/LUXURIOUS ACCOMMODATIONS/.test(text)) add('豪华住宿');
+  if (/\bDOUBLE\s+POINTS?\b/.test(text)) add('双倍积分');
   // Keep genuinely unknown benefit items, but do not turn a room description
   // (some programme rows only echo the room text) into a benefit.
   for (const item of items) {
@@ -720,8 +750,8 @@ function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): 
     // often a single long sentence and its breakfast/credit markers occur
     // beyond the first 160 characters; truncating first made the skip checks
     // miss them and turned the whole room paragraph into a giant perk chip.
-    const upper = fullItem.toUpperCase();
-    if (/BREAKFAST|BFAST|BFST|HOTEL CREDIT|\bCREDIT\b|\bUS\s*\d[\d,]*\s*CR\b|\bHOTEL\s+\d[\d,]*\s*CR\b|WIFI|WIRELESS INTERNET|HIGH SPEED INTERNET|INTERNET CONNECTION|UPGRADE|EARLY CHECK-IN|LATE CHECK-OUT|WELCOME|LUXURIOUS ACCOMMODATIONS/.test(upper)) continue;
+    const upper = normalizeFlyBestBenefitText(fullItem).toUpperCase();
+    if (/BREAKFAST|BFAST|BFST|BKFST|HOTEL CREDIT|\bCREDIT\b|\bUS\s*\d[\d,]*\s*CR\b|\bHOTEL\s+\d[\d,]*\s*CR\b|WIFI|WIRELESS INTERNET|HIGH SPEED INTERNET|INTERNET CONNECTION|UPGRADE|EARLY CHECK-IN|LATE CHECK-OUT|WELCOME|LUXURIOUS ACCOMMODATIONS|DOUBLE POINTS|3RD\s+(?:NT|NIGHT)\s+FREE|4TH\s+(?:NT|NIGHT)\s+FREE|STAYPAY/.test(upper)) continue;
     if (/^(?:VIRTUOSO|HYATT PRIVE|ELITE|STARS)\b/.test(upper)) continue;
     if (/^(?:\d+\s+)?(?:KING|QUEEN|TWIN|DOUBLE|SUITE|ROOM|BEDROOM|GARDEN|CITY|RIVER|DELUXE|PREMIER|EXECUTIVE)\b/.test(upper) && fullItem.length > 30) continue;
     const cleaned = cleanSupplierText(fullItem, 160);
@@ -741,6 +771,30 @@ function flyBestIncludedLabels(raw: string | undefined): string[] {
     else labels.push(cleaned);
   }
   return Array.from(new Set(labels));
+}
+
+/**
+ * Some Sabre rate plans return a coarse room bucket ("Villa"/"Suite") while
+ * the room description still starts with the real room type. Only use the
+ * description as a fallback for those generic buckets, so verified, specific
+ * supplier room names remain unchanged.
+ */
+function flyBestRoomTypeFromDescription(desc: string): string {
+  const source = String(desc || '').trim().toUpperCase();
+  if (!source) return '';
+  const match = source.match(/^(.{0,80}?\b(?:ROOM|SUITES?|STE|VILLA|HOUSE|RESIDENCE|APARTMENT|STUDIO|COTTAGE|BUNGALOW|LOFT|PENTHOUSE)\b)(?=\s|[-/]|$)/);
+  if (!match) return '';
+  const digits: Record<string, string> = { '1': 'One', '2': 'Two', '3': 'Three', '4': 'Four' };
+  const label = match[1]
+    .toLowerCase()
+    .replace(/\b([a-z])/g, (_all: string, char: string) => char.toUpperCase())
+    .replace(/\bJr\b/g, 'Junior')
+    .replace(/\bPrm\b|\bPrem\b/g, 'Premier')
+    .replace(/\bBr\b/g, 'Bedroom')
+    .replace(/\bSte\b/g, 'Suite')
+    .replace(/\bAve\b/g, 'Avenue')
+    .replace(/\b(1|2|3|4)\s+Bedroom\b/g, (_all: string, digit: string) => `${digits[digit] || digit} Bedroom`);
+  return label.slice(0, 80);
 }
 
 function flyBestBedLabel(bedRaw: string, desc: string): string | undefined {
@@ -925,6 +979,9 @@ export function flyBestOffersFromText(
     }
     const descLine = block.lines.find(line => /^desc\s+/i.test(line));
     const desc = descLine ? cleanSupplierText(descLine.replace(/^desc\s+/i, ''), 600) || '' : '';
+    const descriptionRoomName = flyBestRoomTypeFromDescription(desc);
+    const genericRoomName = !roomName || /^(?:villa|suite|room)$/i.test(roomName);
+    const displayRoomName = genericRoomName && descriptionRoomName ? descriptionRoomName : roomName;
     const benefitsLine = block.lines.find(line => /^✨partner benefits/i.test(line));
     let benefitRaw = '';
     let benefitItems: string[] = [];
@@ -943,8 +1000,10 @@ export function flyBestOffersFromText(
     if (advisor) advisorRates += 1; else publicRates += 1;
     const benefits = advisor ? flyBestBenefitLabels(benefitItems, benefitRaw, currency) : [];
     const included = flyBestIncludedLabels(includedRaw);
-    const perks = Array.from(new Set([...benefits, ...included]));
-    if (advisor && !perks.length) {
+    const knownPerks = Array.from(new Set([...benefits, ...included]));
+    const promotionLabels = flyBestPromotionLabels(block.planName, benefitRaw);
+    const perks = Array.from(new Set([...knownPerks, ...promotionLabels]));
+    if (advisor && !knownPerks.length) {
       perks.push(benefitsChecked ? '权益内容未列明（需按权益条款核对）' : '权益描述未查询（需按权益条款核对）');
     }
     const searchText = normalizeFlyBestMealText([mealRaw, desc, benefitRaw, includedRaw].join(' '));
@@ -955,10 +1014,13 @@ export function flyBestOffersFromText(
       mealPlan = '无早';
       mealAmount = 0;
     } else if (breakfastCount !== null) {
-      mealPlan = breakfastCount === 4 ? '四人早餐' : breakfastCount === 2 ? '双早' : breakfastCount === 1 ? '单早' : undefined;
+      // "含早" is the honest label when breakfast is included: the actual
+      // number follows the occupancy/rate rules, not a fixed "double" count.
+      // The supplier count stays in mealAmount for filtering/matching.
+      mealPlan = '含早';
       mealAmount = breakfastCount;
     } else if (/BREAKFAST|早餐/i.test(searchText)) {
-      mealPlan = '含早餐';
+      mealPlan = '含早';
     } else if (/public rate/i.test(priceLine)) {
       // FlyBest's public rows on the official rate page say "Public rate · no
       // benefits" and the tool text has no breakfast word. Treat that explicit
@@ -983,7 +1045,7 @@ export function flyBestOffersFromText(
     else if (currency !== requestedCurrency) noteParts.push('外币原始价，供应商未返回人民币换算估算');
     if (fullPrepayment) noteParts.push('预订时付清全款（供应商原文 charge_at_booking 等于总价）');
     if (advisor && !benefitsChecked) noteParts.push('权益描述未查询（FlyBest 只对最短价若干行查询权益）');
-    if (advisor && !benefits.length && benefitsChecked) noteParts.push('权益描述未列明，需按权益条款核对');
+    if (advisor && !knownPerks.length && benefitsChecked) noteParts.push('权益描述未列明，需按权益条款核对');
     const priceNote = noteParts.filter(Boolean).join('；').slice(0, 420);
     offers.push({
       priceKind: advisor ? 'perks' : 'cash',
@@ -993,7 +1055,7 @@ export function flyBestOffersFromText(
       totalIsEstimate: false,
       priceBasis: advisor ? 'perks_rate' : 'public_price',
       taxIncluded: priceMatch[3] === 'tax-in' ? true : false,
-      roomName: roomName || block.planName,
+      roomName: displayRoomName || block.planName,
       ratePlanName: block.planName,
       bedType: flyBestBedLabel(bedRaw, desc),
       mealPlan,
