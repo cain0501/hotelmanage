@@ -54,7 +54,7 @@ export function flyBestFullPrepaymentText(text: string): boolean {
     || /(?:仅需|只需|只需要|仅|只)\s*(?:提供|提交|刷|冻结|做)?\s*(?:信用卡)?\s*担保/i.test(raw)
     || /(?:到店|入住时|前台|离店时)\s*(?:再)?\s*(?:付|支付|付款|结清|结算)/i.test(raw)
     || /(?:余款|尾款|剩余房费)[^。；;\n]{0,20}(?:到店|入住时|前台|离店时)?\s*(?:再)?\s*(?:付|支付|结清|结算)/i.test(raw)
-    || /(?:pay\s+at\s+(?:the\s+)?(?:hotel|property|destination)|pay\s+(?:upon|at)\s+arrival|payment\s+(?:at|upon)\s+arrival|no\s+prepay(?:ment)?|guarantee\s+only|credit\s+card\s+guarantee\s+only)/i.test(raw)) {
+    || /(?:pay\s+at\s+(?:the\s+)?(?:hotel|property|destination)|pay\s+(?:upon|at)\s+arrival|payment\s+(?:at|upon)\s+arrival|no\s+prepay(?:ment)?|no\s+full\s+prepay(?:ment)?|without\s+full\s+prepay(?:ment)?|not\s+required\s+to\s+prepay(?:\s+in\s+full)?|guarantee\s+only|credit\s+card\s+guarantee\s+only)/i.test(raw)) {
     return false;
   }
 
@@ -62,6 +62,7 @@ export function flyBestFullPrepaymentText(text: string): boolean {
   const partialPatterns = [
     /(?:预订时|下单时|现在|立即|提前|预付|预付款|定金|订金)[^。；;\n]{0,24}?(\d{1,3}(?:\.\d+)?)\s*%/gi,
     /(?:deposit|prepay(?:ment)?|pay(?:ment)?|payable|due)[^.;\n]{0,24}?(\d{1,3}(?:\.\d+)?)\s*%/gi,
+    /(\d{1,3}(?:\.\d+)?)\s*%[^.;\n]{0,24}?(?:deposit|prepay(?:ment)?|payable|due|at\s+(?:the\s+)?time\s+of\s+booking)/gi,
   ];
   for (const pattern of partialPatterns) {
     for (const match of raw.matchAll(pattern)) {

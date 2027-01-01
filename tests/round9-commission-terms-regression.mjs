@@ -22,6 +22,8 @@ assert.equal(flyBestFullPrepaymentText('charge_at_booking=300; total_price=3000'
 assert.equal(flyBestFullPrepaymentText('charge_at_booking=0; total_price=3000'), false);
 assert.equal(flyBestFullPrepaymentText('Full prepayment required at time of booking'), true);
 assert.equal(flyBestFullPrepaymentText('Credit card guarantee only; pay at hotel'), false);
+assert.equal(flyBestFullPrepaymentText('No full prepayment required; 10% deposit due at booking'), false);
+assert.equal(flyBestFullPrepaymentText('A 10% deposit is payable now; balance at the hotel'), false);
 
 const guarantee = estimate('担保，无需预付全款');
 assert.equal(guarantee.order.commission_expected, 200, '2500 × 8% = 200 for a guarantee/no-full-prepayment rate');
