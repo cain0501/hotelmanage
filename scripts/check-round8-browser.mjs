@@ -1792,6 +1792,59 @@ async function scenarioSingleChannelRefresh() {
   assertNoPageErrors(app, 'single-channel refresh');
 }
 
+async function scenarioConversationTravelContext() {
+  const result = JSON.parse(JSON.stringify(fixtures['guangzhou-rosewood-internal'].result));
+  result.rows = result.rows.filter(row => ['rollinggo', 'trivago'].includes(row.channel_id));
+  result.comparable_groups = [];
+  result.reference_groups = [];
+  const convA = 'conv-r9-context-a';
+  const convB = 'conv-r9-context-b';
+  const app = await openApp({
+    viewport: { width: 1280, height: 900 },
+    features: INTERNAL_FEATURES,
+    conversations: [conversation(convA, '带报价的会话', 40), conversation(convB, '另一个会话', 30)],
+    messages: [
+      message('ctx-a-user', convA, 'user', '查广州瑰丽 2027-03-15 至 2027-03-17 的报价', {}, 10),
+      message('ctx-a-quote', convA, 'assistant', '酒店查价结果', { travel_results: [result] }, 20),
+      message('ctx-b-user', convB, 'user', '查昨天录入的订单金额', {}, 25),
+    ],
+    aiSettings: AI_SETTINGS,
+  });
+  const { page } = app;
+  const switchTo = async id => {
+    await page.evaluate(async conversationId => { await switchAssistantConversation(conversationId); }, id);
+    await page.waitForTimeout(120);
+  };
+  const send = async text => {
+    await page.evaluate(async question => { await runAssistantChat(question, ''); }, text);
+  };
+  try {
+    await switchTo(convA);
+    await send('换成双床呢');
+    await page.waitForFunction(() => window.__r8Net.chatCalls.length === 1);
+    const first = await page.evaluate(() => window.__r8Net.chatCalls[0]);
+    assert.equal(first.recent_travel_context?.query?.hotel_name, 'Rosewood Guangzhou', 'same-conversation follow-up receives its visible travel context');
+    assert.equal(first.recent_travel_context?.conversation_id, convA);
+    assert.ok(first.recent_travel_context?.rows?.some(row => row.offers.length));
+
+    await switchTo(convB);
+    await send('查昨天录入的订单金额');
+    await page.waitForFunction(() => window.__r8Net.chatCalls.length === 2);
+    const second = await page.evaluate(() => window.__r8Net.chatCalls[1]);
+    assert.equal(second.recent_travel_context, undefined, 'another conversation must not inherit the first conversation travel context');
+
+    await switchTo(convA);
+    await send('刷新这家');
+    await page.waitForFunction(() => window.__r8Net.chatCalls.length === 3);
+    const third = await page.evaluate(() => window.__r8Net.chatCalls[2]);
+    assert.equal(third.recent_travel_context?.query?.hotel_name, 'Rosewood Guangzhou', 'returning to the first conversation restores its scoped context');
+    assert.equal(third.recent_travel_context?.conversation_id, convA);
+  } finally {
+    await app.context.close();
+  }
+  assertNoPageErrors(app, 'conversation travel context isolation');
+}
+
 async function runRound8BrowserSuite() {
   await scenarioInternalDesktop();
   console.log('[round8-ui] internal desktop scenario passed');
@@ -1815,6 +1868,8 @@ async function runRound8BrowserSuite() {
   console.log('[round8-ui] price table room paging uses room-type counts and expands in place');
   await scenarioSingleChannelRefresh();
   console.log('[round8-ui] single-channel refresh updates only the target and keeps stale results on failure');
+  await scenarioConversationTravelContext();
+  console.log('[round8-ui] travel follow-up context stays scoped across conversation switches');
   await scenarioConcurrencyAndFallback();
   console.log('[round8-ui] A/B concurrency, conversation switch, unsupported-mode fallback and server-error scenario passed');
 }

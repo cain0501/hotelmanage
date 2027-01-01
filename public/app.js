@@ -551,7 +551,7 @@ function assistantRecentTravelContext(userId,conversationId){
   // A downgraded account must not send an internal snapshot to the model. The
   // server also rejects/rewrites this, but dropping it client-side prevents any
   // internal price from leaving the browser under a customer view.
-  if(context&&context.audience==='internal'&&!feature('travel.raw_price'))return null;
+  if(context&&context.audience==='internal'&&typeof canFeature==='function'&&!canFeature('travel.raw_price'))return null;
   return context;
 }
 function renderKnowledgeList(){
