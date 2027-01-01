@@ -1504,6 +1504,27 @@ const rosewoodProfile = userId => ({
 });
 const travelResultRows = result => result.body.data.travel_results?.[0]?.rows || [];
 
+// A business query in a travel-authorised session still calls only its
+// business tool. The always-visible hotel tool must not trigger a supplier.
+{
+  const state = round9State({ userId: 'user-r9-business' });
+  const before = supplierToolCalls();
+  const result = await runScenario({
+    state,
+    body: baseBody('查昨天录入的订单金额', null),
+    toolCalls: [{ name: 'summarize_business', arguments: {
+      date_field: 'order_date', start: '2026-12-31', end: '2026-12-31', type: 'all', group_by: 'none',
+    } }],
+    finalAnswer: '昨天订单金额已按统计结果说明。',
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.deepEqual(result.body.tool_calls.map(call => [call.name, call.status]), [['summarize_business', 'completed']]);
+  assert.equal(supplierToolCalls(), before, 'order amount lookup must make zero hotel supplier calls');
+  assert.ok(toolNames(state.modelRequests[0]).includes('summarize_business'));
+  assert.ok(toolNames(state.modelRequests[0]).includes('compare_travel_hotels'), 'hotel capability stays visible but is not called');
+  assert.equal(result.body.data.travel_results.length, 0);
+}
+
 // Journey 1: price → room change → filters → hotel shuttle question. Existing
 // context must be passed to the next model turn, and no supplier is called
 // when the model answers from that context.
