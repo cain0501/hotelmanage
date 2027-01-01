@@ -1,0 +1,1286 @@
+{
+  "generatedAt": "2027-01-01T10:34:14.868Z",
+  "mode": "before",
+  "viewportScenarios": [
+    "desktop-1366-single",
+    "desktop-1440-two",
+    "desktop-1440-many",
+    "desktop-1366-filtered-single",
+    "desktop-1366-no-image",
+    "desktop-1366-broken-image",
+    "tablet-768-two",
+    "mobile-390-single",
+    "mobile-390-two",
+    "mobile-360-many",
+    "mobile-390-long-title",
+    "mobile-390-history-closed",
+    "mobile-390-history-open",
+    "mobile-360-history-open",
+    "mobile-390-history-keyboard",
+    "mobile-390-history-touch-select"
+  ],
+  "source": "Real public/index.html, app.js and stylesheets; local static server; in-memory Supabase/chat/clock doubles; synthetic hotel and conversation fixtures only.",
+  "note": "Before-mode captures intentionally do not assert the new expected layout.",
+  "results": [
+    {
+      "name": "desktop-1366-single",
+      "mode": "before",
+      "file": "desktop-1366-single",
+      "facts": {
+        "viewport": {
+          "width": 1366,
+          "height": 825
+        },
+        "scroll": {
+          "left": 327.640625,
+          "right": 1288.359375,
+          "top": 251.140625,
+          "bottom": 644.15625,
+          "width": 960.71875,
+          "height": 393.015625
+        },
+        "cards": [
+          {
+            "rect": {
+              "left": 329.640625,
+              "right": 611.640625,
+              "top": 255.140625,
+              "bottom": 633.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 330.640625,
+              "right": 610.640625,
+              "top": 256.140625,
+              "bottom": 394.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 1 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 408.140625,
+              "bottom": 454.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 511.53125,
+              "bottom": 536.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 577.15625,
+              "bottom": 617.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          }
+        ],
+        "root": {
+          "scrollWidth": 1366,
+          "innerWidth": 1366
+        }
+      }
+    },
+    {
+      "name": "desktop-1440-two",
+      "mode": "before",
+      "file": "desktop-1440-two",
+      "facts": {
+        "viewport": {
+          "width": 1440,
+          "height": 1000
+        },
+        "scroll": {
+          "left": 330.59375,
+          "right": 1359.390625,
+          "top": 298.140625,
+          "bottom": 691.15625,
+          "width": 1028.796875,
+          "height": 393.015625
+        },
+        "cards": [
+          {
+            "rect": {
+              "left": 332.59375,
+              "right": 614.59375,
+              "top": 302.140625,
+              "bottom": 680.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 333.59375,
+              "right": 613.59375,
+              "top": 303.140625,
+              "bottom": 441.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 1 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 347.59375,
+              "right": 599.59375,
+              "top": 455.140625,
+              "bottom": 501.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 347.59375,
+              "right": 599.59375,
+              "top": 558.53125,
+              "bottom": 583.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 347.59375,
+              "right": 599.59375,
+              "top": 624.15625,
+              "bottom": 664.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 628.59375,
+              "right": 910.59375,
+              "top": 302.140625,
+              "bottom": 680.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 629.59375,
+              "right": 909.59375,
+              "top": 303.140625,
+              "bottom": 441.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 2 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 643.59375,
+              "right": 895.59375,
+              "top": 455.140625,
+              "bottom": 501.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 643.59375,
+              "right": 895.59375,
+              "top": 558.53125,
+              "bottom": 583.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 643.59375,
+              "right": 895.59375,
+              "top": 624.15625,
+              "bottom": 664.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          }
+        ],
+        "root": {
+          "scrollWidth": 1440,
+          "innerWidth": 1440
+        }
+      }
+    },
+    {
+      "name": "desktop-1440-many",
+      "mode": "before",
+      "file": "desktop-1440-many",
+      "facts": {
+        "viewport": {
+          "width": 1440,
+          "height": 1000
+        },
+        "scroll": {
+          "left": 330.59375,
+          "right": 1359.390625,
+          "top": 298.140625,
+          "bottom": 691.15625,
+          "width": 1028.796875,
+          "height": 393.015625
+        },
+        "cards": [
+          {
+            "rect": {
+              "left": 332.59375,
+              "right": 614.59375,
+              "top": 302.140625,
+              "bottom": 680.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 333.59375,
+              "right": 613.59375,
+              "top": 303.140625,
+              "bottom": 441.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 1 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 347.59375,
+              "right": 599.59375,
+              "top": 455.140625,
+              "bottom": 501.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 347.59375,
+              "right": 599.59375,
+              "top": 558.53125,
+              "bottom": 583.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 347.59375,
+              "right": 599.59375,
+              "top": 624.15625,
+              "bottom": 664.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 628.59375,
+              "right": 910.59375,
+              "top": 302.140625,
+              "bottom": 680.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 629.59375,
+              "right": 909.59375,
+              "top": 303.140625,
+              "bottom": 441.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 2 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 643.59375,
+              "right": 895.59375,
+              "top": 455.140625,
+              "bottom": 501.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 643.59375,
+              "right": 895.59375,
+              "top": 558.53125,
+              "bottom": 583.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 643.59375,
+              "right": 895.59375,
+              "top": 624.15625,
+              "bottom": 664.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 924.59375,
+              "right": 1206.59375,
+              "top": 302.140625,
+              "bottom": 680.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 925.59375,
+              "right": 1205.59375,
+              "top": 303.140625,
+              "bottom": 441.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 3 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 939.59375,
+              "right": 1191.59375,
+              "top": 455.140625,
+              "bottom": 501.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 939.59375,
+              "right": 1191.59375,
+              "top": 558.53125,
+              "bottom": 583.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 939.59375,
+              "right": 1191.59375,
+              "top": 624.15625,
+              "bottom": 664.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 1220.59375,
+              "right": 1502.59375,
+              "top": 302.140625,
+              "bottom": 680.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 1221.59375,
+              "right": 1501.59375,
+              "top": 303.140625,
+              "bottom": 441.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 4 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 1235.59375,
+              "right": 1487.59375,
+              "top": 455.140625,
+              "bottom": 501.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 1235.59375,
+              "right": 1487.59375,
+              "top": 558.53125,
+              "bottom": 583.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 1235.59375,
+              "right": 1487.59375,
+              "top": 624.15625,
+              "bottom": 664.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 1516.59375,
+              "right": 1798.59375,
+              "top": 302.140625,
+              "bottom": 680.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 1517.59375,
+              "right": 1797.59375,
+              "top": 303.140625,
+              "bottom": 441.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 5 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 1531.59375,
+              "right": 1783.59375,
+              "top": 455.140625,
+              "bottom": 501.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 1531.59375,
+              "right": 1783.59375,
+              "top": 558.53125,
+              "bottom": 583.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 1531.59375,
+              "right": 1783.59375,
+              "top": 624.15625,
+              "bottom": 664.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          }
+        ],
+        "root": {
+          "scrollWidth": 1440,
+          "innerWidth": 1440
+        }
+      }
+    },
+    {
+      "name": "desktop-1366-filtered-single",
+      "mode": "before",
+      "file": "desktop-1366-filtered-single",
+      "facts": {
+        "viewport": {
+          "width": 1366,
+          "height": 825
+        },
+        "scroll": {
+          "left": 327.640625,
+          "right": 1288.359375,
+          "top": 251.140625,
+          "bottom": 644.15625,
+          "width": 960.71875,
+          "height": 393.015625
+        },
+        "cards": [
+          {
+            "rect": {
+              "left": 329.640625,
+              "right": 611.640625,
+              "top": 255.140625,
+              "bottom": 633.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 330.640625,
+              "right": 610.640625,
+              "top": 256.140625,
+              "bottom": 394.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 2 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 408.140625,
+              "bottom": 454.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 511.53125,
+              "bottom": 536.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 577.15625,
+              "bottom": 617.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          }
+        ],
+        "root": {
+          "scrollWidth": 1366,
+          "innerWidth": 1366
+        }
+      }
+    },
+    {
+      "name": "desktop-1366-no-image",
+      "mode": "before",
+      "file": "desktop-1366-no-image",
+      "facts": {
+        "viewport": {
+          "width": 1366,
+          "height": 825
+        },
+        "scroll": {
+          "left": 327.640625,
+          "right": 1288.359375,
+          "top": 251.140625,
+          "bottom": 595.15625,
+          "width": 960.71875,
+          "height": 344.015625
+        },
+        "cards": [
+          {
+            "rect": {
+              "left": 329.640625,
+              "right": 611.640625,
+              "top": 255.140625,
+              "bottom": 584.15625,
+              "width": 282,
+              "height": 329.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 330.640625,
+              "right": 610.640625,
+              "top": 256.140625,
+              "bottom": 394.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "Rosewood Guangzhou 广州瑰丽酒店 · Grand Deluxe Two-Bedroom Residence with City View and Private Terrace",
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 408.140625,
+              "bottom": 454.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 511.53125,
+              "bottom": 536.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": null,
+            "brokenImage": false,
+            "fallbackVisible": true
+          }
+        ],
+        "root": {
+          "scrollWidth": 1366,
+          "innerWidth": 1366
+        }
+      }
+    },
+    {
+      "name": "desktop-1366-broken-image",
+      "mode": "before",
+      "file": "desktop-1366-broken-image",
+      "facts": {
+        "viewport": {
+          "width": 1366,
+          "height": 825
+        },
+        "scroll": {
+          "left": 327.640625,
+          "right": 1288.359375,
+          "top": 251.140625,
+          "bottom": 644.15625,
+          "width": 960.71875,
+          "height": 393.015625
+        },
+        "cards": [
+          {
+            "rect": {
+              "left": 329.640625,
+              "right": 611.640625,
+              "top": 255.140625,
+              "bottom": 633.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 330.640625,
+              "right": 610.640625,
+              "top": 256.140625,
+              "bottom": 394.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 1 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 408.140625,
+              "bottom": 454.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 511.53125,
+              "bottom": 536.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 344.640625,
+              "right": 596.640625,
+              "top": 577.15625,
+              "bottom": 617.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          }
+        ],
+        "root": {
+          "scrollWidth": 1366,
+          "innerWidth": 1366
+        }
+      }
+    },
+    {
+      "name": "tablet-768-two",
+      "mode": "before",
+      "file": "tablet-768-two",
+      "facts": {
+        "viewport": {
+          "width": 768,
+          "height": 1024
+        },
+        "scroll": {
+          "left": 48.359375,
+          "right": 719.625,
+          "top": 337.140625,
+          "bottom": 730.15625,
+          "width": 671.265625,
+          "height": 393.015625
+        },
+        "cards": [
+          {
+            "rect": {
+              "left": 50.359375,
+              "right": 332.359375,
+              "top": 341.140625,
+              "bottom": 719.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 51.359375,
+              "right": 331.359375,
+              "top": 342.140625,
+              "bottom": 480.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 1 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 65.359375,
+              "right": 317.359375,
+              "top": 494.140625,
+              "bottom": 540.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 65.359375,
+              "right": 317.359375,
+              "top": 597.53125,
+              "bottom": 622.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 65.359375,
+              "right": 317.359375,
+              "top": 663.15625,
+              "bottom": 703.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 346.359375,
+              "right": 628.359375,
+              "top": 341.140625,
+              "bottom": 719.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 347.359375,
+              "right": 627.359375,
+              "top": 342.140625,
+              "bottom": 480.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 2 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 361.359375,
+              "right": 613.359375,
+              "top": 494.140625,
+              "bottom": 540.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 361.359375,
+              "right": 613.359375,
+              "top": 597.53125,
+              "bottom": 622.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 361.359375,
+              "right": 613.359375,
+              "top": 663.15625,
+              "bottom": 703.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          }
+        ],
+        "root": {
+          "scrollWidth": 768,
+          "innerWidth": 768
+        }
+      }
+    },
+    {
+      "name": "mobile-390-single",
+      "mode": "before",
+      "file": "mobile-390-single",
+      "facts": {
+        "viewport": {
+          "width": 390,
+          "height": 825
+        },
+        "scroll": {
+          "left": 21,
+          "right": 369,
+          "top": 305.140625,
+          "bottom": 698.15625,
+          "width": 348,
+          "height": 393.015625
+        },
+        "cards": [
+          {
+            "rect": {
+              "left": 23,
+              "right": 305,
+              "top": 309.140625,
+              "bottom": 687.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 24,
+              "right": 304,
+              "top": 310.140625,
+              "bottom": 448.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 1 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 38,
+              "right": 290,
+              "top": 462.140625,
+              "bottom": 508.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 38,
+              "right": 290,
+              "top": 565.53125,
+              "bottom": 590.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 38,
+              "right": 290,
+              "top": 631.15625,
+              "bottom": 671.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          }
+        ],
+        "root": {
+          "scrollWidth": 390,
+          "innerWidth": 390
+        }
+      }
+    },
+    {
+      "name": "mobile-390-two",
+      "mode": "before",
+      "file": "mobile-390-two",
+      "facts": {
+        "viewport": {
+          "width": 390,
+          "height": 825
+        },
+        "scroll": {
+          "left": 21,
+          "right": 369,
+          "top": 305.140625,
+          "bottom": 698.15625,
+          "width": 348,
+          "height": 393.015625
+        },
+        "cards": [
+          {
+            "rect": {
+              "left": 23,
+              "right": 305,
+              "top": 309.140625,
+              "bottom": 687.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 24,
+              "right": 304,
+              "top": 310.140625,
+              "bottom": 448.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 1 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 38,
+              "right": 290,
+              "top": 462.140625,
+              "bottom": 508.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 38,
+              "right": 290,
+              "top": 565.53125,
+              "bottom": 590.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 38,
+              "right": 290,
+              "top": 631.15625,
+              "bottom": 671.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 319,
+              "right": 601,
+              "top": 309.140625,
+              "bottom": 687.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 320,
+              "right": 600,
+              "top": 310.140625,
+              "bottom": 448.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 2 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 334,
+              "right": 586,
+              "top": 462.140625,
+              "bottom": 508.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 334,
+              "right": 586,
+              "top": 565.53125,
+              "bottom": 590.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 334,
+              "right": 586,
+              "top": 631.15625,
+              "bottom": 671.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          }
+        ],
+        "root": {
+          "scrollWidth": 390,
+          "innerWidth": 390
+        }
+      }
+    },
+    {
+      "name": "mobile-360-many",
+      "mode": "before",
+      "file": "mobile-360-many",
+      "facts": {
+        "viewport": {
+          "width": 360,
+          "height": 740
+        },
+        "scroll": {
+          "left": 21,
+          "right": 339,
+          "top": 305.140625,
+          "bottom": 698.15625,
+          "width": 318,
+          "height": 393.015625
+        },
+        "cards": [
+          {
+            "rect": {
+              "left": 23,
+              "right": 305,
+              "top": 309.140625,
+              "bottom": 687.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 24,
+              "right": 304,
+              "top": 310.140625,
+              "bottom": 448.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 1 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 38,
+              "right": 290,
+              "top": 462.140625,
+              "bottom": 508.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 38,
+              "right": 290,
+              "top": 565.53125,
+              "bottom": 590.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 38,
+              "right": 290,
+              "top": 631.15625,
+              "bottom": 671.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 319,
+              "right": 601,
+              "top": 309.140625,
+              "bottom": 687.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 320,
+              "right": 600,
+              "top": 310.140625,
+              "bottom": 448.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 2 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 334,
+              "right": 586,
+              "top": 462.140625,
+              "bottom": 508.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 334,
+              "right": 586,
+              "top": 565.53125,
+              "bottom": 590.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 334,
+              "right": 586,
+              "top": 631.15625,
+              "bottom": 671.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 615,
+              "right": 897,
+              "top": 309.140625,
+              "bottom": 687.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 616,
+              "right": 896,
+              "top": 310.140625,
+              "bottom": 448.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 3 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 630,
+              "right": 882,
+              "top": 462.140625,
+              "bottom": 508.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 630,
+              "right": 882,
+              "top": 565.53125,
+              "bottom": 590.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 630,
+              "right": 882,
+              "top": 631.15625,
+              "bottom": 671.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 911,
+              "right": 1193,
+              "top": 309.140625,
+              "bottom": 687.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 912,
+              "right": 1192,
+              "top": 310.140625,
+              "bottom": 448.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 4 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 926,
+              "right": 1178,
+              "top": 462.140625,
+              "bottom": 508.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 926,
+              "right": 1178,
+              "top": 565.53125,
+              "bottom": 590.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 926,
+              "right": 1178,
+              "top": 631.15625,
+              "bottom": 671.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          },
+          {
+            "rect": {
+              "left": 1207,
+              "right": 1489,
+              "top": 309.140625,
+              "bottom": 687.15625,
+              "width": 282,
+              "height": 378.015625
+            },
+            "media": {
+              "display": "block",
+              "left": 1208,
+              "right": 1488,
+              "top": 310.140625,
+              "bottom": 448.140625,
+              "width": 280,
+              "height": 138
+            },
+            "title": {
+              "text": "合成酒店 5 · Rosewood Guangzhou 广州瑰丽酒店",
+              "left": 1222,
+              "right": 1474,
+              "top": 462.140625,
+              "bottom": 508.53125,
+              "width": 252,
+              "height": 46.390625,
+              "lineClamp": "2"
+            },
+            "price": {
+              "left": 1222,
+              "right": 1474,
+              "top": 565.53125,
+              "bottom": 590.15625,
+              "width": 252,
+              "height": 24.625
+            },
+            "action": {
+              "left": 1222,
+              "right": 1474,
+              "top": 631.15625,
+              "bottom": 671.15625,
+              "width": 252,
+              "height": 40
+            },
+            "brokenImage": false,
+            "fallbackVisible": true
+          }
+        ],
+        "root": {
+          "scrollWidth": 360,
+          "innerWidth": 360
+        }
+      }
+    },
+    {
+      "name": "mobile-390-long-title",
+      "mode": "before",
+      "file": "mobile-390-long-title"
+    },
+    {
+      "name": "mobile-390-history-closed",
+      "mode": "before",
+      "file": "mobile-390-history-closed"
+    },
+    {
+      "name": "mobile-390-history-open",
+      "mode": "before",
+      "file": "mobile-390-history-open"
+    },
+    {
+      "name": "mobile-360-history-open",
+      "mode": "before",
+      "file": "mobile-360-history-open"
+    },
+    {
+      "name": "mobile-390-history-keyboard",
+      "mode": "before",
+      "file": "mobile-390-history-keyboard"
+    },
+    {
+      "name": "mobile-390-history-touch-select",
+      "mode": "before",
+      "file": "mobile-390-history-touch-select"
+    }
+  ]
+}
