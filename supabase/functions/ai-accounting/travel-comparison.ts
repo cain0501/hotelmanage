@@ -737,11 +737,114 @@ function normalizeRequestedChannels(input: string[] | undefined): string[] {
 }
 
 /**
- * Conservative brand-to-loyalty inference used only when neither the request
- * nor a verified hotel profile supplies the chain. It deliberately contains
- * brand families (not a hotel whitelist) and returns nothing when names point
- * at conflicting groups. Eligibility flags such as not_applicable still win.
+ * Brand families used only when neither the request nor a verified hotel
+ * profile supplies the points group. The lists follow the 2026 Marriott
+ * Bonvoy, IHG and World of Hyatt brand portfolios (English and common
+ * localized names), and remain brand families rather than a hotel whitelist.
+ *
+ * Deliberate exclusions: Bulgari does not participate in Marriott Bonvoy
+ * points, and Marriott's Sonder licensing agreement ended in 2026. An
+ * explicit request chain or a verified profile still wins, and conflicting
+ * brand matches return nothing so a paid points lookup is never guessed.
  */
+const LOYALTY_BRAND_FAMILIES: Array<[string, RegExp]> = [
+  ['marriott', new RegExp([
+    String.raw`\bsheraton\b`,
+    String.raw`\bst\.?\s*regis\b`,
+    String.raw`\britz[- ]?carlton\b`,
+    String.raw`\bwestin\b`,
+    String.raw`\ble m[ée]ridien\b`,
+    String.raw`\bmarriott\b`,
+    String.raw`\bautograph collection\b`,
+    String.raw`\btribute portfolio\b`,
+    String.raw`\bdesign hotels\b`,
+    String.raw`\brenaissance\b`,
+    String.raw`(?:^|\|)\s*courtyard\b`,
+    String.raw`\bfour points\b`,
+    String.raw`\bgaylord\s+(?:hotels?|opryland|palms|texan|national|rockies|pacific|resort)\b`,
+    String.raw`\bspring ?hill suites\b`,
+    String.raw`\bfairfield\s+(?:inn|by\s+marriott)\b`,
+    String.raw`\bresidence inn\b`,
+    String.raw`\btowne ?place suites\b`,
+    String.raw`\bac hotels?\b`,
+    String.raw`\baloft\b`,
+    String.raw`(?:(?:^|\|)\s*element\b|\belement hotels?\b)`,
+    String.raw`\bdelta hotels?\b`,
+    String.raw`\bmoxy\b`,
+    String.raw`\bluxury collection\b`,
+    String.raw`\bedition\b`,
+    String.raw`(?:^|\|)\s*(?:the\s+)?w\s+`,
+    String.raw`\bw\s+hotels?\b`,
+    String.raw`\bw\s*酒店`,
+    String.raw`\bstudio ?res\b`,
+    String.raw`\bprotea\b`,
+    String.raw`\bcity express\b`,
+    String.raw`\bmgm collection\b`,
+    String.raw`\bpostcard cabins\b`,
+    String.raw`\btrailborn\b`,
+    String.raw`\boutdoor collection\b`,
+    String.raw`喜来登|万豪|瑞吉|丽思卡尔顿|威斯汀|艾美|万丽|万怡|万枫|源宿|臻品之选|德尔塔|傲途格|豪华精选|艾迪逊|雅乐轩|春丘套房|福朋|AC酒店|W酒店`,
+    String.raw`盖洛德(?:酒店|国家|奥普里兰|棕榈|德克萨斯|落基山|太平洋)`,
+  ].join('|'), 'i')],
+  ['hilton', /hilton|waldorf astoria|conrad|canopy by hilton|curio collection|tapestry collection|doubletree|embassy suites|homewood suites|home2 suites|tru by hilton|signia by hilton|lxr hotels|希尔顿|华尔道夫|康莱德|嘉悦里|逸林|欢朋|格芮|安泊|启缤|惠庭/i],
+  ['hyatt', new RegExp([
+    String.raw`\bhyatt\b`,
+    String.raw`\bandaz\b`,
+    String.raw`\balila\b`,
+    String.raw`\bmiraval\b`,
+    String.raw`\bziva\b`,
+    String.raw`\bzilara\b`,
+    String.raw`\bthompson\b`,
+    String.raw`\bdream\b`,
+    String.raw`\bdreams\b`,
+    String.raw`\bthe standard\b`,
+    String.raw`\bstandardx\b`,
+    String.raw`\bbreathless\b`,
+    String.raw`\bjdv\b`,
+    String.raw`\bjoie de vivre\b`,
+    String.raw`\bbunkhouse\b`,
+    String.raw`\bme and all\b`,
+    String.raw`\bsecrets\b`,
+    String.raw`\bzo[eë]try\b`,
+    String.raw`\balua\b`,
+    String.raw`\baluasoul\b`,
+    String.raw`\baluasun\b`,
+    String.raw`\bsunscape\b`,
+    String.raw`\bimpression by secrets\b`,
+    String.raw`(?:^|\|)\s*impression\b`,
+    String.raw`\bunbound collection\b`,
+    String.raw`\burcove\b`,
+    String.raw`凯悦|柏悦|君悦|安达仕|阿丽拉|逸扉|桐森`,
+  ].join('|'), 'i')],
+  ['ihg', new RegExp([
+    String.raw`\bintercontinental\b`,
+    String.raw`\bkimpton\b`,
+    String.raw`\bhotel indigo\b`,
+    String.raw`\bcrowne plaza\b`,
+    String.raw`\bholiday inn\b`,
+    String.raw`\bstaybridge suites?\b`,
+    String.raw`\bcandlewood suites?\b`,
+    String.raw`\beven hotels?\b`,
+    String.raw`\bavid hotels?\b`,
+    String.raw`\bvignette collection\b`,
+    String.raw`\bgarner hotels?\b`,
+    String.raw`\bsix senses\b`,
+    String.raw`\bvoco\b`,
+    String.raw`\bnoted collection\b`,
+    String.raw`\bhualuxe\b`,
+    String.raw`\batwell suites?\b`,
+    String.raw`\biberostar\b`,
+    String.raw`(?:^|\|)\s*(?:the\s+)?regent\b(?!\s+(?:street|st\.?|road|rd\.?|avenue|ave\.?|square|sq\.?|place|pl\.?|park|way|lane|ln\.?)\b)`,
+    String.raw`\bregent hotels?\b`,
+    String.raw`\bregent resorts?\b`,
+    String.raw`(?:^|\|)\s*ruby\b(?!\s+(?:street|st\.?|road|rd\.?|avenue|ave\.?|square|sq\.?|place|pl\.?|park|way|lane|ln\.?)\b)`,
+    String.raw`\bruby hotels?\b`,
+    String.raw`\bruby resorts?\b`,
+    String.raw`\bruby\s*酒店`,
+    String.raw`洲际|英迪格|金普顿|洲至奢选|皇冠假日|智选假日|假日酒店|华邑|逸衡|丽晶|六善|佳阁|筑格|瑰宝酒店|伊贝罗斯塔|驻桥套房|烛木套房|avid酒店`,
+  ].join('|'), 'i')],
+];
+
 export function inferLoyaltyChainFromHotelNames(names: Array<string | undefined>): string {
   const haystack = names
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
@@ -749,14 +852,23 @@ export function inferLoyaltyChainFromHotelNames(names: Array<string | undefined>
     .normalize('NFKC')
     .toLowerCase();
   if (!haystack) return '';
-  const families: Array<[string, RegExp]> = [
-    ['marriott', /sheraton|st\.?\s*regis|ritz[- ]?carlton|westin|le m[ée]ridien|jw marriott|marriott|autograph collection|tribute portfolio|design hotels|renaissance hotels|courtyard by marriott|four points|aloft hotels|element hotels|delta hotels|moxy hotels|the luxury collection|喜来登|万豪|瑞吉|丽思卡尔顿|威斯汀|艾美|万丽|万怡|万枫|源宿|臻品之选|德尔塔|傲途格|豪华精选/i],
-    ['hilton', /hilton|waldorf astoria|conrad|canopy by hilton|curio collection|tapestry collection|doubletree|embassy suites|homewood suites|home2 suites|tru by hilton|signia by hilton|lxr hotels|希尔顿|华尔道夫|康莱德|嘉悦里|逸林|欢朋|格芮|安泊|启缤|惠庭/i],
-    ['hyatt', /park hyatt|grand hyatt|hyatt regency|hyatt place|hyatt house|hyatt centric|andaz|alila|thompson hotels|dream hotels|miraval|zilara|ziva|凯悦|柏悦|君悦|安达仕|阿丽拉/i],
-    ['ihg', /intercontinental|kimpton|hotel indigo|crowne plaza|holiday inn|staybridge suites|candlewood suites|even hotels|avid hotels|vignette collection|garner hotels|six senses|regent hotels|voco|洲际|英迪格|金普顿|洲至奢选|皇冠假日|智选假日|假日酒店|华邑|逸衡|丽晶|六善/i],
-  ];
-  const matched = families.filter(([, pattern]) => pattern.test(haystack)).map(([chain]) => chain);
+  const matched = LOYALTY_BRAND_FAMILIES
+    .filter(([, pattern]) => pattern.test(haystack))
+    .map(([chain]) => chain);
   return matched.length === 1 ? matched[0] : '';
+}
+
+function loyaltyNamesForHotel(
+  input: Pick<HotelComparisonRequest, 'hotelName' | 'hotelNameEn'>,
+  profile?: ConfirmedHotelProfile,
+): Array<string | undefined> {
+  return [
+    input.hotelName,
+    input.hotelNameEn,
+    profile?.hotelName,
+    profile?.hotelNameEn,
+    ...(profile?.aliases || []),
+  ];
 }
 
 export function selectChannelsForKind(
@@ -934,13 +1046,7 @@ export function planHotelComparisonChannels(
     const id = CHANNEL_ALIASES[raw];
     if (id) excludedIds.add(id);
   }
-  const inferredChain = inferLoyaltyChainFromHotelNames([
-    input.hotelName,
-    input.hotelNameEn,
-    profile?.hotelName,
-    profile?.hotelNameEn,
-    ...(profile?.aliases || []),
-  ]);
+  const inferredChain = inferLoyaltyChainFromHotelNames(loyaltyNamesForHotel(input, profile));
   const pointsChain = String(input.directrateChain || profile?.loyaltyProgram || inferredChain || '').trim();
 
   for (const view of views) {
@@ -1873,7 +1979,9 @@ async function runHotelAdapter(
         hotelNameAliases,
         city: input.city,
         country: input.country,
-        chain: input.directrateChain || context.hotelProfile?.loyaltyProgram,
+        chain: input.directrateChain
+          || context.hotelProfile?.loyaltyProgram
+          || inferLoyaltyChainFromHotelNames(loyaltyNamesForHotel(input, context.hotelProfile)),
         hotelCode: input.directrateHotelCode || context.hotelProfile?.directrateHotelCode,
         checkIn: input.checkIn,
         checkOut: input.checkOut,
@@ -2125,13 +2233,7 @@ export async function runTravelHotelComparison(
   const selection = selectChannelsForKind(views, 'hotel', input.channels);
   if (selection.unknown.length) throw new Error(`未知渠道：${selection.unknown.join('、')}`);
   const hotelProfile = findConfirmedHotelProfile(input, context.confirmedHotelProfiles);
-  const inferredChain = inferLoyaltyChainFromHotelNames([
-    input.hotelName,
-    input.hotelNameEn,
-    hotelProfile?.hotelName,
-    hotelProfile?.hotelNameEn,
-    ...(hotelProfile?.aliases || []),
-  ]);
+  const inferredChain = inferLoyaltyChainFromHotelNames(loyaltyNamesForHotel(input, hotelProfile));
   const effectiveChain = String(input.directrateChain || hotelProfile?.loyaltyProgram || inferredChain || '').trim();
   const effectiveDirectrateCode = String(input.directrateHotelCode || hotelProfile?.directrateHotelCode || '').trim();
   if (!input.directrateChain && effectiveChain) input = { ...input, directrateChain: effectiveChain };
