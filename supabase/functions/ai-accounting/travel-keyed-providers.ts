@@ -666,6 +666,7 @@ function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): 
     add(count === 2 ? '每日双人早餐' : count === 4 ? '每日四人早餐' : '早餐');
   }
   const credit = /HOTEL CREDIT/.test(text)
+    || /\b(?:MONETARY\s+)?AMENITY\s+CREDIT\b/.test(text)
     || /\bHOTEL\s+\d[\d,]*\s*CR\b/.test(text)
     || /\bUS\s*\d[\d,]*\s*CR\b/.test(text)
     || /FOOD & BEVERAGE CREDIT|SERVICES CREDIT|DINING CREDIT/.test(text)
@@ -677,6 +678,7 @@ function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): 
     const usAbbreviation = fullRaw.match(/\bUS\s*(\d[\d,]*(?:\.\d+)?)\s*CR\b/i);
     const hotelAbbreviation = fullRaw.match(/\bHOTEL\s*(\d[\d,]*(?:\.\d+)?)\s*CR\b/i);
     const numberBeforeCredit = fullRaw.match(/\b(\d[\d,]*(?:\.\d+)?)\s+HOTEL\s+CREDIT\b/i);
+    const amountBeforeCode = fullRaw.match(/\b(\d[\d,]*(?:\.\d+)?)\s*(USD|GBP|EUR|CNY|HKD|SGD|JPY|AUD|CAD|CHF|THB|KRW)\b[^.\n]{0,80}?\bCREDIT\b/i);
     const quoteCurrency = String(currency || '').toUpperCase();
     const fallbackSymbol = currencySymbols[quoteCurrency]
       || (quoteCurrency && quoteCurrency !== 'USD' ? `${quoteCurrency} ` : '$');
@@ -686,11 +688,13 @@ function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): 
         ? `${currencySymbols[codeMatch[1].toUpperCase()] || `${codeMatch[1].toUpperCase()} `}${codeMatch[2]}`
         : usAbbreviation
           ? `$${usAbbreviation[1]}`
-          : hotelAbbreviation
-            ? `${fallbackSymbol}${hotelAbbreviation[1]}`
-            : numberBeforeCredit
-              ? `${fallbackSymbol}${numberBeforeCredit[1]}`
-              : '';
+          : amountBeforeCode
+            ? `${currencySymbols[amountBeforeCode[2].toUpperCase()] || `${amountBeforeCode[2].toUpperCase()} `}${amountBeforeCode[1]}`
+            : hotelAbbreviation
+              ? `${fallbackSymbol}${hotelAbbreviation[1]}`
+              : numberBeforeCredit
+                ? `${fallbackSymbol}${numberBeforeCredit[1]}`
+                : '';
     const kinds: string[] = [];
     if (/FOOD|BEVERAGE|DINING/.test(text)) kinds.push('餐饮');
     if (/\bSPA\b/.test(text)) kinds.push('SPA');
