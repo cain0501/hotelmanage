@@ -710,12 +710,18 @@ function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): 
   // Keep genuinely unknown benefit items, but do not turn a room description
   // (some programme rows only echo the room text) into a benefit.
   for (const item of items) {
-    const cleaned = cleanSupplierText(item, 160);
-    if (!cleaned) continue;
-    const upper = cleaned.toUpperCase();
+    const fullItem = String(item || '').trim();
+    if (!fullItem) continue;
+    // Check the full source item BEFORE truncation. The room description is
+    // often a single long sentence and its breakfast/credit markers occur
+    // beyond the first 160 characters; truncating first made the skip checks
+    // miss them and turned the whole room paragraph into a giant perk chip.
+    const upper = fullItem.toUpperCase();
     if (/BREAKFAST|BFAST|BFST|HOTEL CREDIT|\bCREDIT\b|\bUS\s*\d[\d,]*\s*CR\b|\bHOTEL\s+\d[\d,]*\s*CR\b|WIFI|WIRELESS INTERNET|HIGH SPEED INTERNET|INTERNET CONNECTION|UPGRADE|EARLY CHECK-IN|LATE CHECK-OUT|WELCOME|LUXURIOUS ACCOMMODATIONS/.test(upper)) continue;
     if (/^(?:VIRTUOSO|HYATT PRIVE|ELITE|STARS)\b/.test(upper)) continue;
-    if (/^(?:\d+\s+)?(?:KING|QUEEN|TWIN|DOUBLE|SUITE|ROOM|BEDROOM|GARDEN|CITY|RIVER|DELUXE|PREMIER|EXECUTIVE)\b/.test(upper) && cleaned.length > 30) continue;
+    if (/^(?:\d+\s+)?(?:KING|QUEEN|TWIN|DOUBLE|SUITE|ROOM|BEDROOM|GARDEN|CITY|RIVER|DELUXE|PREMIER|EXECUTIVE)\b/.test(upper) && fullItem.length > 30) continue;
+    const cleaned = cleanSupplierText(fullItem, 160);
+    if (!cleaned) continue;
     add(cleaned);
   }
   return labels;

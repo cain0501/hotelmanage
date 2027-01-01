@@ -437,8 +437,8 @@
   color: var(--r8-green);
   font-weight: 600;
 }
-.r8-rate-detail-block .r8-perks { margin-top: 0; }
-.r8-rate-detail-block .r8-perk { font-size: 10px; padding: 3px 8px; }
+.r8-rate-detail-block .r8-perks { margin-top: 0; max-width: 100%; }
+.r8-rate-detail-block .r8-perk { max-width: 100%; min-width: 0; font-size: 10px; padding: 3px 8px; }
 .r8-rate-commission {
   margin-top: 10px;
   padding-top: 9px;

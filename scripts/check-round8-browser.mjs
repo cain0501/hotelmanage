@@ -1258,6 +1258,13 @@ async function scenarioSyntheticEdges() {
       targetRow?.querySelector('[data-r8-rate-details]')?.click();
       const firstOffer = host.querySelector('.r8-rate-row');
       const openedPanel = host.querySelector('.r8-rate-panel');
+      const perkOverflow = [...host.querySelectorAll('.r8-rate-detail-block')].some(block => {
+        const blockRect = block.getBoundingClientRect();
+        return [...block.querySelectorAll('.r8-perk')].some(perk => {
+          const perkRect = perk.getBoundingClientRect();
+          return perkRect.right > blockRect.right + 1 || perkRect.left < blockRect.left - 1;
+        });
+      });
       const out = {
         text: host.innerText,
         offers: host.querySelectorAll('.r8-rate-row').length,
@@ -1268,6 +1275,7 @@ async function scenarioSyntheticEdges() {
         referenceStrictBadges: host.querySelectorAll('.r8-reference .r8-badge-strict').length,
         referenceBadges: host.querySelectorAll('.r8-reference .r8-badge-reference').length,
         commissionBlock: host.querySelector('.r8-rate-commission')?.textContent?.trim() || '',
+        perkOverflow,
         firstDetailText: openedPanel?.innerText || '',
         firstOfferText: firstOffer?.innerText || '',
         firstPerksBlock: openedPanel?.querySelectorAll('.r8-perk').length ?? 0,
@@ -1331,6 +1339,15 @@ async function scenarioSyntheticEdges() {
     assert.match(usdInfo.text, /≈ ¥667\.63/, 'nightly CNY reference is rendered');
     assert.match(usdInfo.text, /≈ ¥1,335\.26/, 'total CNY reference is rendered');
     assert.match(usdInfo.text, /系统汇率/, 'the applied exchange rate is visible in the plan detail');
+
+    const longPerk = JSON.parse(JSON.stringify(single));
+    const longPerkOffer = longPerk.rows[0].offers[0];
+    longPerkOffer.perks = [
+      ...(Array.isArray(longPerkOffer.perks) ? longPerkOffer.perks : []),
+      'GRAND PREMIER ROOM-1KING-CITYVIEW- TV OVER TUB-HIGH FLOOR-480SQFT 45SQM LARGEST ROOMS IN THE HOTEL-OVERSIZED WINDOWS 5TH AVE OR 55TH ST VIEWS-STATE OF THE ART IN-ROOM TECHNOLOGY-COMP INTL CALLS-PRINTER- LCD HDTV-SEP BATH SHOWER-MAX OCCUPANCY 3',
+    ];
+    const longPerkInfo = await inspect(longPerk, 'long-perk-host');
+    assert.equal(longPerkInfo.perkOverflow, false, 'a long perk must wrap inside its column rather than overlap the price and cancel columns');
 
     const failureInfo = await inspect(failure, 'failure-host');
     assert.equal(failureInfo.offers, 0);

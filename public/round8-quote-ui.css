@@ -724,11 +724,12 @@ button.r8-hotel-photo { cursor: zoom-in; }
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.r8-perks { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; min-width: 0; }
+.r8-perks { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; min-width: 0; max-width: 100%; }
 .r8-perk {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   max-width: 100%;
   padding: 2px 7px;
   border: 1px solid #E8DFCC;
@@ -737,7 +738,14 @@ button.r8-hotel-photo { cursor: zoom-in; }
   color: #5B5844;
   font-size: 9.5px;
   line-height: 1.45;
+  white-space: normal;
   overflow-wrap: anywhere;
+}
+.r8-perk > span:last-child {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .r8-perk-icon { width: 10px; height: 10px; flex-basis: 10px; color: var(--r8-gold); }
 .r8-offer-prices {

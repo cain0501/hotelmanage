@@ -88,4 +88,4 @@ const priceCss = readFileSync(new URL('../public/round8-price-table.css', import
 assert.match(priceCss, /\.r8-rate-table \.r8-rate-bed \{/, 'the bed tag needs a stable inline style');
 const indexHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 assert.match(indexHtml, /round8-quote-ui\.js\?v=20270101-2110/);
-assert.match(indexHtml, /round8-price-table\.css\?v=20270101-2110/);
+assert.match(indexHtml, /round8-price-table\.css\?v=20270101-2134/);
