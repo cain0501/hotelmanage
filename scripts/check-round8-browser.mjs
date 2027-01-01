@@ -252,13 +252,13 @@ function conversation(id, title, offset) {
 function message(id, conversationId, role, content, metadata, offset) {
   return { id, conversation_id: conversationId, user_id: USER_ID, role, content, metadata: metadata || {}, created_at: iso(offset) };
 }
-function appConfig({ features, messages = [], conversations, aiSettings = null }) {
+function appConfig({ features, messages = [], conversations, aiSettings = null, profileRole }) {
   return {
     userId: USER_ID, email: USER_EMAIL, features, orders: [], incomes: [], ledger: [],
     conversations, messages, contexts: [], drafts: [], aiSettings,
     profile: {
       user_id: USER_ID, email: USER_EMAIL, display_name: '合成测试账号',
-      role: features.includes('settings.manage') ? 'admin' : 'user', account_status: 'approved',
+      role: profileRole || (features.includes('settings.manage') ? 'admin' : 'user'), account_status: 'approved',
       approved_at: '2026-01-01T00:00:00.000Z', approved_by: null, rejected_reason: '',
       created_at: '2026-01-01T00:00:00.000Z', updated_at: FIXED_NOW,
     },
@@ -272,7 +272,7 @@ const extraShots = [];
 async function openApp(options) {
   const {
     viewport, features, messages = [], conversations, aiSettings = null,
-    imageFailures = [], reducedMotion = 'no-preference',
+    imageFailures = [], reducedMotion = 'no-preference', profileRole,
   } = options;
   const context = await browser.newContext({ viewport, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', reducedMotion });
   await context.route('**/*', async route => {
@@ -283,7 +283,7 @@ async function openApp(options) {
     return route.abort();
   });
   await context.addInitScript(installFakeClock, FIXED_NOW);
-  await context.addInitScript(installFakeBackend, appConfig({ features, messages, conversations, aiSettings }));
+  await context.addInitScript(installFakeBackend, appConfig({ features, messages, conversations, aiSettings, profileRole }));
   await context.addInitScript(installQuoteTestNetwork);
   const page = await context.newPage();
   const pageErrors = [];
@@ -882,6 +882,121 @@ async function scenarioMobilePoints() {
     await app.context.close();
   }
   assertNoPageErrors(app, 'mobile points');
+}
+
+async function scenarioVipCustomerPoints() {
+  const base = fixtures['points-hotel-customer'];
+  const internal = fixtures['points-hotel-internal'];
+  const sourceRow = internal.result.rows.find(row => row.channel_id === 'directrate');
+  assert.ok(sourceRow, 'internal points fixture must have a Directrate row');
+  const safeOffers = sourceRow.offers.map(offer => ({
+    offer_id: offer.offer_id,
+    price_kind: 'points',
+    currency: offer.currency,
+    room_name: offer.room_name,
+    bed_type: offer.bed_type,
+    bed_class: offer.bed_class,
+    meal_plan: offer.meal_plan,
+    breakfast_count: offer.breakfast_count,
+    cancel_policy: offer.cancel_policy,
+    refundable: offer.refundable,
+    cancellation_class: offer.cancellation_class,
+    points_per_night: offer.points_per_night,
+    points_total: offer.points_total,
+    cash_copay: offer.cash_copay,
+    cash_fees: offer.points_fees,
+    points_program: offer.points_program,
+    tax_included: offer.tax_included,
+    inventory_status: offer.inventory_status,
+    inventory_remaining: offer.inventory_remaining,
+    is_on_request: offer.is_on_request,
+    hotel_name: offer.hotel_name,
+    price_note: '积分房库存、房型和取消条款以酒店集团确认为准；仅展示积分及可能的现金补款。',
+    is_customer_price: true,
+  }));
+  const vipFixture = {
+    ...base,
+    result: {
+      ...base.result,
+      rows: [
+        ...base.result.rows,
+        {
+          row_id: 'row_vip_points',
+          channel_label: '积分兑换',
+          status: 'ok',
+          message: '',
+          retrieved_at: sourceRow.retrieved_at,
+          offers: safeOffers,
+          match_summary: sourceRow.match_summary,
+        },
+      ],
+    },
+  };
+  const convId = 'conv-vip-points';
+  const metadata = directQuoteMetadata(vipFixture, 'r8-vip-points');
+  metadata.round8_query.conversation_id = convId;
+  const app = await openApp({
+    viewport: { width: 1440, height: 1000 },
+    features: CUSTOMER_FEATURES,
+    profileRole: 'vip',
+    conversations: [conversation(convId, 'VIP 积分查价', 30)],
+    messages: [
+      message('vip-user', convId, 'user', '请查瑞吉 4 月 10 日到 12 日，积分也看一下', {}, 10),
+      message('vip-quote', convId, 'assistant', '酒店查价结果', metadata, 20),
+    ],
+  });
+  const { page } = app;
+  try {
+    await page.waitForSelector('.r8-quote-board.is-customer');
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length >= 5);
+    assert.equal(await page.evaluate(() => currentProfile?.role), 'vip');
+    assert.equal(await page.locator('[data-r8-select-offer]').count(), 0, 'VIP customer points remain read-only');
+    assert.equal(await page.locator('[data-r8-open-quote]').count(), 0);
+    const pointsRow = page.locator('.r8-rate-row').filter({ hasText: '积分兑换' }).first();
+    assert.equal(await pointsRow.count(), 1, 'VIP customer must see the points row');
+    const rowText = normalize(await pointsRow.innerText());
+    assert.match(rowText, /Deluxe King Room/);
+    assert.match(rowText, /26,750 分\/晚/);
+    assert.match(rowText, /53,500 分/);
+    assert.equal(rowText.includes('Directrate'), false);
+    assert.equal(rowText.includes('commission'), false);
+
+    await pointsRow.click();
+    const panel = page.locator('.r8-rate-panel').first();
+    await panel.waitFor();
+    const panelText = normalize(await panel.innerText());
+    assert.match(panelText, /积分兑换/);
+    assert.match(panelText, /每晚积分/);
+    assert.match(panelText, /全程积分/);
+    assert.match(panelText, /积分计划/);
+    assert.match(panelText, /万豪/);
+    assert.match(panelText, /现金补款/);
+    for (const forbidden of ['本次兑换价值', '每万分', '参考基准', '同条件现金', '积分估值', '仅内部', '不进入客户报价', 'Directrate', '积分渠道', '佣金']) {
+      assert.equal(panelText.includes(forbidden), false, `VIP customer panel must not contain ${forbidden}`);
+    }
+    assert.equal(await page.locator('.r8-rate-commission').count(), 0);
+    assert.equal(await page.locator('.r8-rate-internal').count(), 0);
+    const boardHtml = await page.locator('.r8-quote-board').evaluate(element => element.innerHTML);
+    for (const forbidden of ['points_value', 'lowest_cash', 'cents_per_point', 'commission_estimate', 'channel_id', 'price_basis', 'directrate']) {
+      assert.equal(boardHtml.includes(forbidden), false, `VIP customer DOM must not contain ${forbidden}`);
+    }
+    await scrollPanelTo(page, '.r8-rate-panel', 'start');
+    await shot(page, '17-vip-customer-points.png');
+
+    // A downgrade keeps the old history stored, but the browser immediately
+    // re-renders it without points because the current role is no longer VIP.
+    await page.evaluate(() => {
+      currentProfile = { ...currentProfile, role: 'user' };
+      syncCustomerPointsAccess(currentProfile);
+      renderAssistantConversation();
+    });
+    await page.waitForFunction(() => !document.getElementById('assistantConversation')?.innerText.includes('积分兑换'));
+    assert.equal(await page.locator('.r8-rate-row').filter({ hasText: '积分兑换' }).count(), 0);
+    assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'VIP view and downgrade must not make extra supplier calls');
+  } finally {
+    await app.context.close();
+  }
+  assertNoPageErrors(app, 'VIP customer points');
 }
 
 async function scenarioMobile360Live() {
@@ -2136,6 +2251,8 @@ async function runRound8BrowserSuite() {
   console.log('[round8-ui] tablet multi-room / long-name / broken-cover scenario passed');
   await scenarioMobilePoints();
   console.log('[round8-ui] mobile points/filter/selection scenario passed');
+  await scenarioVipCustomerPoints();
+  console.log('[round8-ui] VIP customer points are safe and disappear on downgrade');
   await scenarioMobile360Live();
   console.log('[round8-ui] 360px direct-quote form / stream / timeout scenario passed');
   await scenarioCityInferenceThroughAi();

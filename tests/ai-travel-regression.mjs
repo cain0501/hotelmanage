@@ -62,7 +62,7 @@ assert.match(source, /关键词未匹配，结果会回退为全部房型并如�
 assert.match(source, /不传时返回各 mealAmount 档位/, 'the rate contract must explain multi-meal comparison');
 assert.match(source, /required_feature: TRAVEL_RAW_PRICE_FEATURE/, 'travel pricing must check the per-account raw-price permission');
 assert.match(source, /const customerTravelView = canViewRawTravelPrice !== true;/, 'only an explicit true raw-price permission may select the internal view');
-assert.match(source, /chatPrompt\(today, route, customerTravelView\)/, 'the prompt must know whether the request uses the customer view');
+assert.match(source, /chatPrompt\(today, route, customerTravelView, customerPointsView\)/, 'the prompt must know whether the request uses the customer view and VIP points');
 assert.match(source, /travelRuntime: travelAvailability\.runtime/, 'travel tool execution must receive the per-request channel runtime');
 assert.match(source, /travelAccess: travelAvailability/, 'travel tool execution must receive the dynamic channel gate');
 assert.match(source, /\?\s*\(result\.data \|\| \[\]\)\.map\(applyCustomerTravelHotel\)/, 'customer hotel search results must be repriced before leaving the server');

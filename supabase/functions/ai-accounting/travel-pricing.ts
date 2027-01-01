@@ -15,6 +15,9 @@ import type { TravelOfferPriceBasis } from './travel-adapter-common.ts';
 
 export type TravelPricingAudience = 'internal' | 'customer';
 
+/** Optional customer-audience visibility. Ordinary customers keep points hidden. */
+export type TravelCustomerVisibilityOptions = { allowPoints?: boolean };
+
 /** Internal only. Never substitute GMV or a tax-inclusive stay total. */
 export function flyBestEstimate(base?: number, currency?: string, ratePercent = 8) {
   const rate = ratePercent === 9 ? 9 : 8;
@@ -184,12 +187,19 @@ export const CUSTOMER_TRAVEL_CHANNEL_LABELS: Readonly<Record<string, string>> = 
   viator: '活动渠道',
 };
 
+/** Public name for a VIP customer's hotel award search; never the supplier name. */
+export const CUSTOMER_TRAVEL_POINTS_LABEL = '积分兑换';
+
 /**
  * Customer-facing label. Directrate is completely hidden from customer
  * content, so it deliberately returns null.
  */
-export function customerTravelChannelLabel(channelId: string, fallback?: string): string | null {
-  if (channelId === 'directrate') return null;
+export function customerTravelChannelLabel(
+  channelId: string,
+  fallback?: string,
+  options: TravelCustomerVisibilityOptions = {},
+): string | null {
+  if (channelId === 'directrate') return options.allowPoints === true ? CUSTOMER_TRAVEL_POINTS_LABEL : null;
   return CUSTOMER_TRAVEL_CHANNEL_LABELS[channelId] ?? fallback ?? null;
 }
 
@@ -222,9 +232,14 @@ export function customerTravelText(value: unknown, fallback: string, options: { 
   return text.slice(0, 240);
 }
 
-export function travelChannelCustomerEligible(channelId: string, kind: TravelChannelKind): boolean {
+export function travelChannelCustomerEligible(
+  channelId: string,
+  kind: TravelChannelKind,
+  options: TravelCustomerVisibilityOptions = {},
+): boolean {
   const rule = travelPricingRule(channelId, kind);
-  return Boolean(rule && rule.customerMode !== 'excluded');
+  return Boolean(rule && rule.customerMode !== 'excluded')
+    || (options.allowPoints === true && channelId === 'directrate' && kind === 'hotel');
 }
 
 /**
@@ -233,8 +248,12 @@ export function travelChannelCustomerEligible(channelId: string, kind: TravelCha
  * structured price or customer quote. Directrate and helper channels remain
  * excluded from the customer surface entirely.
  */
-export function travelChannelCustomerReferenceEligible(channelId: string, kind: TravelChannelKind): boolean {
-  return travelChannelCustomerEligible(channelId, kind) || (channelId === 'ctrip' && kind === 'hotel');
+export function travelChannelCustomerReferenceEligible(
+  channelId: string,
+  kind: TravelChannelKind,
+  options: TravelCustomerVisibilityOptions = {},
+): boolean {
+  return travelChannelCustomerEligible(channelId, kind, options) || (channelId === 'ctrip' && kind === 'hotel');
 }
 
 export function travelChannelInternalBasis(channelId: string, kind: TravelChannelKind): TravelOfferPriceBasis {

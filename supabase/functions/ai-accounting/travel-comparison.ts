@@ -99,6 +99,11 @@ export type TravelComparisonContext = {
   fetchImpl?: typeof fetch;
   now?: () => Date;
   customerTravelView?: boolean;
+  /**
+   * Only the server may set this for a VIP customer. It is never copied from
+   * a browser payload and never true for an ordinary customer account.
+   */
+  customerPointsView?: boolean;
   /** False when the admin preference table could not be read. Fail closed. */
   settingsReady?: boolean;
   settingsError?: string;
@@ -340,6 +345,7 @@ export type ComparisonOffer = {
   points_per_night?: number;
   points_total?: number;
   cash_copay?: number;
+  cash_fees?: number;
   award_type?: string;
   cents_per_point?: number;
   lowest_cash?: number;
@@ -663,6 +669,7 @@ const CHANNEL_ALIASES: Record<string, string> = {
   '高端权益价': 'flybest',
   directrate: 'directrate',
   '积分渠道': 'directrate',
+  '积分兑换': 'directrate',
   ctrip: 'ctrip',
   '独立授权渠道一': 'ctrip',
   wendao: 'ctrip',
@@ -995,7 +1002,7 @@ const planSkipReason = (code: string, view: TravelChannelAdminView, role: HotelC
   if (code === 'missing_points_code') return '缺少已验证的 Directrate 酒店代码，未查询积分渠道。';
   if (code === 'unsupported_conditions') return '该渠道当前不支持本次儿童或间数条件，未发送查询。';
   if (code === 'helper_not_needed') return '当前无需辅助核实酒店身份或 Sabre 编码。';
-  if (code === 'customer_hidden') return '普通用户不可见且不调用积分渠道。';
+  if (code === 'customer_hidden') return '普通用户不可见且不调用积分兑换。';
   return customerView ? '该渠道当前不可用或未返回对客报价。' : (view.reason || '该渠道当前不可用，未发送查询。');
 };
 
@@ -1009,9 +1016,10 @@ const planSkipReason = (code: string, view: TravelChannelAdminView, role: HotelC
 export function planHotelComparisonChannels(
   views: TravelChannelAdminView[],
   input: Pick<HotelComparisonRequest, 'hotelName' | 'hotelNameEn' | 'city' | 'channels' | 'excludeChannels' | 'children' | 'childAges' | 'rooms' | 'directrateChain' | 'directrateHotelCode'>,
-  options: { customerView?: boolean; profile?: ConfirmedHotelProfile } = {},
+  options: { customerView?: boolean; customerPointsView?: boolean; profile?: ConfirmedHotelProfile } = {},
 ): { unknown: string[]; plan: HotelChannelPlan } {
   const customerView = options.customerView === true;
+  const customerPointsView = options.customerPointsView === true;
   const base = selectChannelsForKind(views, 'hotel', input.channels);
   const baseSelected = new Set(base.selected.map(view => view.id));
   const requestedSet = new Set(base.requested);
@@ -1118,7 +1126,7 @@ export function planHotelComparisonChannels(
     }
 
     if (role === 'points') {
-      if (customerView) {
+      if (customerView && !customerPointsView) {
         addSkipped(view, role, 'customer_hidden');
         continue;
       }
@@ -1230,13 +1238,17 @@ export function buildHotelPlanningView(
   };
 }
 
-export function customerHotelPlanView(plan: HotelChannelPlan): CustomerHotelPlanView {
+export function customerHotelPlanView(
+  plan: HotelChannelPlan,
+  options: { customerPointsView?: boolean } = {},
+): CustomerHotelPlanView {
+  const allowPoints = options.customerPointsView === true;
   return {
     mode: plan.mode,
-    selected: plan.selected.map(item => ({
-      channel_label: customerTravelChannelLabel(item.view.id, item.view.label) || item.view.label,
-      role: item.role,
-    })),
+    selected: plan.selected.flatMap(item => {
+      const label = customerTravelChannelLabel(item.view.id, item.view.label, { allowPoints });
+      return label ? [{ channel_label: label, role: item.role }] : [];
+    }),
   };
 }
 
@@ -1703,6 +1715,7 @@ export function buildCustomerHotelOffer(
   nights: number,
   rooms: number,
   idSalt = '',
+  options: { allowPoints?: boolean } = {},
 ): ComparisonOffer | null {
   if (channelId === 'ctrip' && offer.priceKind === 'reference_text') {
     if (offer.isSandbox === true) return null;
@@ -1722,7 +1735,52 @@ export function buildCustomerHotelOffer(
       is_customer_price: true,
     };
   }
-  if (!travelChannelCustomerEligible(channelId, 'hotel')) return null;
+  if (!travelChannelCustomerEligible(channelId, 'hotel', { allowPoints: options.allowPoints })) return null;
+  if (offer.priceKind === 'points') {
+    // VIP customers may see the award rate itself, but never the internal
+    // valuation (cents/point, lowest cash comparison, benchmark or advantage).
+    if (options.allowPoints !== true || channelId !== 'directrate') return null;
+    if (offer.isSandbox === true) return null;
+    const positivePoints = (value: number | undefined): number | undefined =>
+      typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+    const pointsPerNight = positivePoints(offer.pointsPerNight);
+    const pointsTotal = positivePoints(offer.pointsTotal);
+    if (pointsPerNight === undefined && pointsTotal === undefined) return null;
+    const nonNegativeMoney = (value: number | undefined): number | undefined =>
+      typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+    const cashCopay = nonNegativeMoney(offer.cashCopay);
+    const cashFees = nonNegativeMoney(offer.cashFees);
+    const program = String(offer.awardProgram || '').trim().toLowerCase();
+    return {
+      offer_id: travelOfferId(channelId, offer, idSalt),
+      price_kind: 'points',
+      ...(offer.currency && /^[A-Z]{3}$/i.test(offer.currency) ? { currency: offer.currency.toUpperCase() } : {}),
+      room_name: customerTravelText(offer.roomName, '房型信息待核实'),
+      ...(offer.bedType ? { bed_type: customerTravelText(offer.bedType, '床型待核实') } : {}),
+      bed_class: travelOfferBedClass(offer),
+      ...(offer.mealPlan ? { meal_plan: customerTravelText(offer.mealPlan, '餐食以确认单为准') } : {}),
+      breakfast_count: travelOfferBreakfastCount(offer),
+      ...(offer.cancellationPolicy
+        ? { cancel_policy: customerTravelText(offer.cancellationPolicy, '取消条款以确认单为准', { allowPercent: true }) }
+        : {}),
+      refundable: offer.refundable ?? null,
+      cancellation_class: travelOfferCancellationClass(offer),
+      ...(pointsPerNight !== undefined ? { points_per_night: pointsPerNight } : {}),
+      ...(pointsTotal !== undefined ? { points_total: pointsTotal } : {}),
+      ...(cashCopay !== undefined ? { cash_copay: cashCopay } : {}),
+      ...(cashFees !== undefined ? { cash_fees: cashFees } : {}),
+      ...(/^(marriott|ihg|hyatt|hilton)$/.test(program) ? { points_program: program } : {}),
+      tax_included: offer.taxIncluded ?? null,
+      inventory_status: offer.inventoryStatus === 'known' ? 'known' : 'unknown',
+      inventory_remaining: offer.inventoryStatus === 'known' && Number.isInteger(offer.inventoryRemaining)
+        ? offer.inventoryRemaining
+        : null,
+      is_on_request: offer.isOnRequest ?? null,
+      hotel_name: offer.hotelName,
+      price_note: '积分房库存、房型和取消条款以酒店集团确认为准；仅展示积分及可能的现金补款。',
+      is_customer_price: true,
+    };
+  }
   // FlyBest's customer channel is the advisor benefit channel. Public/BAR rows
   // returned beside a partner rate must never be presented as 权益价 to a
   // customer; they stay internal-only comparison data.
@@ -2201,6 +2259,7 @@ export async function runTravelHotelComparison(
   const env = context.env || runtimeEnv;
   const now = context.now || (() => new Date());
   const customerView = context.customerTravelView === true;
+  const customerPointsView = customerView && context.customerPointsView === true;
   // Per-request random salt keeps customer-facing opaque IDs from being a
   // stable lookup table for internal channel ids, while all events, rows and
   // customer quote references inside this request still share one identity.
@@ -2234,8 +2293,12 @@ export async function runTravelHotelComparison(
   const effectiveChain = String(input.directrateChain || hotelProfile?.loyaltyProgram || inferredChain || '').trim();
   const effectiveDirectrateCode = String(input.directrateHotelCode || hotelProfile?.directrateHotelCode || '').trim();
   if (!input.directrateChain && effectiveChain) input = { ...input, directrateChain: effectiveChain };
-  const planned = planHotelComparisonChannels(views, input, { customerView, profile: hotelProfile });
-  const customerPlan = customerHotelPlanView(planned.plan);
+  const planned = planHotelComparisonChannels(views, input, {
+    customerView,
+    customerPointsView,
+    profile: hotelProfile,
+  });
+  const customerPlan = customerHotelPlanView(planned.plan, { customerPointsView });
   const planning: HotelComparisonResult['planning'] = customerView ? undefined : buildHotelPlanningView(planned.plan, input);
   const queryView: HotelComparisonResult['query'] = customerView
     ? {
@@ -2294,7 +2357,7 @@ export async function runTravelHotelComparison(
   // Customer results never call points. Ctrip Wendao is an explicitly
   // requested natural-language reference only; it is never a price/quote.
   const selectedViews = planned.plan.selected
-    .filter(item => !customerView || travelChannelCustomerReferenceEligible(item.view.id, 'hotel'))
+    .filter(item => !customerView || travelChannelCustomerReferenceEligible(item.view.id, 'hotel', { allowPoints: customerPointsView }))
     .map(item => item.view);
   const rows: HotelComparisonRow[] = [];
   const rowChannelIds = new Map<string, string>();
@@ -2348,7 +2411,7 @@ export async function runTravelHotelComparison(
   for (const view of selectedViews) {
     if (context.signal?.aborted) break;
     const label = customerView
-      ? (customerTravelChannelLabel(view.id, view.label) || view.label)
+      ? (customerTravelChannelLabel(view.id, view.label, { allowPoints: customerPointsView }) || '渠道')
       : view.label;
     const preflight = selectedViewResultMessage(view, 'hotel');
     const rowId = travelRowId(view.id, idSalt);
@@ -2435,7 +2498,7 @@ export async function runTravelHotelComparison(
       const allCustomerOffers = sandboxHit && allowSandboxTest
         ? []
         : prepared.allOffers
-            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms, idSalt))
+            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms, idSalt, { allowPoints: customerPointsView }))
             .filter((offer): offer is ComparisonOffer => offer !== null);
       if (sandboxHit && !allowSandboxTest) {
         const row: HotelComparisonRow = {
@@ -2463,7 +2526,7 @@ export async function runTravelHotelComparison(
       const customerOffers = sandboxHit && allowSandboxTest
         ? []
         : result.offers
-            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms, idSalt))
+            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms, idSalt, { allowPoints: customerPointsView }))
             .filter((offer): offer is ComparisonOffer => offer !== null);
       if (customerView) {
         let status: ComparisonRowStatus = result.status === 'ok'

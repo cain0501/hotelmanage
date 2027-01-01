@@ -891,10 +891,29 @@
     };
   }
 
-  function renderRatePointsDetail(view, query, currency) {
+  function renderRatePointsDetail(view, query, currency, customer = false) {
     const p = ratePointsMetrics(view);
     const info = view.internal || {};
     const program = info.pointsProgram ? M.programLabel(info.pointsProgram) : '积分计划未返回';
+    if (customer) {
+      const safeProgram = view.pointsProgram ? M.programLabel(view.pointsProgram) : '积分计划未返回';
+      const copay = view.pointsCopay !== null && view.pointsCopay !== undefined
+        ? rateKv('现金补款', esc(M.formatMoney(view.pointsCopay, view.currency)))
+        : '';
+      const fees = view.pointsFees !== null && view.pointsFees !== undefined
+        ? rateKv('额外费用', esc(M.formatMoney(view.pointsFees, view.currency)))
+        : '';
+      return {
+        price: `<div class="r8-rate-detail-block">
+          <div class="r8-rate-detail-label">积分兑换</div>
+          ${rateKv('每晚积分', esc(view.pointsPerNight !== null ? `${M.formatNumber(view.pointsPerNight)} 分/晚` : '待核'))}
+          ${rateKv('全程积分', esc(view.points !== null ? `${M.formatNumber(view.points)} 分` : '待核'))}
+          ${rateKv('积分计划', esc(safeProgram))}
+          ${copay}${fees}
+        </div>`,
+        compare: '',
+      };
+    }
     const price = `<div class="r8-rate-detail-block">
       <div class="r8-rate-detail-label">积分参考</div>
       ${rateKv('每晚积分', esc(view.pointsPerNight !== null ? `${M.formatNumber(view.pointsPerNight)} 分/晚` : '待核'))}
@@ -953,7 +972,7 @@
     const showCny = Boolean(view.currency && view.currency !== 'CNY');
     const commission = !customer ? commissionSummary(view) : null;
     if (isPoints) {
-      const points = renderRatePointsDetail(view, query, view.currency);
+      const points = renderRatePointsDetail(view, query, view.currency, customer);
       priceBlock = points.price;
       compareBlock = points.compare;
     } else if (view.isReferenceText) {

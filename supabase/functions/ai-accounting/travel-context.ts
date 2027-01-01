@@ -48,7 +48,7 @@ const safeStringArray = (value: unknown, maxItems = 12, maxLength = 120): string
 const CUSTOMER_SAFE_LABELS = new Set([
   '奢隐', '海外公开价', '公开住宿价渠道二', '高端权益价', '携程问道',
   '公开住宿价渠道一', '权益价渠道二', '独立授权渠道一', '机票渠道', '活动渠道',
-  '海外优惠价',
+  '海外优惠价', '积分兑换',
 ]);
 
 function customerLabel(value: unknown, channelId?: unknown): string {
@@ -80,6 +80,8 @@ const CUSTOMER_OFFER_FIELDS: Array<[string, 'text' | 'number' | 'boolean']> = [
   ['cancel_policy', 'text'], ['refundable', 'boolean'], ['cancellation_class', 'text'],
   ['cancel_deadline', 'text'], ['inventory_status', 'text'], ['inventory_remaining', 'number'],
   ['is_on_request', 'boolean'], ['price_note', 'text'], ['reference_text', 'text'],
+  ['points_per_night', 'number'], ['points_total', 'number'], ['cash_copay', 'number'],
+  ['cash_fees', 'number'], ['points_program', 'text'],
   ['exchange_rate_to_cny', 'number'], ['price_per_night_cny', 'number'], ['total_price_cny', 'number'],
   ['price_per_room_per_night_cny', 'number'], ['price_all_rooms_per_night_cny', 'number'],
 ];
@@ -105,8 +107,8 @@ const INTERNAL_OFFER_EXTRA_FIELDS: Array<[string, 'text' | 'number' | 'boolean']
   ['points_value_basis', 'text'],
 ];
 
-function normaliseOffer(input: UnknownRecord, customerView: boolean): UnknownRecord | null {
-  if (customerView && cleanText(input.price_kind) === 'points') return null;
+function normaliseOffer(input: UnknownRecord, customerView: boolean, allowCustomerPoints = false): UnknownRecord | null {
+  if (customerView && !allowCustomerPoints && cleanText(input.price_kind) === 'points') return null;
   const fields = customerView
     ? CUSTOMER_OFFER_FIELDS
     : [...CUSTOMER_OFFER_FIELDS, ...INTERNAL_OFFER_EXTRA_FIELDS];
@@ -192,7 +194,7 @@ function normaliseQuery(input: UnknownRecord, customerView: boolean): UnknownRec
 
 export function normaliseRecentTravelContext(
   raw: unknown,
-  options: { conversationId?: string | null; customerTravelView?: boolean } = {},
+  options: { conversationId?: string | null; customerTravelView?: boolean; allowCustomerPoints?: boolean } = {},
 ): UnknownRecord | null {
   if (!isRecord(raw)) return null;
   const conversationId = String(raw.conversation_id || '').trim();
@@ -201,6 +203,7 @@ export function normaliseRecentTravelContext(
   if (!suppliedAudience) return null;
   if (options.customerTravelView === true && suppliedAudience !== 'customer') return null;
   const customerView = options.customerTravelView === true || suppliedAudience === 'customer';
+  const allowCustomerPoints = customerView && options.allowCustomerPoints === true;
   const output: UnknownRecord = {
     version: 1,
     source: 'conversation_client_cache',
@@ -222,6 +225,10 @@ export function normaliseRecentTravelContext(
       const rowId = cleanText(rawRow.row_id, 120);
       if (rowId) row.row_id = rowId;
       const label = customerView ? customerLabel(rawRow.channel_label, rawRow.channel_id) : cleanText(rawRow.channel_label, 100);
+      if (customerView && !allowCustomerPoints) {
+        const rawOffers = Array.isArray(rawRow.offers) ? rawRow.offers : [];
+        if (label === '积分兑换' || (rawOffers.length && rawOffers.every(offer => isRecord(offer) && cleanText(offer.price_kind) === 'points'))) continue;
+      }
       if (label) row.channel_label = label;
       if (!customerView) {
         const channelId = cleanText(rawRow.channel_id, 60);
@@ -245,7 +252,7 @@ export function normaliseRecentTravelContext(
       if (Array.isArray(rawRow.offers)) {
         for (const rawOffer of rawRow.offers) {
           if (!isRecord(rawOffer)) continue;
-          const offer = normaliseOffer(rawOffer, customerView);
+          const offer = normaliseOffer(rawOffer, customerView, allowCustomerPoints);
           if (offer) offers.push(offer);
           if (offers.length >= 120) {
             truncated = true;
@@ -270,6 +277,7 @@ export function normaliseRecentTravelContext(
       const offerId = cleanText(rawItem.offer_id, 120);
       if (offerId) item.offer_id = offerId;
       const label = customerView ? customerLabel(rawItem.channel_label, rawItem.channel_id) : cleanText(rawItem.channel_label, 100);
+      if (customerView && !allowCustomerPoints && label === '积分兑换') continue;
       if (label) item.channel_label = label;
       const roomName = customerView ? customerTravelText(rawItem.room_name, '') : cleanText(rawItem.room_name, 200);
       if (roomName) item.room_name = roomName;

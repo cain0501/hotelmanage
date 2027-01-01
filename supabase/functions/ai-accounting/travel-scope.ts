@@ -74,9 +74,9 @@ function hasPriceCapability(view: TravelChannelAdminView, service: TravelScopeSe
   return capabilities.includes('activity_search');
 }
 
-function customerEligible(service: TravelScopeService, channelId: string): boolean {
+function customerEligible(service: TravelScopeService, channelId: string, allowPoints = false): boolean {
   return service === 'hotel'
-    ? travelChannelCustomerReferenceEligible(channelId, 'hotel')
+    ? travelChannelCustomerReferenceEligible(channelId, 'hotel', { allowPoints })
     : travelChannelCustomerEligible(channelId, service);
 }
 
@@ -84,8 +84,9 @@ function channelLabel(
   channelId: string,
   views: TravelChannelAdminView[],
   customerView: boolean,
+  allowPoints = false,
 ): string {
-  if (customerView) return customerTravelChannelLabel(channelId, '该渠道') || '该渠道';
+  if (customerView) return customerTravelChannelLabel(channelId, '该渠道', { allowPoints }) || '该渠道';
   return views.find(view => view.id === channelId)?.label || views.find(view => view.id === channelId)?.serviceName || channelId;
 }
 
@@ -104,10 +105,11 @@ function servicePriceIds(
   views: TravelChannelAdminView[],
   service: TravelScopeService,
   customerView: boolean,
+  allowPoints = false,
 ): string[] {
   return views
     .filter(view => !view.isHelper && hasPriceCapability(view, service)
-      && (!customerView || customerEligible(service, view.id)))
+      && (!customerView || customerEligible(service, view.id, allowPoints)))
     .map(view => view.id);
 }
 
@@ -115,10 +117,11 @@ function serviceDefaultIds(
   views: TravelChannelAdminView[],
   service: TravelScopeService,
   customerView: boolean,
+  allowPoints = false,
 ): string[] {
   return views
     .filter(view => view.enabled && view.isDefault && !view.isHelper && hasPriceCapability(view, service)
-      && (!customerView || customerEligible(service, view.id)))
+      && (!customerView || customerEligible(service, view.id, allowPoints)))
     .map(view => view.id);
 }
 
@@ -128,6 +131,7 @@ function normalizeScopeChannels(
   views: TravelChannelAdminView[],
   customerView: boolean,
   requirePriceChannel: boolean,
+  allowPoints = false,
 ): { ids: string[]; bad: string[] } {
   const ids: string[] = [];
   const bad: string[] = [];
@@ -138,7 +142,7 @@ function normalizeScopeChannels(
       continue;
     }
     const view = views.find(item => item.id === id);
-    const customerAllowed = !customerView || customerEligible(service, id);
+    const customerAllowed = !customerView || customerEligible(service, id, allowPoints);
     const priceAllowed = !requirePriceChannel || (view ? !view.isHelper && hasPriceCapability(view, service) : false);
     if (!view || !customerAllowed || !priceAllowed) {
       bad.push(raw);
@@ -151,15 +155,16 @@ function normalizeScopeChannels(
 
 export function hydrateTravelScope(
   stored: unknown,
-  options: { audience: TravelScopeAudience; views: TravelChannelAdminView[] },
+  options: { audience: TravelScopeAudience; views: TravelChannelAdminView[]; customerPointsView?: boolean },
 ): TravelTaskScope {
   const scope = emptyTravelScope(options.audience);
   if (!isRec(stored)) return scope;
+  const allowPoints = options.audience === 'customer' && options.customerPointsView === true;
   const services = isRec(stored.services) ? stored.services : {};
   for (const service of SERVICES) {
     const part = isRec(services[service]) ? services[service] : {};
-    const only = normalizeScopeChannels(part.only_channels ?? part.only, service, options.views, options.audience === 'customer', true).ids;
-    const exclude = normalizeScopeChannels(part.exclude_channels ?? part.exclude, service, options.views, options.audience === 'customer', false).ids;
+    const only = normalizeScopeChannels(part.only_channels ?? part.only, service, options.views, options.audience === 'customer', true, allowPoints).ids;
+    const exclude = normalizeScopeChannels(part.exclude_channels ?? part.exclude, service, options.views, options.audience === 'customer', false, allowPoints).ids;
     if (only.length) scope.services[service].only = only;
     if (exclude.length) scope.services[service].exclude = exclude;
     if (part.disabled === true) scope.services[service].disabled = true;
@@ -169,13 +174,13 @@ export function hydrateTravelScope(
   return scope;
 }
 
-export function safeTravelScope(scope: TravelTaskScope, customerView: boolean): Rec {
+export function safeTravelScope(scope: TravelTaskScope, customerView: boolean, customerPointsView = false): Rec {
   const services: Rec = {};
   for (const service of SERVICES) {
     const part = scope.services[service];
     const output: Rec = {};
     const mapChannels = (values: string[] | undefined): string[] => (values || [])
-      .map(id => customerView ? customerTravelChannelLabel(id, '') || '' : id)
+      .map(id => customerView ? customerTravelChannelLabel(id, '', { allowPoints: customerPointsView }) || '' : id)
       .filter(Boolean);
     const only = mapChannels(part.only);
     const exclude = mapChannels(part.exclude);
@@ -204,6 +209,7 @@ export function applyTravelScopeDeclaration(
   options: {
     views: TravelChannelAdminView[];
     customerView: boolean;
+    customerPointsView?: boolean;
     now?: Date;
   },
 ): TravelTaskScope {
@@ -243,11 +249,12 @@ export function applyTravelScopeDeclaration(
       options.views,
       options.customerView,
       mode === 'only',
+      options.customerPointsView === true,
     );
     if (channels.bad.length) {
       const labels = channels.bad.map(raw => {
         const id = resolveKnownChannel(raw, options.views);
-        return id ? channelLabel(id, options.views, options.customerView) : raw;
+        return id ? channelLabel(id, options.views, options.customerView, options.customerPointsView === true) : raw;
       }).join('、');
       throw new Error(`当前视图不能查询这些渠道：${labels}。请改用可用渠道，或先核对范围。`);
     }
@@ -279,6 +286,7 @@ export async function loadTravelTaskScope(
     conversationId: string | null;
     audience: TravelScopeAudience;
     views: TravelChannelAdminView[];
+    customerPointsView?: boolean;
   },
 ): Promise<TravelTaskScope> {
   const empty = emptyTravelScope(options.audience);
@@ -344,6 +352,7 @@ export async function loadTravelTaskScope(
             options.views,
             options.audience === 'customer',
             false,
+            options.audience === 'customer' && options.customerPointsView === true,
           ).ids;
           if (declared.length) {
             const base = resolved || emptyTravelScope(options.audience);
@@ -398,8 +407,14 @@ function restrictionActive(part: TravelScopePart): boolean {
     || (Array.isArray(part.exclude) && part.exclude.length > 0);
 }
 
-function allowedForPart(views: TravelChannelAdminView[], service: TravelScopeService, part: TravelScopePart, customerView: boolean): string[] {
-  let allowed = servicePriceIds(views, service, customerView);
+function allowedForPart(
+  views: TravelChannelAdminView[],
+  service: TravelScopeService,
+  part: TravelScopePart,
+  customerView: boolean,
+  allowPoints = false,
+): string[] {
+  let allowed = servicePriceIds(views, service, customerView, allowPoints);
   if (part.only?.length) allowed = allowed.filter(id => part.only!.includes(id));
   if (part.exclude?.length) allowed = allowed.filter(id => !part.exclude!.includes(id));
   return allowed;
@@ -422,6 +437,7 @@ export function applyTravelScopeToToolArgs(
   options: {
     views: TravelChannelAdminView[];
     customerView: boolean;
+    customerPointsView?: boolean;
   },
 ): Rec {
   const service: TravelScopeService | null = toolName === 'search_travel_flights'
@@ -442,24 +458,25 @@ export function applyTravelScopeToToolArgs(
   if (!restrictionActive(part)) return args;
   const views = options.views;
   const customerView = options.customerView;
-  const allowed = allowedForPart(views, service, part, customerView);
+  const allowPoints = customerView && options.customerPointsView === true;
+  const allowed = allowedForPart(views, service, part, customerView, allowPoints);
   if (part.only?.length && !allowed.length) {
     scopeRejection(`当前任务只允许的${SERVICE_LABELS[service]}渠道均不可用或无权查询，未发送新的请求。`);
   }
   const excludedLabels = (part.exclude || [])
-    .map(id => channelLabel(id, views, customerView))
+    .map(id => channelLabel(id, views, customerView, allowPoints))
     .join('、');
   const onlyLabels = (part.only || [])
-    .map(id => channelLabel(id, views, customerView))
+    .map(id => channelLabel(id, views, customerView, allowPoints))
     .join('、');
 
   // Legacy single-channel tools speak only to RollingGo.
   if (['search_travel_hotels', 'get_travel_hotel_tags', 'get_travel_hotel_info', 'get_travel_hotel_rates'].includes(toolName)) {
     if (part.exclude?.includes('rollinggo')) {
-      scopeRejection(`当前任务已排除 ${channelLabel('rollinggo', views, customerView)}，不能调用其单渠道工具；未发送请求。`);
+      scopeRejection(`当前任务已排除 ${channelLabel('rollinggo', views, customerView, allowPoints)}，不能调用其单渠道工具；未发送请求。`);
     }
     if (part.only?.length && !part.only.includes('rollinggo')) {
-      scopeRejection(`当前任务只允许查询：${onlyLabels || '其它渠道'}；未调用 ${channelLabel('rollinggo', views, customerView)} 单渠道工具。`);
+      scopeRejection(`当前任务只允许查询：${onlyLabels || '其它渠道'}；未调用 ${channelLabel('rollinggo', views, customerView, allowPoints)} 单渠道工具。`);
     }
     return args;
   }
@@ -497,7 +514,7 @@ export function applyTravelScopeToToolArgs(
           scopeRejection(`当前任务只允许查询：${onlyLabels}；未发送包含其它渠道的请求。`);
         }
         if (part.exclude?.includes(id)) {
-          scopeRejection(`当前任务已排除 ${channelLabel(id, views, customerView)}；未发送包含该渠道的请求。`);
+          scopeRejection(`当前任务已排除 ${channelLabel(id, views, customerView, allowPoints)}；未发送包含该渠道的请求。`);
         }
       }
       next.channels = [...channels.ids, ...channels.unknown];
@@ -514,7 +531,7 @@ export function applyTravelScopeToToolArgs(
       } else {
         for (const id of refresh.ids) {
           if (!allowed.includes(id)) {
-            scopeRejection(`当前任务范围不允许刷新 ${channelLabel(id, views, customerView)}；未发送新的请求。`);
+          scopeRejection(`当前任务范围不允许刷新 ${channelLabel(id, views, customerView, allowPoints)}；未发送新的请求。`);
           }
         }
         next.refresh_channels = [...refresh.ids, ...refresh.unknown];
@@ -536,14 +553,14 @@ export function applyTravelScopeToToolArgs(
       if (part.only?.length && !part.only.includes(id)) {
         scopeRejection(`当前任务只允许查询：${onlyLabels}；未发送包含其它渠道的请求。`);
       }
-      if (part.exclude?.includes(id)) {
-        scopeRejection(`当前任务已排除 ${channelLabel(id, views, customerView)}；未发送包含该渠道的请求。`);
+        if (part.exclude?.includes(id)) {
+          scopeRejection(`当前任务已排除 ${channelLabel(id, views, customerView, allowPoints)}；未发送包含该渠道的请求。`);
       }
     }
     next.channels = [...channels.ids, ...channels.unknown];
   } else if (!part.only?.length && part.exclude?.length) {
     // Preserve default participation, not all eligible channels.
-    const defaults = serviceDefaultIds(views, service, customerView).filter(id => !part.exclude!.includes(id));
+    const defaults = serviceDefaultIds(views, service, customerView, allowPoints).filter(id => !part.exclude!.includes(id));
     if (!defaults.length) scopeRejection(`当前任务排除后没有可用的${SERVICE_LABELS[service]}默认渠道，未发送新的请求。`);
     next.channels = defaults;
   } else if (restrictChannels) {
@@ -579,15 +596,15 @@ export function rememberTravelScopeExclusions(
   scope.updated_at = (options.now || new Date()).toISOString();
 }
 
-export function travelScopeSummary(scope: TravelTaskScope, customerView: boolean): string {
+export function travelScopeSummary(scope: TravelTaskScope, customerView: boolean, customerPointsView = false): string {
   if (scope.stop_queries) return '已停止旅行查询（不再启动新的供应商请求）';
   const parts: string[] = [];
   for (const service of SERVICES) {
     const part = scope.services[service];
     const label = SERVICE_LABELS[service];
     if (part.disabled) parts.push(`${label}：关闭`);
-    if (part.only?.length) parts.push(`${label}仅查：${part.only.map(id => customerView ? customerTravelChannelLabel(id, '该渠道') : id).join('、')}`);
-    if (part.exclude?.length) parts.push(`${label}排除：${part.exclude.map(id => customerView ? customerTravelChannelLabel(id, '该渠道') : id).join('、')}`);
+    if (part.only?.length) parts.push(`${label}仅查：${part.only.map(id => customerView ? customerTravelChannelLabel(id, '该渠道', { allowPoints: customerPointsView }) : id).join('、')}`);
+    if (part.exclude?.length) parts.push(`${label}排除：${part.exclude.map(id => customerView ? customerTravelChannelLabel(id, '该渠道', { allowPoints: customerPointsView }) : id).join('、')}`);
   }
   return parts.join('；') || '无额外范围限制';
 }

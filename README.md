@@ -41,8 +41,8 @@
 2. 部署 `supabase/functions/ai-accounting` Edge Function。
 3. 在 Supabase Edge Function Secrets 中设置 `AI_USER_KEY_ENCRYPTION_SECRET`（用于加密每个用户保存的模型 API Key），并保留 `AI_API_KEY` 仅作为管理员账号的兜底 Key；不要把任何 Key 写进前端或 GitHub。
 4. 重新部署 `supabase/functions/ai-accounting`。首次保存个人 Key 时会自动创建私有 Storage bucket `ai-user-keys`，不要把它设为 public。
-5. 管理员在“用户管理 → 权限”中给普通用户分配“AI 工作台”和“模型配置”权限。
-6. 普通用户登录后在“设置 → 模型配置”里粘贴自己的 API Key、填写模型名并勾选启用；普通用户没有配置个人 Key 时不会使用全局 `AI_API_KEY`。
+5. 管理员在“用户管理 → 权限”中给 VIP 或普通用户账号分配“AI 工作台”和“模型配置”权限。
+6. 账号登录后在“设置 → 模型配置”里粘贴自己的 API Key、填写模型名并勾选启用；账号没有配置个人 Key 时不会使用全局 `AI_API_KEY`。
 7. 输入自然语言，AI 会区分经营查询、记账请求和一般/专业知识问题；涉及保存时仍先生成草稿。
 8. 在“专业知识库”中先保存酒店规则草稿，点击“发布使用”后 AI 才会检索该知识。
 9. 在 Supabase SQL Editor 执行 `supabase/assistant-memory-migration.sql`，启用 AI 记忆表；“AI 记忆”页面中的内容只有手动保存或对话确认后才会生效。
@@ -56,8 +56,11 @@
 > 2027-01-01：LiteAPI / Nuitée、Skiplagged 已按负责人要求整体移除。渠道目录、服务端适配器、模型工具枚举、调度分支、管理端和前端映射均已删除；旧历史文本中的名称只保留在脱敏黑名单里，不会再被调用或显示为新渠道。
 
 - 管理员在“设置 → AI 渠道管理”中查看真实配置状态、测试连接、启停渠道、设置默认参与比价和完成 FlyBest OAuth 授权。
-- 普通用户及对客材料使用公开渠道名称：奢隐、海外公开价、高端权益价、携程问道；Directrate 完全隐藏。管理员和员工内部查看仍保留真实渠道、原价、佣金与积分权限；RollingGo 酒店按规则加价一次，重开、复制和导出不会二次加价。
+- 账号分为 VIP（可查看积分）和普通用户（没有积分）。现有客户账号已迁移为 VIP，新建账号默认是普通用户；管理员可在“用户管理”中创建或调整等级。
+- 普通用户及对客材料使用公开渠道名称：奢隐、海外公开价、高端权益价、携程问道；普通用户的 Directrate 完全不调用、不显示。VIP 客户可以查看 Directrate 的“积分兑换”，但只接收积分数、房型、餐食/退改/库存和现金补款等对客安全字段，不接收积分估值、每万分价值、参考基准、同条件现金对比、佣金或内部渠道标识。
+- 管理员和员工内部查看仍保留真实渠道、原价、佣金与积分估值；RollingGo 酒店按规则加价一次，重开、复制和导出不会二次加价。员工生成客户报价时不会把积分作为现金报价。
 - Directrate、携程问道、FlyBest 等可能计费或计费不明的渠道在无管理员偏好时默认关闭且不参与默认比价；测试/遥测写入不会隐式启用，管理员需明确保存偏好。
 - API Key / Token 仍保存在 Supabase Edge Function Secrets；页面只显示 Secret 名称和“是否已配置”，不回传密钥值。FlyBest OAuth 令牌保存在服务端专用表（无客户端策略）。
 - 部署需要执行迁移 `supabase/migrations/20261231100000_travel_channel_management.sql`，重新部署 `ai-accounting`，并部署 `admin-travel-channels` 以及 `travel-channel-oauth --no-verify-jwt`（OAuth 回调）。**部署前须知：迁移会把现有内部旅行历史永久改写为脱敏占位（普通会话和 customer-safe 结果保留），执行前请先备份并准备恢复方案。**
 - 详细架构、上线步骤、费用提醒和真实验证边界见 [第七轮旅行渠道接入说明](docs/round7-travel-channel-integration.md)。
+- 2027-01-02 的 VIP/普通用户积分分层、数据脱敏和验证结果见 [VIP 积分分层交接](docs/round9-vip-points-handoff.md)。

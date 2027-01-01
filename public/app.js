@@ -894,6 +894,8 @@ let selectedAdminUserId = null;
 const featureForView = { hotels:'orders.view', home:'dashboard.view', calendar:'orders.view', dashboard:'dashboard.view', orders:'orders.view', ledger:'ledger.view', otherIncome:'other_income.manage', quality:'quality.view', ai:'ai.use', knowledge:'knowledge.read', memory:'ai.use', settings:'settings.manage', admin:'users.manage' };
 const canFeature = feature => currentProfile?.role === 'admin' || (currentProfile?.account_status === 'approved' && currentFeatures.has(feature));
 const featureText = status => ({pending:'待审核', approved:'已通过', rejected:'已拒绝', suspended:'已暂停'})[status] || status || '未知';
+const accountRoleLabel = role => role === 'admin' ? '管理员' : role === 'vip' ? 'VIP' : '普通用户';
+const syncCustomerPointsAccess = profile => { window.Round8QuoteModel?.setCustomerPointsAccess?.(profile?.role === 'vip'); };
 
 async function loadAccessProfile(){
   if(!currentUser||!supabaseClient)return null;
@@ -902,6 +904,7 @@ async function loadAccessProfile(){
   if(profileResult.error)throw profileResult.error;
   if(!isSessionCurrent(userId,epoch))return null;
   currentProfile=profileResult.data;
+  syncCustomerPointsAccess(currentProfile);
   currentFeatures=new Set();
   if(currentProfile?.account_status==='approved'){
     const permissions=await supabaseClient.from('user_feature_permissions').select('feature_key').eq('user_id',userId).eq('enabled',true);
@@ -1272,13 +1275,13 @@ async function handleSession(session, authEvent='') {
   sessionEpoch+=1;
   clearSessionScopedState();
   orders=[];otherIncomes=[];ledgerTransactions=[];ledgerAvailable=false;ledgerDataMode='legacy';ledgerDataMessage='';qualityActions={};qualityActionsCloudAvailable=false;
-  currentProfile=null;currentFeatures=new Set();cloudReady=false;
+  currentProfile=null;currentFeatures=new Set();cloudReady=false;syncCustomerPointsAccess(null);
   currentUser = session?.user || null;
   const runUserId=sessionUserId(),runEpoch=sessionEpoch;
   AI_SETTINGS_STORAGE_KEY=aiSettingsStorageKey();
   if (!currentUser) {
     if(accountStatusTimer){clearInterval(accountStatusTimer);accountStatusTimer=null;}
-    currentProfile=null; currentFeatures=new Set(); cloudReady=false; ledgerAvailable=false; ledgerTransactions=[]; ledgerDataMode='legacy'; ledgerDataMessage=''; qualityActions={}; qualityActionsCloudAvailable=false; orders=[]; otherIncomes=[]; assistantMemories=[]; assistantMemoryDraft=null; showApprovalUI(false); showAuthenticatedUI(false); setAuthStatus(''); AI_SETTINGS_STORAGE_KEY='qizhang-ai-settings-draft-guest';
+    currentProfile=null; currentFeatures=new Set(); cloudReady=false; syncCustomerPointsAccess(null); ledgerAvailable=false; ledgerTransactions=[]; ledgerDataMode='legacy'; ledgerDataMessage=''; qualityActions={}; qualityActionsCloudAvailable=false; orders=[]; otherIncomes=[]; assistantMemories=[]; assistantMemoryDraft=null; showApprovalUI(false); showAuthenticatedUI(false); setAuthStatus(''); AI_SETTINGS_STORAGE_KEY='qizhang-ai-settings-draft-guest';
     const channelToRemove=realtimeChannel; realtimeChannel=null; realtimeSetupSequence+=1;
     if (channelToRemove && supabaseClient) await supabaseClient.removeChannel(channelToRemove);
     return;
@@ -3939,9 +3942,9 @@ document.addEventListener('change',event=>{
 function adminStatusClass(status){return ['approved','rejected','suspended','pending'].includes(status)?status:'pending';}
 function renderAdminUsers(){
   const table=byId('adminUserTable');if(!table)return;
-  table.innerHTML=adminUsers.map(user=>`<tr><td><strong>${escapeHtml(user.email||user.user_id)}</strong><small>${escapeHtml(user.display_name||'')}</small></td><td>${user.role==='admin'?'管理员':'普通用户'}</td><td><span class="admin-user-status ${adminStatusClass(user.account_status)}">${featureText(user.account_status)}</span></td><td>${escapeHtml(String(user.created_at||'').slice(0,16).replace('T',' '))}</td><td class="row-actions">${user.role!=='admin'&&user.account_status==='pending'?`<button class="button quiet" data-admin-status="approved" data-admin-user="${user.user_id}">通过</button><button class="button quiet danger" data-admin-status="rejected" data-admin-user="${user.user_id}">拒绝</button>`:''}${user.role!=='admin'&&user.account_status==='approved'?`<button class="button quiet danger" data-admin-status="suspended" data-admin-user="${user.user_id}">暂停</button>`:''}${user.role!=='admin'&&user.account_status!=='approved'?`<button class="button quiet" data-admin-status="approved" data-admin-user="${user.user_id}">通过</button>`:''}${user.role!=='admin'?`<button class="button quiet" data-admin-permissions="${user.user_id}">权限</button>`:''}</td></tr>`).join('')||'<tr><td colspan="5"><div class="empty-state">暂无注册用户</div></td></tr>';
+  table.innerHTML=adminUsers.map(user=>`<tr><td><strong>${escapeHtml(user.email||user.user_id)}</strong><small>${escapeHtml(user.display_name||'')}</small></td><td>${accountRoleLabel(user.role)}</td><td><span class="admin-user-status ${adminStatusClass(user.account_status)}">${featureText(user.account_status)}</span></td><td>${escapeHtml(String(user.created_at||'').slice(0,16).replace('T',' '))}</td><td class="row-actions">${user.role!=='admin'&&user.account_status==='pending'?`<button class="button quiet" data-admin-status="approved" data-admin-user="${user.user_id}">通过</button><button class="button quiet danger" data-admin-status="rejected" data-admin-user="${user.user_id}">拒绝</button>`:''}${user.role!=='admin'&&user.account_status==='approved'?`<button class="button quiet danger" data-admin-status="suspended" data-admin-user="${user.user_id}">暂停</button>`:''}${user.role!=='admin'&&user.account_status!=='approved'?`<button class="button quiet" data-admin-status="approved" data-admin-user="${user.user_id}">通过</button>`:''}${user.role!=='admin'?`<button class="button quiet" data-admin-role="${user.user_id}" data-next-role="${user.role==='vip'?'user':'vip'}">${user.role==='vip'?'设为普通用户':'设为 VIP'}</button><button class="button quiet" data-admin-permissions="${user.user_id}">权限</button>`:''}</td></tr>`).join('')||'<tr><td colspan="5"><div class="empty-state">暂无注册用户</div></td></tr>';
 }
-function auditActionLabel(action){return ({account_created:'直接开通账号',account_approved:'通过审核',account_rejected:'拒绝注册',account_suspended:'暂停账号',permissions_updated:'更新功能权限'})[action]||action||'未知操作';}
+function auditActionLabel(action){return ({account_created:'直接开通账号',account_approved:'通过审核',account_rejected:'拒绝注册',account_suspended:'暂停账号',account_tier_updated:'调整账号等级',permissions_updated:'更新功能权限'})[action]||action||'未知操作';}
 function renderAdminAuditLogs(logs=[]){
   const table=byId('adminAuditTable');if(!table)return;
   table.innerHTML=logs.map(log=>`<tr><td>${escapeHtml(String(log.created_at||'').slice(0,16).replace('T',' '))}</td><td>${escapeHtml(log.actor_user_id||'管理员')}</td><td>${escapeHtml(log.target_user_id||'—')}</td><td>${escapeHtml(auditActionLabel(log.action))}</td></tr>`).join('')||'<tr><td colspan="4"><div class="empty-state">暂无管理员操作记录</div></td></tr>';
@@ -3982,14 +3985,15 @@ async function createAdminUser(){
   if(password.length<6){status.textContent='初始密码至少需要 6 位。';status.className='ai-status error';return;}
   if(password!==confirmation){status.textContent='两次输入的初始密码不一致。';status.className='ai-status error';return;}
   const features=[...document.querySelectorAll('[data-admin-create-feature]:checked')].map(input=>input.dataset.adminCreateFeature);
+  const role=byId('adminCreateRole')?.value==='vip'?'vip':'user';
   status.textContent='正在开通账号…';status.className='ai-status';button.disabled=true;
   try{
     const {data:sessionData}=await supabaseClient.auth.getSession();
-    const response=await fetch(`${SUPABASE_URL}/functions/v1/admin-users`,{method:'POST',headers:{Authorization:`Bearer ${sessionData.session?.access_token||''}`,'Content-Type':'application/json'},body:JSON.stringify({action:'create_user',email,password,display_name:displayName,features})});
+    const response=await fetch(`${SUPABASE_URL}/functions/v1/admin-users`,{method:'POST',headers:{Authorization:`Bearer ${sessionData.session?.access_token||''}`,'Content-Type':'application/json'},body:JSON.stringify({action:'create_user',email,password,display_name:displayName,features,role})});
     const result=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error(result.error||'开通账号失败');
     byId('adminCreateUserForm').reset();
-    status.textContent=`账号已开通：${result.data?.email||email}（普通用户 / 已通过）。请把邮箱和初始密码交给对方，并提醒登录后在“设置 → 账号安全”修改密码。`;
+    status.textContent=`账号已开通：${result.data?.email||email}（${accountRoleLabel(result.data?.role||role)} / 已通过）。请把邮箱和初始密码交给对方，并提醒登录后在“设置 → 账号安全”修改密码。`;
     status.className='ai-status success';
     await loadAdminUsers();
     await loadAdminAuditLogs();
@@ -3997,6 +4001,27 @@ async function createAdminUser(){
     status.textContent=error.message;status.className='ai-status error';
   }finally{
     button.disabled=false;
+  }
+}
+async function updateAdminUserRole(userId,nextRole){
+  if(currentProfile?.role!=='admin'||!supabaseClient)return;
+  if(nextRole!=='vip'&&nextRole!=='user')return;
+  const user=adminUsers.find(item=>item.user_id===userId);if(!user)return;
+  if(user.role===nextRole)return;
+  const nextLabel=accountRoleLabel(nextRole);
+  if(!window.confirm(`确定将 ${user.email||user.user_id} 的账号等级改为“${nextLabel}”吗？${nextRole==='vip'?'VIP 可查看积分兑换方案。':'普通用户没有积分。'}`))return;
+  const status=byId('adminStatus');
+  if(status){status.textContent=`正在将账号等级改为${nextLabel}…`;status.className='ai-status';}
+  try{
+    const {data:sessionData}=await supabaseClient.auth.getSession();
+    const response=await fetch(`${SUPABASE_URL}/functions/v1/admin-users`,{method:'POST',headers:{Authorization:`Bearer ${sessionData.session?.access_token||''}`,'Content-Type':'application/json'},body:JSON.stringify({action:'update_role',user_id:userId,role:nextRole})});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||'账号等级更新失败');
+    await loadAdminUsers();
+    await loadAdminAuditLogs();
+    if(status){status.textContent=`已将 ${user.email||user.user_id} 调整为 ${accountRoleLabel(result.data?.role||nextRole)}。`;status.className='ai-status success';}
+  }catch(error){
+    if(status){status.textContent=error.message;status.className='ai-status error';}
   }
 }
 async function openAdminPermissions(userId){
@@ -4267,6 +4292,8 @@ function handleDocumentClick(event){
 
   const statusButton=closest('[data-admin-status]');
   if(statusButton){updateAdminUserStatus(statusButton.dataset.adminUser,statusButton.dataset.adminStatus);return;}
+  const roleButton=closest('[data-admin-role]');
+  if(roleButton){updateAdminUserRole(roleButton.dataset.adminRole,roleButton.dataset.nextRole);return;}
   const permissionButton=closest('[data-admin-permissions]');
   if(permissionButton){openAdminPermissions(permissionButton.dataset.adminPermissions);return;}
   if(target.id==='openAdminCreateUser'){openAdminCreateUser();return;}

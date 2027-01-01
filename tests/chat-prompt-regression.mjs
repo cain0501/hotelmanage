@@ -19,7 +19,7 @@ assert.notEqual(start, -1, 'the chat prompt builder must remain discoverable');
 assert.notEqual(end, -1, 'the chat prompt builder boundary must remain discoverable');
 let functionSource = source.slice(start, end);
 functionSource = functionSource
-  .replace('(today: string, route: ChatRoute, customerTravelView = false)', '(today, route, customerTravelView = false)')
+  .replace('(today: string, route: ChatRoute, customerTravelView = false, customerPointsView = false)', '(today, route, customerTravelView = false, customerPointsView = false)')
   .replace('(name: string)', '(name)')
   .replace('const rules: string[] = [...assistantCoreRules];', 'const rules = [...assistantCoreRules];');
 
@@ -40,6 +40,7 @@ const ALL_TOOLS = [
 ];
 const promptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ availableToolNames: ALL_TOOLS, ...input }));
 const customerPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ availableToolNames: ALL_TOOLS, ...input }), true);
+const vipPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ availableToolNames: ALL_TOOLS, ...input }), true, true);
 
 {
   const prompt = promptFor({ text: '本月利润是多少？', travelEnabled: true });
@@ -125,10 +126,18 @@ const customerPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequ
   const prompt = customerPromptFor({ text: '梅森酒店双卧别墅多少钱？', travelEnabled: true });
   assert.match(prompt, /CORE_RULE_1/);
   assert.match(prompt, /当前是对客展示视图/, 'customer prompts carry the customer-safe role rule');
-  assert.match(prompt, /不得输出或推断内部渠道、真实来源、成本、佣金、积分、利润或加价信息/, 'customer prompts state the internal-field boundary');
+  assert.match(prompt, /不得输出或推断内部渠道、真实来源、成本、佣金、积分估值、利润或加价信息/, 'customer prompts state the internal-field boundary');
   assert.match(prompt, /旅行报价是只读参考/, 'customer travel prompts state reference-price semantics');
   assert.doesNotMatch(prompt, /当前是内部视图/, 'customer prompts do not receive the internal view rule');
   assert.doesNotMatch(prompt, /内部 FlyBest 预计佣金/, 'customer prompts do not receive internal commission rules');
+}
+
+{
+  const prompt = vipPromptFor({ text: '华尔道夫积分房要多少分？', travelEnabled: true });
+  assert.match(prompt, /当前账号是 VIP/, 'VIP prompts carry the points allowance');
+  assert.match(prompt, /积分兑换/, 'VIP prompts may use award offers');
+  assert.match(prompt, /不得输出积分估值、每万分价值、参考基准、同条件现金对比/, 'VIP prompts still hide internal points valuation');
+  assert.doesNotMatch(prompt, /普通用户客户视图没有积分/, 'VIP prompts do not carry the ordinary-user points prohibition');
 }
 
 {

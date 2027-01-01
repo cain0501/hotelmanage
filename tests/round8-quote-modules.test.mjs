@@ -297,4 +297,35 @@ assert.equal(runA.getView().rows.length, 1);
 assert.equal(runB.getView().rows.length, 0, 'a late A event must never populate B');
 assert.equal(runB.isEnded(), false);
 
+// ── VIP customer points visibility ─────────────────────────────────────
+{
+  M.setCustomerPointsAccess(true);
+  const vipCustomer = M.sanitizeResultForAudience({ ...points.result, customer_pricing: true });
+  const vipPoints = M.pointsOffers(vipCustomer);
+  assert.equal(vipPoints.length, 1, 'a VIP customer can see the safe points offer after sanitisation');
+  const offer = vipPoints[0].offer;
+  assert.equal(offer.points_per_night, 26750);
+  assert.equal(offer.points_total, 53500);
+  assert.equal(offer.cash_copay, 0);
+  assert.equal(offer.points_program, 'marriott');
+  for (const forbidden of [
+    'price_basis', 'cents_per_point', 'lowest_cash', 'lowest_cash_currency',
+    'points_value_per_10k', 'points_benchmark_per_10k', 'points_advantage',
+    'points_cash_total', 'points_copay', 'points_fees', 'award_type', 'commission_estimate',
+  ]) {
+    assert.equal(forbidden in offer, false, `VIP customer points must not expose ${forbidden}`);
+  }
+  assert.equal(JSON.stringify(vipCustomer).includes('points_value'), false);
+  assert.equal(JSON.stringify(vipCustomer).includes('lowest_cash'), false);
+  const vipContext = M.buildRecentTravelContext({ ...vipCustomer, query: points.result.query });
+  assert.equal(JSON.stringify(vipContext).includes('points_per_night'), true, 'VIP recent context keeps the safe award fields');
+  assert.equal(JSON.stringify(vipContext).includes('points_value_per_10k'), false);
+
+  M.setCustomerPointsAccess(false);
+  const ordinaryCustomer = M.sanitizeResultForAudience({ ...points.result, customer_pricing: true });
+  assert.equal(M.pointsOffers(ordinaryCustomer).length, 0, 'ordinary customers lose points even from old or crafted history');
+  const ordinaryContext = M.buildRecentTravelContext({ ...ordinaryCustomer, query: points.result.query });
+  assert.equal(JSON.stringify(ordinaryContext).includes('points_per_night'), false);
+}
+
 console.log('Round 8 quote model and stream tests passed');

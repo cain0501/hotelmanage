@@ -22,6 +22,13 @@
   };
   const PROGRAM_LABELS = { marriott: '万豪', ihg: 'IHG', hyatt: '凯悦', hilton: '希尔顿' };
   const ROLE_LABELS = { cash: '现金', benefits: '权益', points: '积分', helper: '辅助核实' };
+  // The browser must not trust a customer result that contains points simply
+  // because a server response or old history says customer_pricing=true.
+  // app.js sets this from the current, server-loaded profile role.
+  let customerPointsAccess = false;
+  function setCustomerPointsAccess(value) {
+    customerPointsAccess = value === true;
+  }
   const INTERNAL_CHANNEL_DISPLAY = {
     rollinggo: '道旅 RollingGo', trivago: 'Trivago', flybest: 'FlyBest', directrate: 'Directrate',
     ctrip: '携程问道', mytour: 'SVAMI / MyTour', kiwi: 'Kiwi', viator: 'Viator',
@@ -271,13 +278,14 @@
       'is_customer_price', 'reference_text',
       'exchange_rate_to_cny', 'price_per_night_cny', 'total_price_cny',
       'price_per_room_per_night_cny', 'price_all_rooms_per_night_cny',
+      'points_per_night', 'points_total', 'cash_copay', 'cash_fees', 'points_program',
     ];
     for (const field of fields) {
       if (offer[field] !== undefined) safe[field] = field === 'perks' && Array.isArray(offer[field])
         ? offer[field].map(item => text(item)).filter(Boolean)
         : offer[field];
     }
-    if (safe.price_kind === 'points') return null;
+    if (safe.price_kind === 'points' && !customerPointsAccess) return null;
     return safe;
   }
   function sanitizeCustomerMatchSummary(summary) {
@@ -331,12 +339,19 @@
         child_ages: query.child_ages, currency: query.currency, room_keyword: query.room_keyword || null,
       },
       retrieved_at: result.retrieved_at,
-      rows: (Array.isArray(result.rows) ? result.rows : []).map(row => ({
-        row_id: row?.row_id, channel_label: text(row?.channel_label),
-        status: row?.status || 'ok', message: text(row?.message), retrieved_at: row?.retrieved_at,
-        offers: (Array.isArray(row?.offers) ? row.offers : []).map(sanitizeCustomerOffer).filter(Boolean),
-        ...(sanitizeCustomerMatchSummary(row?.match_summary) ? { match_summary: sanitizeCustomerMatchSummary(row?.match_summary) } : {}),
-      })),
+      rows: (Array.isArray(result.rows) ? result.rows : []).map(row => {
+        const rawOffers = Array.isArray(row?.offers) ? row.offers : [];
+        // Do not leave an empty points row behind for an ordinary account:
+        // failedRows() would otherwise render its label as an unavailable
+        // channel, leaking "积分兑换" from old VIP history after downgrade.
+        if (!customerPointsAccess && rawOffers.length && rawOffers.every(offer => offer?.price_kind === 'points')) return null;
+        return {
+          row_id: row?.row_id, channel_label: text(row?.channel_label),
+          status: row?.status || 'ok', message: text(row?.message), retrieved_at: row?.retrieved_at,
+          offers: rawOffers.map(sanitizeCustomerOffer).filter(Boolean),
+          ...(sanitizeCustomerMatchSummary(row?.match_summary) ? { match_summary: sanitizeCustomerMatchSummary(row?.match_summary) } : {}),
+        };
+      }).filter(Boolean),
       comparable_groups: (Array.isArray(result.comparable_groups) ? result.comparable_groups : []).map(sanitizeCustomerGroup).filter(Boolean),
       reference_groups: (Array.isArray(result.reference_groups) ? result.reference_groups : []).map(sanitizeCustomerGroup).filter(Boolean),
       customer_pricing: true, customer_sanitized: true, read_only: result.read_only !== false,
@@ -356,6 +371,9 @@
     const totalCny = number(offer?.total_price_cny);
     const points = number(offer?.points_total);
     const pointsPerNight = number(offer?.points_per_night);
+    const pointsProgram = text(offer?.points_program);
+    const pointsCopay = number(offer?.cash_copay ?? offer?.points_copay);
+    const pointsFees = number(offer?.cash_fees ?? offer?.points_fees);
     const isPoints = offer?.price_kind === 'points';
     const internal = result?.customer_pricing !== true;
     const channelLabel = text(row?.channel_label || row?.channel_id);
@@ -375,6 +393,7 @@
       isPoints, isReferenceText: offer?.price_kind === 'reference_text',
       currency,
       perRoomNight, total, points, pointsPerNight,
+      pointsProgram, pointsCopay, pointsFees,
       priceAllRoomsPerNight: number(offer?.price_all_rooms_per_night),
       perRoomNightCny, totalCny,
       priceAllRoomsPerNightCny: number(offer?.price_all_rooms_per_night_cny),
@@ -503,7 +522,7 @@
   }
 
   function pointsOffers(result) {
-    if (!result || result.customer_pricing === true) return [];
+    if (!result) return [];
     return rowOffers(result).filter(item => item.view.isPoints);
   }
   function failedRows(result) {
@@ -660,7 +679,10 @@
       'points_cash_currency', 'points_copay', 'points_fees', 'points_program', 'points_value_basis',
       'commission_amount_cny', 'commission_estimate_cny', 'commission_pretax_total_cny',
     ];
-    const fields = customer ? offerFields : [...offerFields, ...internalExtras];
+    const safeCustomerPointsFields = ['points_per_night', 'points_total', 'cash_copay', 'cash_fees', 'points_program'];
+    const fields = customer
+      ? [...offerFields, ...(customerPointsAccess ? safeCustomerPointsFields : [])]
+      : [...offerFields, ...internalExtras];
     const offers = rows => (Array.isArray(rows) ? rows : []).map(offer => {
       const output = {};
       for (const field of fields) {
@@ -848,7 +870,7 @@
 
   global.Round8QuoteModel = {
     BED_LABELS, CANCEL_LABELS, STATUS_LABELS, PRICE_BASIS_LABELS, PROGRAM_LABELS, ROLE_LABELS, FLAG_LABELS,
-    channelLabelText,
+    channelLabelText, setCustomerPointsAccess,
     text, number, formatMoney, formatNumber, formatDate, formatDateTime, computeNights, hashString,
     safeImageUrl, isRound8Result, normalizeQuery, hotelName, hotelIdentity, hotelImageUrl, resultScope,
     queryFromResult, sanitizeResultForAudience, offerView, rowOffers, strictLowestIds, groupOffers,
@@ -859,4 +881,12 @@
     statusLabel, roleLabel, programLabel, bedLabel, breakfastLabel, taxLabel, cancellationLabel,
     inventoryLabel, onRequestLabel, priceBasisLabel, flagLabel,
   };
+  // app.js loads first and keeps the current profile in a global lexical
+  // binding. Prime the access flag for the initial render as well; later
+  // profile refreshes call setCustomerPointsAccess explicitly.
+  try {
+    if (typeof currentProfile !== 'undefined') setCustomerPointsAccess(currentProfile?.role === 'vip');
+  } catch {
+    // Keep the fail-closed default (points hidden) in standalone test contexts.
+  }
 })(typeof window !== 'undefined' ? window : globalThis);

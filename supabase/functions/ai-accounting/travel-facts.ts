@@ -383,13 +383,14 @@ function rowItems(
   scope: TravelFactScope,
   contextOnly: boolean,
   audience: TravelFactAudience,
+  allowCustomerPoints = false,
 ): TravelFactItem[] {
   const field = kind === 'flight_channel_comparison'
     ? 'itineraries'
     : kind === 'activity_channel_comparison' ? 'experiences' : 'offers';
   const rawItems = (Array.isArray(row[field]) ? row[field] : [])
     .filter(isRec)
-    .filter(item => !(audience === 'customer' && asText(item.price_kind) === 'points'));
+    .filter(item => !(audience === 'customer' && !allowCustomerPoints && asText(item.price_kind) === 'points'));
   const channelLabel = asText(row.channel_label);
   const channelId = audience === 'internal' ? asText(row.channel_id) || undefined : undefined;
   const status = asText(row.status) || 'ok';
@@ -411,8 +412,17 @@ function rowItems(
   })).filter(item => Boolean(item.fact_ref));
 }
 
-function makeRow(audience: TravelFactAudience, kind: string, row: Rec, batchId: string, scopeId: string, scope: TravelFactScope, contextOnly: boolean): TravelFactRow {
-  const items = rowItems(kind, row, batchId, scopeId, scope, contextOnly, audience);
+function makeRow(
+  audience: TravelFactAudience,
+  kind: string,
+  row: Rec,
+  batchId: string,
+  scopeId: string,
+  scope: TravelFactScope,
+  contextOnly: boolean,
+  allowCustomerPoints = false,
+): TravelFactRow {
+  const items = rowItems(kind, row, batchId, scopeId, scope, contextOnly, audience, allowCustomerPoints);
   return {
     channel_key: rowChannelKey(audience, row),
     channel_label: asText(row.channel_label) || (audience === 'internal' ? asText(row.channel_id) : '渠道'),
@@ -424,7 +434,7 @@ function makeRow(audience: TravelFactAudience, kind: string, row: Rec, batchId: 
   };
 }
 
-function currentContextItems(reference: Rec): TravelFactItem[] {
+function currentContextItems(reference: Rec, allowCustomerPoints = false): TravelFactItem[] {
   const audience: TravelFactAudience = reference.audience === 'customer' ? 'customer' : 'internal';
   const rows = Array.isArray(reference.rows) ? reference.rows.filter(isRec) : [];
   const uiState = isRec(reference.ui_state) ? reference.ui_state : {};
@@ -440,7 +450,7 @@ function currentContextItems(reference: Rec): TravelFactItem[] {
     const channelId = audience === 'internal' ? asText(row.channel_id) || undefined : undefined;
     const offers = Array.isArray(row.offers) ? row.offers.filter(isRec) : [];
     for (const offer of offers) {
-      if (audience === 'customer' && asText(offer.price_kind) === 'points') continue;
+      if (audience === 'customer' && !allowCustomerPoints && asText(offer.price_kind) === 'points') continue;
       if (visible && !visible.has(asText(offer.offer_id))) continue;
       const ref = asText(offer.fact_ref);
       if (!ref) continue;
@@ -471,9 +481,10 @@ function currentContextItems(reference: Rec): TravelFactItem[] {
  */
 export function buildTravelFactBook(
   sources: TravelFactSource[],
-  options: { audience: TravelFactAudience },
+  options: { audience: TravelFactAudience; allowCustomerPoints?: boolean },
 ): TravelFactBook {
   const audience = options.audience;
+  const allowCustomerPoints = options.allowCustomerPoints === true;
   const batches: TravelFactBatch[] = [];
   const current = new Map<string, TravelFactRow>();
   const order: string[] = [];
@@ -499,7 +510,7 @@ export function buildTravelFactBook(
         : kind === 'activity_channel_comparison' ? activityScope(query) : hotelScope(query);
       const scopeId = scopeKey(scope);
       const rows = (Array.isArray(reference.rows) ? reference.rows : []).filter(isRec).map(row =>
-        makeRow(audience, kind, row, batchId, scopeId, scope, isContext));
+        makeRow(audience, kind, row, batchId, scopeId, scope, isContext, allowCustomerPoints));
       batches.push({ batch_id: batchId, kind, scope_id: scopeId, scope, context_only: isContext, rows });
       for (const row of rows) {
         // A single result is used on its own; when the same scope is re-queried
@@ -572,7 +583,7 @@ export function buildTravelFactBook(
   if (contextOnly) {
     const contextSource = contextSources[0];
     if (contextSource) {
-      const items = currentContextItems(contextSource.reference);
+      const items = currentContextItems(contextSource.reference, allowCustomerPoints);
       // Group by row so default selection can still take one item per row.
       for (const item of items) {
         const rowKey = `${item.scope_id}\u0000label:${item.channel_label}`;

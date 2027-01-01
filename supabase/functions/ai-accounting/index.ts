@@ -145,7 +145,7 @@ const analysisPrompt = `你是酒店运营分析说明助手。前端已经用�
 
 const assistantPrompt = `你是酒店运营与旅行知识助手。你可以回答一般问题、专业酒店知识、旅行建议和写作请求，但不能假装查询了实时数据。只使用已发布知识、已确认记忆和对话上下文作为内部参考。没有实时天气、库存、价格、航班或签证工具时，明确说明当前没有实时查询能力。用户提交专业规则时，把它整理为可审核建议，不要声称已经永久记住。不要生成 SQL，不要修改订单，不要编造酒店价格、库存、预订结果或供应商政策。只输出 JSON：{"answer":"中文回答","knowledge_sources":[{"title":"来源标题","updated_at":"更新时间"}],"needs_clarification":false,"unsupported":false}。`;
 
-const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false) => {
+const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false, customerPointsView = false) => {
   const assignedTools = new Set(route.toolNames);
   const has = (name: string) => assignedTools.has(name);
   const hasReadQueryTools = ['find_unpaid_orders', 'find_supplier_payables', 'find_commission_outstanding', 'find_invoice_issues', 'find_duplicate_orders', 'search_other_income'].some(has);
@@ -153,13 +153,16 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false)
   const rules: string[] = [...assistantCoreRules];
   if (usesTravelTools) {
     if (customerTravelView) {
-      rules.push('当前是对客展示视图：使用服务端返回的对客价格、渠道名称和字段；不得输出或推断内部渠道、真实来源、成本、佣金、积分、利润或加价信息。不要输出 URL、域名或 Markdown 链接。');
+      rules.push('当前是对客展示视图：使用服务端返回的对客价格、渠道名称和字段；不得输出或推断内部渠道、真实来源、成本、佣金、积分估值、利润或加价信息。不要输出 URL、域名或 Markdown 链接。');
+      if (customerPointsView) {
+        rules.push('当前账号是 VIP：可使用服务端返回的积分兑换方案、每晚/全程积分及现金补款；不得输出积分估值、每万分价值、参考基准、同条件现金对比、内部积分或任何内部渠道标识。');
+      }
     } else {
       rules.push('当前是内部视图：渠道真名、税前基数、佣金预估、积分基准/本次兑换价值和角色以服务端字段为准；不得自行重算或对客户展示。');
     }
     rules.push('旅行报价是只读参考，不锁价、不预订、不付款；回答说明查询时间，以及币种、每晚/全程、税费口径、餐食权益和取消条件中的关键差异。只有 comparable_groups 中条件完全一致的同组报价可直接说最低；其他渠道只能并列展示，不能宣称全网最低或自行估算节省金额。');
     rules.push('每个渠道返回行都必须如实说明状态和原因：缺输入、未匹配、超时、授权不足、停用、不适用或确实无房要区分；不能静默省略、补造价格或拿其他酒店、日期代替。库存或需人工确认的状态未返回时必须标注。');
-    rules.push('本轮可用旅行渠道、当前角色名称、对客别名和产品能力在 travel_capabilities 中。选择渠道和解释不可用产品时以它和本轮工具定义为准；不要为了确认渠道名称调用 search_knowledge。客户视图没有积分、内部佣金或内部渠道；如果用户只要求当前不可用的产品，先说明无法提供并询问是否改查已列出的现金/公开价，用户同意后再查，不要用现金、机票、活动或隐藏渠道擅自替代。');
+    rules.push(`本轮可用旅行渠道、当前角色名称、对客别名和产品能力在 travel_capabilities 中。选择渠道和解释不可用产品时以它和本轮工具定义为准；不要为了确认渠道名称调用 search_knowledge。${customerTravelView ? (customerPointsView ? 'VIP 客户视图可使用积分兑换、现金/公开价、权益价；不得展示积分估值、内部佣金、成本、真实渠道或内部标识。' : '普通用户客户视图没有积分、内部佣金或内部渠道。') : ''}如果用户只要求当前不可用的产品，先说明无法提供并询问是否改查已列出的可用产品，用户同意后再查，不要用现金、机票、活动或隐藏渠道擅自替代。`);
     rules.push('工具结果和 recent_travel_context 中每个可报价方案都有 fact_ref。凡涉及旅行报价、积分、佣金、餐食、权益、退改、房型或取价时间，必须在 travel_refs 中引用本次实际使用的 fact_ref（例如 {"travel_refs":[{"fact_ref":"B1.R1.O1"}]}）；服务端会用这些引用核准并补全事实文本。不要自行改写、合并或补算多个方案的价格、早餐、权益、退改、积分或佣金；没有可信 fact_ref 时不要编造报价。');
   }
   if (has('set_travel_scope')) {
@@ -177,7 +180,7 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false)
   if (hasReadQueryTools || route.intents.includes('business_query')) rules.push('用户查询订单详情、未付款、待返佣、未开票、重复订单或其它收入时，必须调用对应的只读查询工具；不要用对话历史或综合统计代替明细查询。');
   rules.push('只使用本系统当前实际提供的工具查询实时信息；当前没有对应工具时，必须明确说明当前没有对应实时查询能力。');
   if (!customerTravelView && (has('compare_travel_hotels') || has('draft_accounting'))) {
-    rules.push('内部 FlyBest 预计佣金、税前基数、积分基准和本次兑换价值由服务端按对应酒店、房型、方案、付款条款和入住范围计算；只引用返回字段，不按含税总价自行重算或跨方案套用。FlyBest 返回的顾问佣金字段不引用。不得对客户展示。');
+      rules.push('内部 FlyBest 预计佣金、税前基数、积分基准和本次兑换价值由服务端按对应酒店、房型、方案、付款条款和入住范围计算；只引用返回字段，不按含税总价自行重算或跨方案套用。FlyBest 返回的顾问佣金字段不引用。不得对客户展示。');
   }
   rules.push('verified_business_context 只包含服务端已复核归属、权限和版本的当前可见页面/日期/筛选/选中对象提示，仍不是业务事实，也不能代替工具查询。必须调用有权限的只读工具重新核对日期范围与金额；切页、取消上下文、换会话、上下文被拒绝或工具找不到对象时不得沿用旧对象，不得凭 context 修改订单、生成资金流水或声称已保存。');
   rules.push('最终回答要短，先说结论和下一步。界面已经有草稿面板、查询卡片或旅行卡片时，不要在文字里逐项复述字段、列表或结果，不要输出工具名、内部字段名、执行过程或思考步骤；不要输出原始 URL、域名或 Markdown 链接（界面按钮由系统渲染），也不要输出密钥。');
@@ -1614,11 +1617,12 @@ function buildOrderDraftFromVisibleOffer(args: Record<string, unknown>, context:
   };
 }
 
-async function executeChatTool(toolName: string, args: Record<string, unknown>, client: any, today: string, hasMaterials = false, executionContext: { conversationId?: string | null; userId?: string; customerTravelView?: boolean; writeBlocked?: boolean; adminClient?: any; travelRuntime?: TravelRuntime | null; travelAccess?: TravelAvailability | null; recentTravelContext?: Record<string, unknown> | null; travelScope?: TravelTaskScope | null } = {}) {
+async function executeChatTool(toolName: string, args: Record<string, unknown>, client: any, today: string, hasMaterials = false, executionContext: { conversationId?: string | null; userId?: string; customerTravelView?: boolean; customerPointsView?: boolean; writeBlocked?: boolean; adminClient?: any; travelRuntime?: TravelRuntime | null; travelAccess?: TravelAvailability | null; recentTravelContext?: Record<string, unknown> | null; travelScope?: TravelTaskScope | null } = {}) {
   if (executionContext.writeBlocked === true && DRAFT_WRITE_TOOL_NAMES.includes(toolName)) {
     throw new Error('当前请求明确暂不录入或仅核对/查重，不能调用写入工具。');
   }
   const customerTravelView = executionContext.customerTravelView === true;
+  const customerPointsView = customerTravelView && executionContext.customerPointsView === true;
   if (toolName === 'set_travel_scope') {
     const scope = executionContext.travelScope;
     if (!scope) throw new Error('当前请求没有可更新的旅行查询范围，未发送任何查询。');
@@ -1626,12 +1630,13 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
     const next = applyTravelScopeDeclaration(scope, args, {
       views: executionContext.travelAccess.views || [],
       customerView: customerTravelView,
+      customerPointsView,
       now: new Date(),
     });
     Object.assign(scope, next);
     return {
-      travel_scope: safeTravelScope(scope, customerTravelView),
-      message: `已记录当前任务范围：${travelScopeSummary(scope, customerTravelView)}`,
+      travel_scope: safeTravelScope(scope, customerTravelView, customerPointsView),
+      message: `已记录当前任务范围：${travelScopeSummary(scope, customerTravelView, customerPointsView)}`,
     };
   }
   if (toolName === 'get_active_draft') {
@@ -1701,6 +1706,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
     const comparisonContext = {
       ...runtime,
       customerTravelView,
+      customerPointsView,
       fetchImpl: fetch,
       oauthClient: executionContext.adminClient,
       settingsReady: runtime.settingsReady,
@@ -2295,6 +2301,7 @@ async function resolveTravelAvailability(
   adminClient: any,
   userId: string,
   customerTravelView: boolean,
+  customerPointsView = false,
 ): Promise<TravelAvailability> {
   const empty: TravelAvailability = {
     runtime: null,
@@ -2325,7 +2332,7 @@ async function resolveTravelAvailability(
     const legacyAvailable = travelSearchEnabled && legacyHotelChannelAvailable(views);
     const hotelComparisonAvailable = travelChannelQueryEnabled && views.some(view =>
       callable(view) && !view.isHelper && channelHasPriceCapability(view, 'hotel')
-      && (!customerTravelView || travelChannelCustomerReferenceEligible(view.id, 'hotel')));
+      && (!customerTravelView || travelChannelCustomerReferenceEligible(view.id, 'hotel', { allowPoints: customerPointsView })));
     const flightComparisonAvailable = travelChannelQueryEnabled && views.some(view =>
       callable(view) && !view.isHelper && channelHasPriceCapability(view, 'flight')
       && (!customerTravelView || travelChannelCustomerEligible(view.id, 'flight')));
@@ -2355,17 +2362,18 @@ function travelToolAvailable(name: string, availability: TravelAvailability): bo
   return true;
 }
 
-function travelChannelServices(view: { id: string; capabilities?: unknown }, customerView: boolean): string[] {
+function travelChannelServices(view: { id: string; capabilities?: unknown }, customerView: boolean, customerPointsView = false): string[] {
   const services: string[] = [];
-  if (channelHasPriceCapability(view, 'hotel') && (!customerView || travelChannelCustomerReferenceEligible(view.id, 'hotel'))) services.push('hotel');
+  if (channelHasPriceCapability(view, 'hotel') && (!customerView || travelChannelCustomerReferenceEligible(view.id, 'hotel', { allowPoints: customerPointsView }))) services.push('hotel');
   if (channelHasPriceCapability(view, 'flight') && (!customerView || travelChannelCustomerEligible(view.id, 'flight'))) services.push('flight');
   if (channelHasPriceCapability(view, 'activity') && (!customerView || travelChannelCustomerEligible(view.id, 'activity'))) services.push('activity');
   return services;
 }
 
-function travelChannelProducts(view: { id: string; capabilities?: unknown }, customerView: boolean): string[] {
+function travelChannelProducts(view: { id: string; capabilities?: unknown }, customerView: boolean, customerPointsView = false): string[] {
   const capabilities = Array.isArray(view.capabilities) ? view.capabilities.map(String) : [];
   if (customerView) {
+    if (view.id === 'directrate') return customerPointsView ? ['积分兑换'] : [];
     if (view.id === 'flybest') return ['高端权益价'];
     if (view.id === 'ctrip') return ['自然语言参考'];
     if (view.id === 'kiwi') return ['现金机票'];
@@ -2386,14 +2394,14 @@ function travelChannelProducts(view: { id: string; capabilities?: unknown }, cus
  * querying the business knowledge base for channel names. Customer views never
  * receive internal channel ids or internal-only products.
  */
-function travelCapabilityContext(availability: TravelAvailability, customerView: boolean): Record<string, unknown> {
+function travelCapabilityContext(availability: TravelAvailability, customerView: boolean, customerPointsView = false): Record<string, unknown> {
   const callable = availability.views.filter(view => view.enabled && view.state === 'available' && !view.isHelper);
   const channels = callable.map(view => {
     const name = customerView
-      ? (customerTravelChannelLabel(view.id, view.label) || view.label)
+      ? (customerTravelChannelLabel(view.id, view.label, { allowPoints: customerPointsView }) || view.label)
       : view.label;
-    const services = travelChannelServices(view, customerView);
-    const products = travelChannelProducts(view, customerView);
+    const services = travelChannelServices(view, customerView, customerPointsView);
+    const products = travelChannelProducts(view, customerView, customerPointsView);
     return {
       name,
       ...(customerView ? {} : {
@@ -2437,18 +2445,22 @@ function travelContextHasVisibleQuote(context: Record<string, unknown> | null): 
  * Customer tool schemas must not carry internal channel ids or supplier
  * mapping notes to the model. Server-side aliases still accept public names.
  */
-function customerTravelToolDefinition(tool: any): any {
+function customerTravelToolDefinition(tool: any, options: { allowPoints?: boolean } = {}): any {
   const name = String(tool?.function?.name || '');
   if (!['compare_travel_hotels', 'search_travel_flights', 'search_travel_activities', 'set_travel_scope'].includes(name)) return tool;
+  const allowPoints = options.allowPoints === true;
+  const channelExamples = allowPoints
+    ? '奢隐、海外公开价、高端权益价、携程问道、积分兑换'
+    : '奢隐、海外公开价、高端权益价、携程问道';
   const copy = JSON.parse(JSON.stringify(tool));
   const fn = copy.function;
   const properties = fn.parameters?.properties || {};
   if (name === 'compare_travel_hotels') {
-    fn.description = '按具体酒店、入住日期和人数查询只读对客酒店报价。channels 选择本次要查的对客渠道集合，省略时由服务端使用当前默认组合，["all"] 表示当前有权且适用的全部渠道；exclude_channels 从任何组合中移除指定对客渠道；refresh_channels 让指定渠道绕过短期缓存回源。返回每个渠道一行（状态、消息、取价时间、对客 offers）和是否截断；只有 comparable_groups 是同条件组，其他只能并列参考。查询可能消耗供应商配额或费用，结果不包含预订链接、内部渠道或采购信息；不锁价、不预订、不付款。';
+    fn.description = `按具体酒店、入住日期和人数查询只读对客酒店报价。channels 选择本次要查的对客渠道集合，省略时由服务端使用当前默认组合，["all"] 表示当前有权且适用的全部渠道；exclude_channels 从任何组合中移除指定对客渠道；refresh_channels 让指定渠道绕过短期缓存回源。返回每个渠道一行（状态、消息、取价时间、对客 offers）和是否截断；只有 comparable_groups 是同条件组，其他只能并列参考。查询可能消耗供应商配额或费用，结果不包含预订链接、内部渠道或采购信息；不锁价、不预订、不付款。${allowPoints ? '当前 VIP 账号可以查询积分兑换方案；积分估值、参考基准和同条件现金对比不返回，也不得自行推算。' : ''}`;
     properties.channels = {
       type: 'array',
       items: { type: 'string' },
-      description: '本次要查询的对客渠道名称集合（如 奢隐、海外公开价、高端权益价、携程问道）或 ["all"]；省略时使用当前默认组合。不要使用内部渠道 ID。',
+      description: `本次要查询的对客渠道名称集合（如 ${channelExamples}）或 ["all"]；省略时使用当前默认组合。不要使用内部渠道 ID。`,
     };
     properties.exclude_channels = {
       type: 'array',
@@ -2484,7 +2496,7 @@ function customerTravelToolDefinition(tool: any): any {
     properties.channels = {
       type: 'array',
       items: { type: 'string' },
-      description: '用户明确点名或排除的对客渠道名称（如 奢隐、海外公开价、高端权益价、携程问道、机票渠道、活动渠道）。',
+      description: `用户明确点名或排除的对客渠道名称（如 ${channelExamples}、机票渠道、活动渠道）。`,
     };
   }
   return copy;
@@ -2511,8 +2523,13 @@ const CUSTOMER_HIDDEN_TRAVEL_CHANNEL_VALUES = new Set([
   'skiplagged', '公开住宿价渠道二', 'liteapi', 'liteapi/nuitee', 'nuitee', 'nuitée', '净价渠道', '海外优惠价',
   'tripdeals', 'trip-deals', 'trip', 'trip deals', '独立授权渠道二',
 ]);
-function customerTravelToolArguments(toolName: string, args: Record<string, unknown>): Record<string, unknown> {
+function customerTravelToolArguments(
+  toolName: string,
+  args: Record<string, unknown>,
+  options: { allowPoints?: boolean } = {},
+): Record<string, unknown> {
   if (!['compare_travel_hotels', 'search_travel_flights', 'search_travel_activities', 'set_travel_scope'].includes(toolName)) return args;
+  const allowPoints = options.allowPoints === true;
   const copy = { ...args };
   delete copy.directrate_chain;
   delete copy.directrate_hotel_code;
@@ -2528,6 +2545,11 @@ function customerTravelToolArguments(toolName: string, args: Record<string, unkn
         continue;
       }
       if (CUSTOMER_HIDDEN_TRAVEL_CHANNEL_VALUES.has(normalized)) continue;
+      if (normalized === '积分兑换') {
+        if (!allowPoints) continue;
+        if (!labels.includes('积分兑换')) labels.push('积分兑换');
+        continue;
+      }
       const label = CUSTOMER_TRAVEL_REQUEST_LABELS[normalized] || raw;
       if (!labels.includes(label)) labels.push(label);
     }
@@ -2605,8 +2627,11 @@ Deno.serve(async (request) => {
     const { data: canViewRawTravelPrice, error: travelPricePermissionError } = await userClient.rpc('has_feature', { required_feature: TRAVEL_RAW_PRICE_FEATURE });
     if (travelPricePermissionError) return json({ error: '旅行报价权限数据暂不可用' }, 503);
     const customerTravelView = canViewRawTravelPrice !== true;
+    // VIP is a server-verified profile role; ordinary customer accounts keep
+    // points hidden even when the browser tries to claim VIP.
+    const customerPointsView = customerTravelView && profile.role === 'vip';
     if (mode === 'travel_quote') {
-      const availability = await resolveTravelAvailability(adminClient, user.id, customerTravelView);
+      const availability = await resolveTravelAvailability(adminClient, user.id, customerTravelView, customerPointsView);
       const runtime = availability.runtime;
       if (!availability.hotelComparisonAvailable || !runtime || runtime.settingsReady !== true) {
         return json({ error: '当前没有可用的酒店报价渠道，未发送查询。' }, 503);
@@ -2617,6 +2642,7 @@ Deno.serve(async (request) => {
         conversationId: directConversationId,
         audience: customerTravelView ? 'customer' : 'internal',
         views: availability.views,
+        customerPointsView,
       });
       let effectiveQuery: Record<string, unknown> = {};
       let hotelRequest: HotelComparisonRequest;
@@ -2633,6 +2659,7 @@ Deno.serve(async (request) => {
         }, directTravelScope, {
           views: availability.views,
           customerView: customerTravelView,
+          customerPointsView,
         });
         hotelRequest = buildHotelComparisonRequest(effectiveQuery);
         validateHotelComparisonRequest(hotelRequest);
@@ -2666,6 +2693,7 @@ Deno.serve(async (request) => {
       const comparisonContext: TravelComparisonContext = {
         ...runtime,
         customerTravelView,
+        customerPointsView,
         fetchImpl: fetch,
         oauthClient: adminClient,
             settingsReady: runtime.settingsReady,
@@ -2757,7 +2785,7 @@ Deno.serve(async (request) => {
     runId = mode === 'chat' ? await createAssistantRun(adminClient, user.id, conversationId, text, clientRunId) : null;
 
     if (mode === 'chat') {
-      const travelAvailability = await resolveTravelAvailability(adminClient, user.id, customerTravelView);
+      const travelAvailability = await resolveTravelAvailability(adminClient, user.id, customerTravelView, customerPointsView);
       const availableChatTools = chatTools.filter((tool) => travelToolAvailable(String(tool.function?.name || ''), travelAvailability));
       const memories = await loadAssistantMemories(userClient);
       let activeOrderDraft: OrderDraftRow | null = null;
@@ -2769,6 +2797,7 @@ Deno.serve(async (request) => {
       const routeRecentTravelContext = normaliseRecentTravelContext(body?.recent_travel_context, {
         conversationId,
         customerTravelView,
+        allowCustomerPoints: customerPointsView,
       });
       const routeTravelEnabled = travelAvailability.legacyAvailable || travelAvailability.anyComparisonAvailable;
       const route = routeChatRequest({
@@ -2818,6 +2847,7 @@ Deno.serve(async (request) => {
         conversationId: conversationId || null,
         audience: customerTravelView ? 'customer' : 'internal',
         views: travelAvailability.views,
+        customerPointsView,
       });
       {
         const contextQuery = recentTravelContext && typeof recentTravelContext.query === 'object' && recentTravelContext.query
@@ -2844,7 +2874,7 @@ Deno.serve(async (request) => {
       const routeToolNames = new Set(route.toolNames);
       const selectedTools = availableChatTools
         .filter((tool) => routeToolNames.has(String(tool.function?.name || '')))
-        .map((tool) => customerTravelView ? customerTravelToolDefinition(tool) : tool);
+        .map((tool) => customerTravelView ? customerTravelToolDefinition(tool, { allowPoints: customerPointsView }) : tool);
       const routeRules = [
         routeToolNames.has('draft_data_change') ? chatToolRoutingRule : '',
         routeToolNames.has('draft_data_change') ? channelRoutingRule : '',
@@ -2852,11 +2882,11 @@ Deno.serve(async (request) => {
         verifiedBusinessContext.provided && !verifiedBusinessContext.accepted ? '服务端无法确认用户当前的业务上下文（权限不足、对象不属于该账号、版本过期或无法查找）。不得沿用旧对象、旧金额或旧筛选回答或修改；请说明需要重新打开对应页面/选择对象后再问。' : '',
       ].filter(Boolean).join('\n');
       const travelCapabilities = routeTravelEnabled
-        ? travelCapabilityContext(travelAvailability, customerTravelView)
+        ? travelCapabilityContext(travelAvailability, customerTravelView, customerPointsView)
         : null;
       const chatMessages: any[] = [
-        { role: 'system', content: `${chatPrompt(today, route, customerTravelView)}${routeRules ? `\n${routeRules}` : ''}` },
-        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, verified_business_context: modelBusinessContext, conversation_summary: restrictedTravelContextAtStart ? '' : String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch, recent_travel_context: modelRecentTravelContext, travel_scope: safeTravelScope(travelScope, customerTravelView), travel_capabilities: travelCapabilities }) },
+        { role: 'system', content: `${chatPrompt(today, route, customerTravelView, customerPointsView)}${routeRules ? `\n${routeRules}` : ''}` },
+        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, verified_business_context: modelBusinessContext, conversation_summary: restrictedTravelContextAtStart ? '' : String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch, recent_travel_context: modelRecentTravelContext, travel_scope: safeTravelScope(travelScope, customerTravelView, customerPointsView), travel_capabilities: travelCapabilities }) },
       ];
       let analysis: Record<string, unknown> | null = null;
       let draft: Record<string, unknown> | null = null;
@@ -3018,6 +3048,7 @@ Deno.serve(async (request) => {
           if (quoteSources.length) {
             factBook = buildTravelFactBook(quoteSources, {
               audience: customerTravelView ? 'customer' : 'internal',
+              allowCustomerPoints: customerPointsView,
             });
           } else if (recentTravelContext && (!hasTravelToolResult || contextRefs)) {
             const annotatedContext = annotateRecentTravelContext(recentTravelContext);
@@ -3026,7 +3057,7 @@ Deno.serve(async (request) => {
                 batchId: 'C',
                 reference: annotatedContext,
                 contextOnly: true,
-              }], { audience: customerTravelView ? 'customer' : 'internal' });
+              }], { audience: customerTravelView ? 'customer' : 'internal', allowCustomerPoints: customerPointsView });
               const contextHasPoints = contextBook.items.some(item => String(item.item.price_kind || '') === 'points');
               const looksFactual = travelAnswerLooksFactual(String(finalData.answer || ''), { hasPointsContext: contextHasPoints });
               if (contextRefs || (!hasTravelToolResult && (looksFactual || options.incomplete === true))) {
@@ -3039,6 +3070,7 @@ Deno.serve(async (request) => {
             // for a fresh query.
             factBook = buildTravelFactBook([], {
               audience: customerTravelView ? 'customer' : 'internal',
+              allowCustomerPoints: customerPointsView,
             });
           }
           if (factBook) {
@@ -3175,7 +3207,7 @@ Deno.serve(async (request) => {
                 const parsedArgs = JSON.parse(call?.function?.arguments || '{}');
                 return {
                   ...call,
-                  function: { ...call.function, arguments: JSON.stringify(customerTravelToolArguments(callName, parsedArgs)) },
+                  function: { ...call.function, arguments: JSON.stringify(customerTravelToolArguments(callName, parsedArgs, { allowPoints: customerPointsView })) },
                 };
               } catch {
                 return call;
@@ -3202,6 +3234,7 @@ Deno.serve(async (request) => {
               normalizedArgs = applyTravelScopeToToolArgs(toolName, normalizedArgs, travelScope, {
                 views: travelAvailability.views,
                 customerView: customerTravelView,
+                customerPointsView,
               });
             } catch (error) {
               scopeError = error instanceof Error ? error.message : '当前任务范围不允许此次查询，未发送新的请求。';
@@ -3249,6 +3282,7 @@ Deno.serve(async (request) => {
                 conversationId,
                 userId: user.id,
                 customerTravelView,
+                customerPointsView,
                 writeBlocked: route.writeBlocked,
                 adminClient,
                 travelRuntime: travelAvailability.runtime,
@@ -3324,7 +3358,7 @@ Deno.serve(async (request) => {
             modelToolResult = toolResult;
           }
           const clientVisibleArgs = customerTravelView && (ALL_TRAVEL_TOOL_NAMES.has(toolName) || toolName === 'set_travel_scope')
-            ? customerTravelToolArguments(toolName, normalizedArgs)
+            ? customerTravelToolArguments(toolName, normalizedArgs, { allowPoints: customerPointsView })
             : ALL_TRAVEL_TOOL_NAMES.has(toolName) ? normalizedArgs : args;
           await recordAssistantToolCall(adminClient, user.id, conversationId, runId, toolName, clientVisibleArgs, travelToolResultForStorage(toolName, toolResult));
           toolCalls.push({ name: toolName, arguments: clientVisibleArgs, status: toolResult.error ? 'failed' : 'completed' });

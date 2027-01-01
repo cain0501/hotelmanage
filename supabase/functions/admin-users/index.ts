@@ -44,10 +44,67 @@ Deno.serve(async (request) => {
     return json({ error: '请求格式不正确' }, 400);
   }
   const action = String((body as Record<string, unknown>)?.action || 'create_user');
+
+  // Administrators can promote/demote an existing customer between VIP and
+  // ordinary user. Never allow this endpoint to create or modify an admin.
+  if (action === 'update_role') {
+    const record = body as Record<string, unknown>;
+    const targetUserId = String(record?.user_id ?? '').trim();
+    const nextRole = String(record?.role ?? '').trim().toLowerCase();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetUserId)) {
+      return json({ error: '目标账号无效' }, 400);
+    }
+    if (nextRole !== 'user' && nextRole !== 'vip') {
+      return json({ error: '账号等级只能是 VIP 或普通用户' }, 400);
+    }
+    const { data: targetProfile, error: targetError } = await adminClient
+      .from('profiles')
+      .select('role,account_status,email')
+      .eq('user_id', targetUserId)
+      .maybeSingle();
+    if (targetError) return json({ error: '目标账号资料读取失败' }, 503);
+    if (!targetProfile) return json({ error: '目标账号不存在' }, 404);
+    if (targetProfile.role === 'admin') return json({ error: '不能修改管理员账号等级' }, 403);
+    if (targetProfile.role === nextRole) {
+      return json({
+        data: {
+          user_id: targetUserId,
+          role: nextRole,
+          account_status: targetProfile.account_status,
+        },
+      });
+    }
+    const { error: roleError } = await adminClient
+      .from('profiles')
+      .update({ role: nextRole })
+      .eq('user_id', targetUserId)
+      .in('role', ['user', 'vip']);
+    if (roleError) return json({ error: `账号等级更新失败：${roleError.message}` }, 500);
+    const { error: auditError } = await adminClient.from('admin_audit_logs').insert({
+      actor_user_id: user.id,
+      target_user_id: targetUserId,
+      action: 'account_tier_updated',
+      details: {
+        email: targetProfile.email || '',
+        from_role: targetProfile.role,
+        to_role: nextRole,
+        source: 'admin_direct',
+      },
+    });
+    if (auditError) return json({ error: `账号等级已更新，但操作记录写入失败：${auditError.message}` }, 500);
+    return json({
+      data: {
+        user_id: targetUserId,
+        role: nextRole,
+        account_status: targetProfile.account_status,
+      },
+    });
+  }
+
   if (action !== 'create_user') return json({ error: '不支持的操作' }, 400);
   const normalized = normalizeAdminCreateUserInput(body);
   if (!normalized.input) return json({ error: normalized.error || '账号信息不完整' }, 400);
-  const { email, password, displayName, featureKeys } = normalized.input;
+  const { email, password, displayName, featureKeys, role } = normalized.input;
 
   let validFeatures: string[] = [];
   if (featureKeys.length) {
@@ -85,7 +142,7 @@ Deno.serve(async (request) => {
       user_id: createdUser.id,
       email,
       display_name: displayName,
-      role: 'user',
+      role,
       account_status: 'approved',
       approved_at: now,
       approved_by: user.id,
@@ -113,6 +170,7 @@ Deno.serve(async (request) => {
       details: {
         email,
         display_name: displayName,
+        role,
         features: validFeatures,
         source: 'admin_direct',
       },
@@ -124,7 +182,7 @@ Deno.serve(async (request) => {
         user_id: createdUser.id,
         email: createdUser.email || email,
         display_name: displayName,
-        role: 'user',
+        role,
         account_status: 'approved',
         features: validFeatures,
       },

@@ -1052,6 +1052,7 @@
   // legacy Directrate row without re-pricing anything.
   function normalizeCustomerTravelResult(result){
     if(!result||result.customer_pricing!==true)return result;
+    const pointsAllowed=typeof currentProfile!=='undefined'&&currentProfile?.role==='vip';
     if(result.channel_id==='directrate'||result.channel_label==='积分渠道')return null;
     const copy={...result};
     if(typeof result.channel_label==='string'){
@@ -1064,7 +1065,12 @@
       if(label===null)return null;
       const next={...row,channel_label:label};
       delete next.channel_id;
+      const originalOffers=Array.isArray(row.offers)?row.offers:[];
       if(Array.isArray(next.offers))next.offers=next.offers.map(sanitizeCustomerOfferText);
+      if(!pointsAllowed&&Array.isArray(next.offers)){
+        next.offers=next.offers.filter(offer=>offer?.price_kind!=='points');
+        if(originalOffers.length&&originalOffers.every(offer=>offer?.price_kind==='points'))return null;
+      }
       if(Array.isArray(next.itineraries))next.itineraries=next.itineraries.map(item=>item&&typeof item==='object'?{...item,...(item.price_note?{price_note:customerCardText(item.price_note,'以最终确认为准。')}:{})}:item);
       if(Array.isArray(next.experiences))next.experiences=next.experiences.map(item=>item&&typeof item==='object'?{...item,...(item.price_note?{price_note:customerCardText(item.price_note,'以最终活动页为准。')}:{})}:item);
       return next;

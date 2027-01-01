@@ -2,6 +2,8 @@
 
 更新时间：2027-01-01（Asia/Shanghai）。
 
+> **2027-01-02 补充**：VIP 客户现在可以在同一张渠道价格表中看到 Directrate 的“积分兑换”行，详情只显示安全积分数、积分计划、现金补款和库存/退改说明，不显示内部积分估值、基准、同条件现金对比或佣金；普通用户仍不显示任何积分行。账号等级、接口字段和验证见[VIP 积分分层交接](round9-vip-points-handoff.md)。
+
 ## 0. 当前状态
 
 - 代码提交：`d11494c` `refactor: replace hotel quote cards with channel price table`，已推送 `main`。
