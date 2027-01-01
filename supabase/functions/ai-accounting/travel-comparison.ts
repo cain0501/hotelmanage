@@ -1040,21 +1040,24 @@ export function planHotelComparisonChannels(
 }
 
 /**
- * Legacy single-channel hotel tools speak only to RollingGo. They may run only
- * when that channel is enabled, available and actually opted into the default
- * query. Explicit requests for another scope must go through the shared
- * comparison planner instead of borrowing this legacy tool.
+ * RollingGo's legacy read-only tools can be chosen explicitly by the model
+ * whenever that single channel is enabled and callable. "Default" is a query
+ * planning preference, not a tool-permission boundary.
  */
-export function legacyDefaultHotelChannelAvailable(views: TravelChannelAdminView[]): boolean {
+export function legacyHotelChannelAvailable(views: TravelChannelAdminView[]): boolean {
   const view = views.find(item => item.id === 'rollinggo');
   return Boolean(
     view
     && view.enabled
-    && view.isDefault
     && view.state === 'available'
     && !view.isHelper
     && activePriceCapability(view, 'hotel'),
   );
+}
+
+export function legacyDefaultHotelChannelAvailable(views: TravelChannelAdminView[]): boolean {
+  const view = views.find(item => item.id === 'rollinggo');
+  return Boolean(view?.isDefault && legacyHotelChannelAvailable(views));
 }
 
 export function buildHotelPlanningView(

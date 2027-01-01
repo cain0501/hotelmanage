@@ -122,11 +122,29 @@ export function travelBedClassFromText(values: Array<string | undefined>): Trave
 }
 
 export function travelRateBedClass(rate: TravelRateMatchFields, extraTexts: string[] = []): TravelBedClass {
-  return travelBedClassFromText([...extraTexts, ...travelRateSearchTexts(rate)]);
+  const explicit = travelBedClassFromText([rate.bedTypeDescription]);
+  const secondary = travelBedClassFromText([
+    ...extraTexts,
+    rate.roomName,
+    rate.roomNameCn,
+    rate.ratePlanName,
+    rate.mealPlan,
+  ]);
+  if (explicit !== 'unknown' && secondary !== 'unknown' && explicit !== secondary) return 'unknown';
+  return explicit !== 'unknown' ? explicit : secondary;
 }
 
 export function travelOfferBedClass(offer: TravelRateMatchFields, extraTexts: string[] = []): TravelBedClass {
-  return travelBedClassFromText([...extraTexts, ...travelOfferSearchTexts(offer)]);
+  const explicit = travelBedClassFromText([offer.bedType, offer.bedTypeDescription]);
+  const secondary = travelBedClassFromText([
+    ...extraTexts,
+    offer.roomName,
+    offer.roomNameCn,
+    offer.ratePlanName,
+    offer.mealPlan,
+  ]);
+  if (explicit !== 'unknown' && secondary !== 'unknown' && explicit !== secondary) return 'unknown';
+  return explicit !== 'unknown' ? explicit : secondary;
 }
 
 export function travelRateMatchesKeyword(rate: TravelRateMatchFields, keyword: string): boolean {

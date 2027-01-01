@@ -32,7 +32,7 @@ import type { AdapterResult, TravelOffer } from './travel-adapter-common.ts';
 import { findMyTourHotel } from './travel-keyless-providers.ts';
 import { safeTravelDiagnostic, safeTravelHint, TravelProviderError } from './travel-errors.ts';
 import { travelBreakfastCount } from './travel-room-match.ts';
-import { flyBestFullPrepaymentText } from './travel-pricing.ts';
+import { flyBestAmountsMatchFull, flyBestFullPrepaymentText } from './travel-pricing.ts';
 
 const DIRECTRATE_URL = 'https://api.directrate.dev/mcp';
 const FLYBEST_URL = 'https://ai.flybest.org/mcp';
@@ -915,8 +915,7 @@ export function flyBestOffersFromText(
     const chargeLine = block.lines.find(line => /charge_at_booking=/.test(line));
     const chargeMatch = chargeLine?.match(/charge_at_booking=(?:([A-Z]{3})\s*)?([\d,]+(?:\.\d+)?)/i);
     const chargeAtBooking = chargeMatch ? flyBestNumber(chargeMatch[2]) : undefined;
-    const fullPrepayment = Boolean(chargeAtBooking && chargeAtBooking > 0
-      && Math.abs(chargeAtBooking - total) <= Math.max(1, total * 0.005));
+    const fullPrepayment = flyBestAmountsMatchFull(chargeAtBooking, total, chargeMatch?.[1] || currency, currency);
     const approx = approxMatch ? { currency: approxMatch[1], amount: flyBestNumber(approxMatch[2]) } : undefined;
     const noteParts: string[] = [
       advisor ? 'FlyBest 顾问权益价' : 'FlyBest 公开价（无顾问权益，不得包装成权益价）',
@@ -1151,7 +1150,7 @@ export async function queryFlyBestHotel(
             hotelName: match.name,
             referenceText,
             priceNote: 'FlyBest 返回文字摘要，未猜测结构化价格；需按权益条款核对。',
-            flyBestEstimateRate: flyBestFullPrepaymentText(fullText) ? 9 : 8,
+            flyBestEstimateRate: flyBestFullPrepaymentText(fullText, requestedCurrency) ? 9 : 8,
           }], {
             resolved_hotel: resolvedHotel,
             parse_mode: 'text',

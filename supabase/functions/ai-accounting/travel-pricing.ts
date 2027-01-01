@@ -31,20 +31,47 @@ export function flyBestEstimate(base?: number, currency?: string, ratePercent = 
  * are not enough on their own: "无需预付全款" and "预订时付款 10%，到店付
  * 余款" are both partial/guarantee cases and stay at 8%.
  */
-export function flyBestFullPrepaymentText(text: string): boolean {
+function flyBestCurrencyMinorUnits(currency?: string): number {
+  return ['JPY', 'KRW', 'VND', 'CLP'].includes(String(currency || '').toUpperCase()) ? 0 : 2;
+}
+
+/**
+ * Compare a booking-time charge with the whole-stay total using the currency's
+ * minor unit. No percentage tolerance is allowed: 990 != 1000 for a full
+ * prepayment, and differing currencies never prove full prepayment merely by
+ * having the same numeric value.
+ */
+export function flyBestAmountsMatchFull(
+  charge: number | undefined,
+  total: number | undefined,
+  chargeCurrency?: string,
+  totalCurrency?: string,
+): boolean {
+  if (charge === undefined || total === undefined || !Number.isFinite(charge) || !Number.isFinite(total) || charge <= 0 || total <= 0) return false;
+  const chargedCurrency = String(chargeCurrency || '').trim().toUpperCase();
+  const stayCurrency = String(totalCurrency || '').trim().toUpperCase();
+  if (chargedCurrency && stayCurrency && chargedCurrency !== stayCurrency) return false;
+  const currency = chargedCurrency || stayCurrency;
+  const digits = flyBestCurrencyMinorUnits(currency);
+  const scale = 10 ** digits;
+  return Math.round(charge * scale) === Math.round(total * scale);
+}
+
+export function flyBestFullPrepaymentText(text: string, defaultCurrency = ''): boolean {
   const raw = String(text || '').normalize('NFKC').replace(/\r/g, '\n');
   if (!raw.trim()) return false;
+  const quotedCurrency = raw.match(/quote currency\s*=\s*([A-Z]{3})/i)?.[1] || defaultCurrency;
 
   // Amount first: a charge_at_booking equal to the stay total is full
   // prepayment; a smaller explicit charge is not.
-  const charge = raw.match(/charge_at_booking\s*[=:]\s*(?:[A-Z]{3}\s*)?([\d,]+(?:\.\d+)?)/i);
+  const charge = raw.match(/charge_at_booking\s*[=:]\s*(?:([A-Z]{3})\s*)?([\d,]+(?:\.\d+)?)/i);
   if (charge) {
-    const charged = Number(charge[1].replace(/,/g, ''));
+    const charged = Number(charge[2].replace(/,/g, ''));
     if (!Number.isFinite(charged) || charged <= 0) return false;
-    const total = raw.match(/(?:total(?:_price)?|approx(?:imate)?\s*total(?:_price)?|tax[- ]?in(?:clusive)?\s*total|含税总价|总价)\s*(?:\([^)]*\))?\s*[=:]?\s*(?:[A-Z]{3}|CNY|RMB|¥)?\s*([\d,]+(?:\.\d+)?)/i);
+    const total = raw.match(/(?:total(?:_price)?|approx(?:imate)?\s*total(?:_price)?|tax[- ]?in(?:clusive)?\s*total|含税总价|总价)\s*(?:\([^)]*\))?\s*[=:]?\s*(?:([A-Z]{3}|CNY|RMB)\s*)?(?:¥\s*)?([\d,]+(?:\.\d+)?)/i);
     if (total) {
-      const amount = Number(total[1].replace(/,/g, ''));
-      if (Number.isFinite(amount) && amount > 0) return charged >= amount * 0.99;
+      const amount = Number(total[2].replace(/,/g, ''));
+      return flyBestAmountsMatchFull(charged, amount, charge[1] || total[1] || quotedCurrency, total[1] || quotedCurrency);
     }
   }
 
@@ -106,7 +133,7 @@ export function estimateFlyBestDraft(draft: Record<string, unknown>, text: strin
       order.commission_expected != null || order.commission != null || /(?:佣金|返佣)(?:比例|金额|率)|预计佣金|无佣金|不返佣/.test(text)) return draft;
   const base = flyBestTextBase(text);
   if (!base || base.currency !== 'CNY') return draft;
-  const fullPayment = flyBestFullPrepaymentText(text);
+  const fullPayment = flyBestFullPrepaymentText(text, base.currency);
   const ratePercent = fullPayment ? 9 : 8;
   const expected = flyBestEstimate(base.amount, base.currency, ratePercent).commission_estimate;
   if (!expected) return draft;
