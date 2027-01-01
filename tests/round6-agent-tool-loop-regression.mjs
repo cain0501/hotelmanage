@@ -1372,5 +1372,48 @@ for (const [roleLabel, profileRole] of [['employee', 'staff'], ['admin', 'admin'
   assert.match(modelToolMessage, /RollingGo B2B/);
 }
 
+// Round 9 P0: a business-looking sentence still exposes the concise hotel
+// read-only entry when travel is authorised, while an explicit "don't query"
+// turn hides it and rejects any hallucinated supplier call server-side.
+{
+  const state = baseState();
+  const normal = await runScenario({
+    state,
+    body: baseBody('查广州瑰丽明天的价格', null),
+    toolCalls: [],
+    finalAnswer: '这次先不调用渠道，只确认需要查酒店。',
+  });
+  assert.equal(normal.response.status, 200, JSON.stringify(normal.body));
+  const normalRequest = state.modelRequests[0];
+  const normalTools = toolNames(normalRequest);
+  assert.ok(normalTools.includes('compare_travel_hotels'), 'hotel read-only entry must stay visible beside business tools');
+  assert.ok(normalTools.includes('summarize_business'), 'the business keyword remains a hint rather than removing the hotel tool');
+  assert.equal(normalTools.includes('draft_accounting'), false, 'a price question must not expose accounting writes');
+}
+
+{
+  const state = baseState();
+  const result = await runScenario({
+    state,
+    body: baseBody('不要查了，只总结刚才的', null, {
+      recent_travel_context: {
+        conversation_id: 'conv-round6', audience: 'internal',
+        query: { hotel_name: '广州瑰丽酒店', check_in: '2027-03-15', check_out: '2027-03-17' },
+        rows: [],
+      },
+    }),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: compareArgs() }],
+    finalFromTools: tools => {
+      const payload = toolPayloads(tools)[0];
+      assert.match(payload.error, /不要查询|只总结/);
+      return '只总结上一轮已有信息，未重新查询。';
+    },
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.equal(state.mcpCalls.length, 0, 'explicit no-query must not call any supplier');
+  assert.equal(state.modelRequests[0].tools.some(tool => tool.function?.name === 'compare_travel_hotels'), false, 'no-query turns must not expose a hotel supplier tool');
+  assert.match(result.body.data.answer, /未重新查询/);
+}
+
 assert.equal(cases.length, 6);
 console.log(`Round 6 real-handler controlled-model regression passed: ${cases.map(entry => `${entry.name}[${entry.tool} -> ${entry.drillId}]`).join('; ')}; stale/missing/permission rejected objects blocked under forced model calls; explicitly named other orders and unrelated page hints remain queryable; explicit new orders invoke draft_accounting, mixed profit keeps both tools, and duplicate/no-intake requests reject attempted drafts`);

@@ -196,6 +196,7 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false)
   if (has('draft_accounting') || has('draft_data_change') || has('update_active_draft') || has('discard_active_draft')) rules.push('生成草稿后，只能说明“已生成草稿，请核对后点击填入表单，最终由你手动保存”。不得声称你已经保存、已经提交，或将在用户确认后自动提交。只有用户明确要求只读分析、不建单、不保存时，才不生成草稿。');
   if (route.includeActiveDraft) rules.push('如果本次上下文提供了 active_order_draft（当前对话已有待确认订单草稿）：用户补充当前草稿缺失字段、回答待确认项或明确要求修改时，调用 update_active_draft，只改用户明确提供的允许业务字段；不要因为用户没有说“修改”就重新生成草稿，也不要直接修改 orders 表。只有用户明确说“新增订单、新建订单、重新建一单”时，才使用 draft_accounting 新建。客户、预订人、售价/GMV、成本、已收金额、客户/供应商付款状态、返佣、结算模式、开票等销售财务字段必须由用户在表单中手工填写；用户要求改这些字段时，说明 AI 不能代改，并继续处理其它允许更新的字段。用户明确要求放弃草稿时，调用 discard_active_draft。用户没有修改意图时，不要主动改动当前草稿。');
   if (route.draftIntakeAmbiguous) rules.push('用户粘贴了包含多项订单字段的完整单据，而当前对话已有待确认草稿。此时无法判断是补充当前草稿还是新建另一单：必须先询问用户选择“补充当前草稿”还是“新建另一单”，本轮不得调用 draft_accounting、update_active_draft、discard_active_draft 或任何写入工具，也不得覆盖现有草稿。只有用户明确回答后才执行对应动作。');
+  if (route.travelQueryBlocked) rules.push('用户本轮明确要求不要查询（例如“不要查了，只总结刚才的”）。不得调用任何酒店、机票或玩乐旅行工具，不得向供应商发请求；只根据 recent_travel_context 中已有的上一轮可见结果和对话说明能确定的内容，并说明这是上一轮结果、不能代表最新价。不要把“不要查”理解成“不要保存”：后者仍可只读查价，但不得生成草稿或写入订单。');
   if (travelSearchEnabled && ['search_travel_hotels', 'get_travel_hotel_rates', 'get_travel_hotel_info', 'get_travel_hotel_tags'].some(has)) rules.push(...(customerTravelView ? travelCustomerPromptRules : travelPromptRules));
   if (travelChannelQueryEnabled && ['compare_travel_hotels', 'search_travel_flights', 'search_travel_activities'].some(has)) {
     rules.push(...(customerTravelView ? travelComparisonCustomerBaseRules : travelComparisonBaseRules));
@@ -2667,11 +2668,15 @@ Deno.serve(async (request) => {
             userText: text,
           });
           const blockedByReadOnlyDecision = route.writeBlocked && DRAFT_WRITE_TOOL_NAMES.includes(toolName);
+          const blockedByTravelNoQuery = route.travelQueryBlocked && ALL_TRAVEL_TOOL_NAMES.has(toolName);
           if (blockedByReadOnlyDecision) {
             toolResult = { error: '当前请求明确暂不录入或仅核对/查重，不能调用写入工具；请保持只读处理。' };
             toolFailureCounts.set(failureSignature, priorFailures + 1);
           } else if (blockedByRejectedContext) {
             toolResult = { error: '当前选中的订单上下文已失效或无权使用，不能沿用该对象查询或生成草稿。请重新打开订单或重新选择后再试。' };
+            toolFailureCounts.set(failureSignature, priorFailures + 1);
+          } else if (blockedByTravelNoQuery) {
+            toolResult = { error: '用户本轮明确不要查询，不能调用旅行工具；请只总结已有信息。' };
             toolFailureCounts.set(failureSignature, priorFailures + 1);
           } else if (!routeToolNames.has(toolName)) {
             toolResult = { error: `工具 ${toolName} 未被本次任务启用` };

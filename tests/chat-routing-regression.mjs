@@ -228,12 +228,14 @@ function assertNoTools(result, names, message) {
 {
   const result = route({ text: '你好', travelEnabled: true });
   assert.deepEqual(result.intents, ['general']);
-  assert.deepEqual(result.toolNames, []);
+  // Round 9: an authorised travel session always exposes one concise hotel
+  // read-only entry. Seeing the tool never sends a supplier request.
+  assert.deepEqual(result.toolNames, ['compare_travel_hotels']);
   assert.equal(result.fallbackAll, false);
 
   const weather = route({ text: '今天天气怎么样？', travelEnabled: true });
   assert.deepEqual(weather.intents, ['general']);
-  assert.deepEqual(weather.toolNames, []);
+  assert.deepEqual(weather.toolNames, ['compare_travel_hotels']);
 }
 
 {
@@ -241,9 +243,56 @@ function assertNoTools(result, names, message) {
   assert.equal(result.fallbackAll, true);
   assert.deepEqual(result.intents, []);
   assert.equal(result.includeMaterials, true, 'the safe fallback must preserve material context');
-  assert.ok(result.toolNames.includes('draft_accounting'));
   assert.ok(result.toolNames.includes('summarize_business'));
   assert.equal(result.toolNames.includes('search_travel_hotels'), false);
+  // Round 9 replaces the old "all tools" fallback: an unrecognised request
+  // gets a safe read-only set, never an accounting/data-change write surface.
+  assertNoTools(result, ['draft_accounting', 'draft_data_change', 'draft_memory', 'update_active_draft', 'discard_active_draft'], 'unknown intent must not expose write tools');
+}
+
+{
+  const price = route({ text: '查广州瑰丽明天的价格', travelEnabled: true });
+  assert.ok(price.intents.includes('business_query'), 'the business keyword remains a hint beside the hotel capability');
+  assert.ok(price.toolNames.includes('summarize_business'));
+  assert.ok(price.toolNames.includes('compare_travel_hotels'), 'a business-looking sentence still exposes the hotel read-only entry');
+  assertNoTools(price, ['draft_accounting', 'draft_data_change'], 'price lookup must stay read-only');
+
+  const shuttle = route({ text: '这家酒店含往返接送吗', travelEnabled: true });
+  assert.ok(shuttle.toolNames.includes('compare_travel_hotels'));
+  assert.ok(shuttle.toolNames.includes('get_travel_hotel_info'), 'hotel shuttle details may need the static hotel-info tool');
+  assert.equal(shuttle.toolNames.includes('search_travel_flights'), false, '"往返" in a hotel shuttle question is not a flight request');
+  assert.equal(shuttle.toolNames.includes('search_travel_activities'), false);
+
+  const roomChange = route({ text: '换成双床呢', travelEnabled: true });
+  assert.ok(roomChange.toolNames.includes('compare_travel_hotels'), 'follow-up edits still expose the hotel tool');
+  assert.equal(roomChange.fallbackAll, true);
+  assertNoTools(roomChange, ['draft_accounting', 'draft_data_change', 'draft_memory'], 'a follow-up must not widen to all write tools');
+
+  const onlyFlyBest = route({ text: '只查 FlyBest', travelEnabled: true });
+  assert.ok(onlyFlyBest.toolNames.includes('compare_travel_hotels'));
+  assertNoTools(onlyFlyBest, ['draft_accounting', 'draft_data_change', 'draft_memory'], 'channel-only follow-up must not widen to all write tools');
+
+  const orderAmount = route({ text: '查昨天录入的订单金额', travelEnabled: true });
+  assert.ok(orderAmount.intents.includes('business_query'));
+  assert.ok(orderAmount.toolNames.includes('summarize_business'));
+  assert.ok(orderAmount.toolNames.includes('compare_travel_hotels'), 'business query and hotel read-only capability coexist');
+  assertNoTools(orderAmount, ['draft_accounting', 'draft_data_change'], 'order lookup must not expose write tools');
+
+  const noQuery = route({ text: '不要查了，只总结刚才的', travelEnabled: true });
+  assert.equal(noQuery.travelQueryBlocked, true);
+  assert.equal(noQuery.toolNames.some(name => ['compare_travel_hotels', 'search_travel_hotels', 'get_travel_hotel_info', 'get_travel_hotel_rates'].includes(name)), false, 'an explicit no-query turn must not expose hotel supplier tools');
+  assert.equal(noQuery.toolNames.includes('search_travel_flights'), false);
+
+  const readOnlyPrice = route({ text: '只查价不要保存', travelEnabled: true });
+  assert.equal(readOnlyPrice.writeBlocked, true);
+  assert.equal(readOnlyPrice.travelQueryBlocked, false);
+  assert.ok(readOnlyPrice.toolNames.includes('compare_travel_hotels'), 'do-not-save still permits a read-only price lookup');
+  assertNoTools(readOnlyPrice, ['draft_accounting', 'draft_data_change', 'update_active_draft'], 'do-not-save must still block writes');
+
+  const flight = route({ text: '帮我查下周三广州到上海的往返机票', travelEnabled: true });
+  assert.ok(flight.toolNames.includes('search_travel_flights'));
+  assert.ok(flight.toolNames.includes('compare_travel_hotels'), 'hotel discovery stays available but is not required to be called');
+  assert.equal(flight.toolNames.includes('search_travel_activities'), false);
 }
 
 {
