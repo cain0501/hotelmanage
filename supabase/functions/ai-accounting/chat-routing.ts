@@ -16,7 +16,6 @@ export type ChatIntent =
   | 'business_query'
   | 'knowledge'
   | 'memory'
-  | 'travel'
   | 'general';
 
 export type ChatRouteInput = {
