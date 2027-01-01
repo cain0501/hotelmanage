@@ -139,7 +139,7 @@ function offerFromTrivagoDeal(deal: Record<string, unknown>, accommodation: Reco
     // leaving the quote without a room name. Bed and tax fields stay unknown.
     roomName: '基础房型',
     mealPlan,
-    cancellationPolicy: nonRefundable ? '不可取消（广告商标注）' : freeCancel ? '可免费取消（广告商标注，截止时间未返回）' : undefined,
+    cancellationPolicy: nonRefundable ? '不可取消（广告商标注）' : freeCancel ? '可免费取消' : undefined,
     refundable,
     inventoryStatus: 'unknown',
     isOnRequest: null,

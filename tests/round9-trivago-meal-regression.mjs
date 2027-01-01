@@ -81,7 +81,7 @@ assert.equal(bookAndGo.mealPlan, '无早', 'roomOnly plus the localized 不含�
 assert.equal(bookAndGo.pricePerNight, 818);
 assert.equal(bookAndGo.totalPrice, 2453);
 assert.equal(bookAndGo.refundable, true);
-assert.match(bookAndGo.cancellationPolicy, /可免费取消/);
+assert.equal(bookAndGo.cancellationPolicy, '可免费取消');
 assert.equal(bookAndGo.taxIncluded, null);
 assert.equal(bookAndGo.roomName, '基础房型', 'Trivago room type falls back to the agreed base room label');
 assert.equal(bookAndGo.bedType, undefined, 'Trivago did not return a bed type; do not invent one');
