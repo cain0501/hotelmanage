@@ -808,9 +808,12 @@
 
   function rateBenefitText(view) {
     const text = (Array.isArray(view.perks) ? view.perks : []).join(' ');
-    if (!/双早|双人早餐|二人早餐|两份早餐|双份早餐/.test(text)) return '';
+    const meal = /^(?:双早|单早|含早餐|\d+\s*份早餐)$/.test(view.breakfastLabel || '') ? view.breakfastLabel : '';
+    const doubleBreakfast = meal === '双早' || /双早|双人早餐|二人早餐|两份早餐|双份早餐/.test(text);
+    if (!doubleBreakfast && !meal) return '';
     const credit = rateCreditText(view.perks);
-    return credit ? `双早 + ${credit}` : '双早';
+    const label = meal || '双早';
+    return credit ? `${label} + ${credit}` : label;
   }
 
   function ratePlanLabel(view) {
@@ -910,6 +913,7 @@
     else if (view.isReferenceText) addBadge('摘要参考', 'outline');
     else if (view.priceBasisLabel) addBadge(view.priceBasisLabel, 'outline');
     if (view.priceKind === 'perks' && view.priceBasisLabel && view.priceBasisLabel !== '权益价') addBadge(view.priceBasisLabel, 'outline');
+    if (view.breakfastLabel && view.breakfastLabel !== '餐食未返回') addBadge(view.breakfastLabel, view.breakfastLabel === '双早' ? 'soft' : 'outline');
     if (strictIds.has(view.id)) addBadge('组内最低', 'strict');
     if (view.isSandbox) addBadge('沙盒价 · 不可报价', 'warn');
     addBadge(view.taxLabel, view.taxIncluded === true ? 'soft' : view.taxIncluded === false ? 'warn' : 'outline');
@@ -1000,6 +1004,12 @@
     const canSelect = !customer && !view.isReferenceText && !points;
     const plan = ratePlanLabel(view);
     const benefit = rateBenefitText(view);
+    const bedDetail = view.bedType
+      ? view.bedType.replace(/\s*[（(][^）)]*[）)]\s*$/, '').trim()
+      : '';
+    const bedTag = view.bedClass && view.bedClass !== 'unknown'
+      ? `<span class="r8-rate-bed" title="${esc([view.bedLabel, view.bedType].filter(Boolean).join(' · '))}">${esc(bedDetail || view.bedLabel)}</span>`
+      : '';
     const nightPrimary = viewState.unit === 'night';
     const currencyNote = view.currency ? '' : '<span class="r8-rate-currency">币种待确认</span>';
     let nightText = '待核';
@@ -1027,7 +1037,7 @@
     return `<tr class="r8-rate-row${isSelected ? ' is-selected' : ''}${open ? ' is-open' : ''}${points ? ' is-points' : ''}${strictIds.has(view.id) ? ' is-strict-lowest' : ''}" data-r8-rate-row data-r8-offer-id="${esc(view.id)}" data-r8-row-id="${esc(view.rowId)}">
         <td class="r8-rate-channel">${esc(view.channelLabel)}${view.rowStale ? `<span class="r8-rate-stale" title="${esc(view.rowStaleNotice || '本次刷新失败，保留上次成功结果')}">旧价 · ${esc(M.formatDateTime(view.rowRetrievedAt) || '时间待核')}</span>` : ''}</td>
         <td class="r8-rate-room">
-          <span class="r8-rate-room-name">${esc(view.roomName)}</span>
+          <span class="r8-rate-room-name">${esc(view.roomName)}${bedTag}</span>
           ${plan ? `<span class="r8-rate-plan">${esc(plan)}</span>` : ''}
           ${benefit ? `<span class="r8-rate-benefit">${esc(benefit)}</span>` : ''}
           ${view.isSandbox ? '<span class="r8-flag is-sandbox r8-rate-row-flag">沙盒价 · 不可报价</span>' : ''}

@@ -643,8 +643,19 @@ function flyBestDeadlineLabel(value: string): string {
   return `${match[1]} ${match[2]}（${zone}）`;
 }
 
-function flyBestBenefitLabels(items: string[], fullRaw: string): string[] {
-  const text = `${items.join('\n')}\n${fullRaw}`.toUpperCase();
+/**
+ * FlyBest/Sabre often abbreviates breakfast as BFAST/BFST and "for 2 people"
+ * as FOR 2PP. Normalize those supplier abbreviations before using the shared
+ * breakfast-count rules so "双早" is not lost.
+ */
+function normalizeFlyBestMealText(value: string): string {
+  return String(value || '')
+    .replace(/\b(?:BFAST|BFST)\b/gi, 'BREAKFAST')
+    .replace(/\bFOR\s+(?:UP\s+TO\s+)?(2|TWO)\s*(?:PP|PPL|PEOPLE|PERSONS|GUESTS)\b/gi, 'FOR $1');
+}
+
+function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): string[] {
+  const text = normalizeFlyBestMealText(`${items.join('\n')}\n${fullRaw}`).toUpperCase();
   const labels: string[] = [];
   const add = (value: string) => {
     const clean = value.trim();
@@ -654,21 +665,35 @@ function flyBestBenefitLabels(items: string[], fullRaw: string): string[] {
     const count = travelBreakfastCount(undefined, text);
     add(count === 2 ? '每日双人早餐' : count === 4 ? '每日四人早餐' : '早餐');
   }
-    const credit = /HOTEL CREDIT/.test(text)
-      || /FOOD & BEVERAGE CREDIT|SERVICES CREDIT|DINING CREDIT/.test(text)
-      || /(?:\$|£|€)\s*\d[\d,]*\s*(?:[A-Z &/]{0,30})CREDIT/.test(text);
+  const credit = /HOTEL CREDIT/.test(text)
+    || /\bHOTEL\s+\d[\d,]*\s*CR\b/.test(text)
+    || /\bUS\s*\d[\d,]*\s*CR\b/.test(text)
+    || /FOOD & BEVERAGE CREDIT|SERVICES CREDIT|DINING CREDIT/.test(text)
+    || /(?:\$|£|€)\s*\d[\d,]*\s*(?:[A-Z &/]{0,30})CREDIT/.test(text);
   if (credit) {
     const symbolMatch = fullRaw.match(/(?:\$|£|€)\s*(\d[\d,]*(?:\.\d+)?)/);
     const codeMatch = fullRaw.match(/\b(USD|GBP|EUR|CNY|HKD|SGD|JPY|AUD|CAD|CHF|THB|KRW)\s*(\d[\d,]*(?:\.\d+)?)/i);
     const currencySymbols: Record<string, string> = { USD: '$', GBP: '£', EUR: '€', CNY: '¥', HKD: 'HK$', JPY: '¥', SGD: 'S$', AUD: 'A$', CAD: 'C$' };
+    const usAbbreviation = fullRaw.match(/\bUS\s*(\d[\d,]*(?:\.\d+)?)\s*CR\b/i);
+    const hotelAbbreviation = fullRaw.match(/\bHOTEL\s*(\d[\d,]*(?:\.\d+)?)\s*CR\b/i);
+    const numberBeforeCredit = fullRaw.match(/\b(\d[\d,]*(?:\.\d+)?)\s+HOTEL\s+CREDIT\b/i);
+    const quoteCurrency = String(currency || '').toUpperCase();
+    const fallbackSymbol = currencySymbols[quoteCurrency]
+      || (quoteCurrency && quoteCurrency !== 'USD' ? `${quoteCurrency} ` : '$');
     const amount = symbolMatch
       ? symbolMatch[0].trim()
       : codeMatch
         ? `${currencySymbols[codeMatch[1].toUpperCase()] || `${codeMatch[1].toUpperCase()} `}${codeMatch[2]}`
-        : '';
+        : usAbbreviation
+          ? `$${usAbbreviation[1]}`
+          : hotelAbbreviation
+            ? `${fallbackSymbol}${hotelAbbreviation[1]}`
+            : numberBeforeCredit
+              ? `${fallbackSymbol}${numberBeforeCredit[1]}`
+              : '';
     const kinds: string[] = [];
     if (/FOOD|BEVERAGE|DINING/.test(text)) kinds.push('餐饮');
-    if (/SPA/.test(text)) kinds.push('SPA');
+    if (/\bSPA\b/.test(text)) kinds.push('SPA');
     const kind = kinds.length ? kinds.join('/') : '消费';
     const perRoomStay = /PER ROOM/.test(text) && /PER STAY/.test(text) ? '（每间每次入住）' : '';
     add(amount ? `${amount} ${kind}额度${perRoomStay}` : '酒店消费额度（金额未列明）');
@@ -688,7 +713,7 @@ function flyBestBenefitLabels(items: string[], fullRaw: string): string[] {
     const cleaned = cleanSupplierText(item, 160);
     if (!cleaned) continue;
     const upper = cleaned.toUpperCase();
-    if (/BREAKFAST|HOTEL CREDIT|\bCREDIT\b|WIFI|WIRELESS INTERNET|HIGH SPEED INTERNET|INTERNET CONNECTION|UPGRADE|EARLY CHECK-IN|LATE CHECK-OUT|WELCOME|LUXURIOUS ACCOMMODATIONS/.test(upper)) continue;
+    if (/BREAKFAST|BFAST|BFST|HOTEL CREDIT|\bCREDIT\b|\bUS\s*\d[\d,]*\s*CR\b|\bHOTEL\s+\d[\d,]*\s*CR\b|WIFI|WIRELESS INTERNET|HIGH SPEED INTERNET|INTERNET CONNECTION|UPGRADE|EARLY CHECK-IN|LATE CHECK-OUT|WELCOME|LUXURIOUS ACCOMMODATIONS/.test(upper)) continue;
     if (/^(?:VIRTUOSO|HYATT PRIVE|ELITE|STARS)\b/.test(upper)) continue;
     if (/^(?:\d+\s+)?(?:KING|QUEEN|TWIN|DOUBLE|SUITE|ROOM|BEDROOM|GARDEN|CITY|RIVER|DELUXE|PREMIER|EXECUTIVE)\b/.test(upper) && cleaned.length > 30) continue;
     add(cleaned);
@@ -743,10 +768,21 @@ function flyBestCancellation(block: FlyBestTextBlock): {
   const penaltyLine = block.lines.find(line => /^penalty\b/i.test(line));
   const quoted = penaltyLine?.match(/[“"]([^”"]+)[”"]/)?.[1];
   const penalty = quoted ? cleanSupplierText(quoted, 240) : undefined;
+  const exactLine = block.lines.find(line => /^cancel exact\b/i.test(line));
+  const exactMatch = exactLine?.match(/^cancel exact\s+([0-9T:+\-.]+)(?:\s+(hotel-local))?/i);
+  const exactDeadline = exactMatch
+    ? `${exactMatch[1]}${exactMatch[2] ? ` ${exactMatch[2]}` : ''}`
+    : undefined;
   const freeUntil = all.match(/cancel_now=free until\s+([0-9T:+\-.]+)/i)
     || all.match(/free cancellation until\s+([0-9T:+\-.]+)/i);
   if (freeUntil) {
-    const deadline = freeUntil[1].replace(/[.,;]+$/, '');
+    // The "free cancellation until" timestamp in the price summary can differ
+    // from the explicit cancel-exact hotel-local time (observed for Peninsula
+    // New York: 2027-01-09 10:00Z vs 2027-01-10 18:00 hotel-local). The
+    // explicit hotel-local line matches the property's own rate page, so keep
+    // it as the authoritative display while still requiring free-until
+    // evidence to mark the row refundable.
+    const deadline = exactDeadline || freeUntil[1].replace(/[.,;]+$/, '');
     return { refundable: true, deadline, policy: `免费取消截止至 ${flyBestDeadlineLabel(deadline)}`, ...(penalty ? { penalty } : {}) };
   }
   const nonRefundable = Boolean(penalty && /NON[-\s]?REFUNDABLE/i.test(penalty));
@@ -769,11 +805,10 @@ function flyBestCancellation(block: FlyBestTextBlock): {
       ...(penalty ? { penalty } : {}),
     };
   }
-  const exact = all.match(/cancel exact\s+([0-9T:+\-.]+)/i);
-  if (exact) {
+  if (exactDeadline) {
     return {
       refundable: null,
-      policy: `取消截止时刻 ${flyBestDeadlineLabel(exact[1])}（是否免费未注明）`,
+      policy: `取消截止时刻 ${flyBestDeadlineLabel(exactDeadline)}（是否免费未注明）`,
       ...(penalty ? { penalty } : {}),
     };
   }
@@ -896,13 +931,13 @@ export function flyBestOffersFromText(
     const benefitsChecked = Boolean(benefitsLine) || !block.lines.some(line => /^benefits not checked/i.test(line));
     const advisor = flyBestAdvisorPlan(block.planName, blockText);
     if (advisor) advisorRates += 1; else publicRates += 1;
-    const benefits = advisor ? flyBestBenefitLabels(benefitItems, benefitRaw) : [];
+    const benefits = advisor ? flyBestBenefitLabels(benefitItems, benefitRaw, currency) : [];
     const included = flyBestIncludedLabels(includedRaw);
     const perks = Array.from(new Set([...benefits, ...included]));
     if (advisor && !perks.length) {
       perks.push(benefitsChecked ? '权益内容未列明（需按权益条款核对）' : '权益描述未查询（需按权益条款核对）');
     }
-    const searchText = [mealRaw, desc, benefitRaw, includedRaw].join(' ');
+    const searchText = normalizeFlyBestMealText([mealRaw, desc, benefitRaw, includedRaw].join(' '));
     const breakfastCount = travelBreakfastCount(undefined, searchText);
     let mealPlan: string | undefined;
     let mealAmount: number | undefined;

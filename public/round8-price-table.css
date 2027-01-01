@@ -125,6 +125,22 @@
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+.r8-rate-table .r8-rate-bed {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid #D5DDD6;
+  border-radius: 999px;
+  background: #F4F6F3;
+  color: #4D5D52;
+  font-family: var(--r8-sans);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.55;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
 .r8-rate-table .r8-rate-plan {
   display: block;
   margin-top: 2px;
