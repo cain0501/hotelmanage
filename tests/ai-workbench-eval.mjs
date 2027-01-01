@@ -66,9 +66,13 @@ for (const item of cases) {
   const expectedIntents = expected.intents || [];
   const allowedIntents = [...new Set([...expectedIntents])];
   const availableTools = input.travelEnabled === true ? ALL_TOOLS : ALL_TOOLS.filter((name) => !TRAVEL_TOOL_NAMES.includes(name));
+  // Round 9 keeps one concise hotel read-only tool visible whenever travel is
+  // authorised, including general/business turns. This is visibility only;
+  // supplier calls still require a model decision and permission.
+  const discoveryTools = input.travelEnabled === true ? ['compare_travel_hotels'] : [];
   const expectedTools = expected.fallbackAll
-    ? availableTools
-    : [...new Set(allowedIntents.flatMap((intent) => INTENT_TOOLS[intent] || []))];
+    ? [...QUERY_TOOL_NAMES, ...KNOWLEDGE_TOOL_NAMES, 'get_active_draft', ...discoveryTools]
+    : [...new Set([...allowedIntents.flatMap((intent) => INTENT_TOOLS[intent] || []), ...discoveryTools])];
   const checks = {
     intentsExact: sameSet(route.intents, expectedIntents),
     intentsCore: expectedIntents.every((intent) => route.intents.includes(intent)),

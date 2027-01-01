@@ -1677,6 +1677,121 @@ async function scenarioPriceTableRoomPaging() {
   assertNoPageErrors(app, 'price table room paging');
 }
 
+async function scenarioSingleChannelRefresh() {
+  const fixture = fixtures['guangzhou-rosewood-internal'];
+  const result = JSON.parse(JSON.stringify(fixture.result));
+  result.rows = result.rows.filter(row => ['rollinggo', 'trivago'].includes(row.channel_id));
+  result.comparable_groups = [];
+  result.reference_groups = [];
+  result.notes = [];
+  result.planning = {
+    ...result.planning,
+    selected: (result.planning?.selected || []).filter(item => ['rollinggo', 'trivago'].includes(item.channel_id)),
+    cache: { hits: [], misses: ['rollinggo', 'trivago'] },
+  };
+  const rollinggo = result.rows.find(row => row.channel_id === 'rollinggo');
+  const trivago = result.rows.find(row => row.channel_id === 'trivago');
+  const trivagoRetrieved = trivago.retrieved_at;
+  const convId = 'conv-r9-refresh';
+  const app = await openApp({
+    viewport: { width: 1440, height: 1000 },
+    features: INTERNAL_FEATURES,
+    conversations: [conversation(convId, '单渠道刷新', 30)],
+    messages: [
+      message('refresh-user', convId, 'user', '查广州瑰丽 2027-03-15 至 2027-03-17 的报价', {}, 10),
+      message('refresh-quote', convId, 'assistant', '酒店查价结果', { travel_results: [result] }, 20),
+    ],
+  });
+  const { page } = app;
+  const openChannelRefresh = async () => {
+    const row = page.locator('.r8-rate-row').filter({ hasText: 'Deluxe King Room' }).first();
+    await row.locator('[data-r8-rate-details]').click();
+    const button = page.locator('.r8-rate-panel [data-r8-retry-channel="rollinggo"]').first();
+    await button.waitFor();
+    page.once('dialog', dialog => dialog.accept());
+    await button.click();
+  };
+  try {
+    await page.waitForSelector('.r8-quote-board');
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length >= 3);
+
+    await openChannelRefresh();
+    await waitForTravelCalls(page, 1);
+    const callId = await page.evaluate(() => window.__r8Net.calls.find(call => call.mode === 'travel_quote').id);
+    const body = await page.evaluate(id => window.__r8Net.calls.find(call => call.id === id).body, callId);
+    assert.deepEqual(body.refresh_channels, ['rollinggo'], 'single-channel refresh explicitly bypasses only that channel cache');
+    assert.deepEqual(body.query.channels, ['rollinggo']);
+    assert.equal(body.query.hotel_name, 'Rosewood Guangzhou');
+    assert.equal(body.query.check_in, '2027-03-15');
+    assert.equal(body.query.check_out, '2027-03-17');
+
+    const newRow = JSON.parse(JSON.stringify(rollinggo));
+    newRow.row_id = 'row_refresh_new';
+    newRow.retrieved_at = '2027-01-01T00:00:05.000Z';
+    newRow.cache_hit = false;
+    newRow.offers = newRow.offers.map((offer, index) => ({
+      ...offer,
+      offer_id: `offer_refresh_${index}`,
+      total_price: Number(offer.total_price) + 100,
+      price_per_night: Number(offer.price_per_night) + 50,
+    }));
+    const refreshed = JSON.parse(JSON.stringify(result));
+    refreshed.rows = [newRow];
+    refreshed.retrieved_at = newRow.retrieved_at;
+    refreshed.query = { ...result.query, channels_mode: 'requested', requested_channels: ['rollinggo'] };
+    refreshed.planning = {
+      ...result.planning,
+      mode: 'requested', requested_channels: ['rollinggo'],
+      selected: (result.planning.selected || []).filter(item => item.channel_id === 'rollinggo'),
+      cache: { hits: [], misses: ['rollinggo'] },
+    };
+    const queryStarted = {
+      ...fixture.events[0],
+      request_id: body.request_id, conversation_id: body.conversation_id, seq: 1,
+      query: refreshed.query, plan: refreshed.planning,
+    };
+    const startedBase = fixture.events.find(event => event.type === 'channel_started' && event.channel_id === 'rollinggo');
+    const resultBase = fixture.events.find(event => event.type === 'channel_result' && event.row?.channel_id === 'rollinggo');
+    const events = [
+      queryStarted,
+      { ...startedBase, request_id: body.request_id, conversation_id: body.conversation_id, seq: 2, row_id: newRow.row_id, channel_label: newRow.channel_label },
+      { ...resultBase, request_id: body.request_id, conversation_id: body.conversation_id, seq: 3, row_id: newRow.row_id, row: newRow },
+      { ...fixture.events.at(-1), request_id: body.request_id, conversation_id: body.conversation_id, seq: 4, elapsed_ms: 5, result: refreshed },
+    ];
+    await pushRaw(page, callId, rawSse(events));
+    await closeLiveCall(page, callId);
+    const afterSuccess = await page.waitForFunction(() => {
+      const message = window.__bench.messages.find(item => item.id === 'refresh-quote');
+      const merged = message?.metadata?.travel_results?.[0];
+      const target = merged?.rows?.find(row => row.channel_id === 'rollinggo');
+      return target?.retrieved_at === '2027-01-01T00:00:05.000Z' ? merged : null;
+    }).then(handle => handle.jsonValue());
+    assert.equal(afterSuccess.rows.find(row => row.channel_id === 'rollinggo').offers[0].total_price, 4200);
+    assert.equal(afterSuccess.rows.find(row => row.channel_id === 'trivago').retrieved_at, trivagoRetrieved, 'other channel timestamps are not rewritten');
+    await page.waitForFunction(() => document.querySelector('.r8-rate-groups')?.textContent.includes('4,200'));
+    assert.equal((await textOf(page, '.r8-rate-groups')).includes('旧价'), false, 'a successful refresh is not marked stale');
+
+    await page.evaluate(() => { window.__r8Net.travelBehavior = 'server_error'; });
+    await openChannelRefresh();
+    await waitForTravelCalls(page, 2);
+    const afterFailure = await page.waitForFunction(() => {
+      const message = window.__bench.messages.find(item => item.id === 'refresh-quote');
+      const merged = message?.metadata?.travel_results?.[0];
+      const target = merged?.rows?.find(row => row.channel_id === 'rollinggo');
+      return target?.stale === true ? merged : null;
+    }).then(handle => handle.jsonValue());
+    const staleTarget = afterFailure.rows.find(row => row.channel_id === 'rollinggo');
+    assert.equal(staleTarget.retrieved_at, '2027-01-01T00:00:05.000Z', 'failed refresh keeps the old timestamp');
+    assert.equal(staleTarget.offers[0].total_price, 4200, 'failed refresh keeps the old price');
+    assert.equal(afterFailure.rows.find(row => row.channel_id === 'trivago').retrieved_at, trivagoRetrieved);
+    assert.match(normalize(await page.locator('.r8-rate-groups').innerText()), /旧价/);
+    assert.match(normalize(await page.locator('.r8-rate-groups').innerText()), /4,200/);
+  } finally {
+    await app.context.close();
+  }
+  assertNoPageErrors(app, 'single-channel refresh');
+}
+
 async function runRound8BrowserSuite() {
   await scenarioInternalDesktop();
   console.log('[round8-ui] internal desktop scenario passed');
@@ -1698,6 +1813,8 @@ async function runRound8BrowserSuite() {
   console.log('[round8-ui] strict/reference, commission, sandbox, failure and single-offer edge cases passed');
   await scenarioPriceTableRoomPaging();
   console.log('[round8-ui] price table room paging uses room-type counts and expands in place');
+  await scenarioSingleChannelRefresh();
+  console.log('[round8-ui] single-channel refresh updates only the target and keeps stale results on failure');
   await scenarioConcurrencyAndFallback();
   console.log('[round8-ui] A/B concurrency, conversation switch, unsupported-mode fallback and server-error scenario passed');
 }

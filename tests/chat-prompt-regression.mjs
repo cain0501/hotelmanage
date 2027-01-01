@@ -132,11 +132,17 @@ const customerPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequ
   });
   assert.match(prompt, /必须调用 summarize_business/, 'fallback prompts must preserve full query rules');
   assert.match(prompt, /search_knowledge/, 'fallback prompts must preserve available knowledge rules');
-  assert.match(prompt, /draft_accounting/, 'fallback prompts must preserve available draft rules');
-  assert.match(prompt, /draft_memory/, 'fallback prompts must preserve available memory rules');
+  // Round 9 replaces the old "all available tools" fallback with a safe
+  // read-only set. Unknown text with materials/active draft may inspect query
+  // and draft state, but must not expose accounting or memory writes without
+  // an explicit user request.
+  assert.doesNotMatch(prompt, /draft_accounting/, 'unrecognised text must not receive accounting write rules');
+  assert.doesNotMatch(prompt, /draft_memory/, 'unrecognised text must not receive memory write rules');
   assert.match(prompt, /材料建单时/, 'fallback prompts must preserve material rules when materials are routed');
   assert.match(prompt, /active_order_draft/, 'fallback prompts must preserve active draft rules');
-  assert.match(prompt, /TRAVEL_RULE_1/, 'fallback prompts must preserve travel rules when travel is routed');
+  // The concise comparison tool is the always-visible hotel entry; the legacy
+  // multi-tool travel prompt is only added when those legacy tools are routed.
+  assert.match(prompt, /COMPARE_RULE_1/, 'fallback prompts must carry comparison rules when the hotel read-only entry is visible');
 }
 
 console.log('Chat prompt regression tests passed');

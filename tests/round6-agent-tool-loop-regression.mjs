@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { saveUserAiKey } from '../supabase/functions/ai-accounting/user-ai-key.ts';
 import { makeMcpServer, routerFetch } from './support/mcp-fake.mjs';
+import '../public/round8-quote-model.js';
+
+const Round8Model = globalThis.Round8QuoteModel;
 
 /**
  * This regression runs the real supabase/functions/ai-accounting handler in
@@ -273,16 +276,33 @@ const flybestMcp = makeMcpServer({
 const mytourMcp = makeMcpServer({
   url: 'https://mytour.travel/mcp',
   handlers: {
-    find_hotel: () => ({ count: 1, candidates: [{ aid: 'AI-1', name: 'Rosewood Guangzhou', city: 'Guangzhou', gds: { sabre: 'RW 324222' } }] }),
+    find_hotel: (args) => {
+      const query = String(args?.q || args?.query || '');
+      if (/sheraton|喜来登/i.test(query)) {
+        return { count: 1, candidates: [{ aid: 'AI-SH', name: 'Sheraton Guangzhou Hotel', city: 'Guangzhou', gds: { sabre: 'SX 122333' } }] };
+      }
+      return { count: 1, candidates: [{ aid: 'AI-1', name: 'Rosewood Guangzhou', city: 'Guangzhou', gds: { sabre: 'RW 324222' } }] };
+    },
   },
 });
 const directrateMcp = makeMcpServer({
   url: 'https://api.directrate.dev/mcp',
   requiredHeaders: { 'x-api-key': 'dr_test_key' },
   handlers: {
-    hotels: () => ({ homes: [], hotels: [{ code: 'GZ001', name: 'Rosewood Guangzhou', city: 'Guangzhou' }] }),
+    hotels: (args) => {
+      const query = String(args?.q || '');
+      return /sheraton|喜来登/i.test(query)
+        ? { homes: [], hotels: [{ code: 'GZ-SH', name: 'Sheraton Guangzhou Hotel', city: 'Guangzhou' }] }
+        : { homes: [], hotels: [{ code: 'GZ001', name: 'Rosewood Guangzhou', city: 'Guangzhou' }] };
+    },
     award: (args) => ({
-      chain: 'marriott', hotel: { code: 'GZ001', name: 'Rosewood Guangzhou', brand: 'Rosewood', currency: 'CNY' },
+      chain: 'marriott',
+      hotel: {
+        code: args.hotel_code || 'GZ001',
+        name: args.hotel_code === 'GZ-SH' ? 'Sheraton Guangzhou Hotel' : 'Rosewood Guangzhou',
+        brand: args.hotel_code === 'GZ-SH' ? 'Sheraton' : 'Rosewood',
+        currency: 'CNY',
+      },
       checkin: '2027-03-15', los: 1, occupancy: args.occupancy, status: 'available',
       award_rates: [{
         room_code: 'DLX', room_name: 'Deluxe King', rate_name: 'Free Night', award_type: 'standard',
@@ -293,7 +313,45 @@ const directrateMcp = makeMcpServer({
     }),
   },
 });
-const travelFixtureFetch = routerFetch([flybestMcp, mytourMcp, directrateMcp]);
+let trivagoTransientFailures = 0;
+const trivagoMcp = makeMcpServer({
+  url: 'https://mcp.trivago.com/mcp',
+  handlers: {
+    'trivago-accommodation-search': (args) => {
+      if (trivagoTransientFailures > 0) {
+        trivagoTransientFailures -= 1;
+        throw new Error('synthetic timeout');
+      }
+      const sheraton = /sheraton|喜来登/i.test(String(args?.query || ''));
+      return {
+        accommodations: [{
+          accommodation_id: sheraton ? '200-1' : '100-1',
+          accommodation_name: sheraton ? 'Sheraton Guangzhou Hotel' : 'Rosewood Guangzhou',
+          country_city: 'Guangzhou, China',
+          deals: [{
+            advertiser: 'Trip.com',
+            price_per_night: sheraton ? '¥800' : '¥1,000',
+            price_per_stay: sheraton ? '¥1,600' : '¥2,000',
+            currency: 'CNY',
+            deal_url: 'https://www.trivago.com/deal/example',
+            price_attributes: [{ id: 'breakfastIncluded', name: 'Breakfast included' }],
+          }],
+        }],
+      };
+    },
+  },
+});
+const travelFixtureFetch = routerFetch([flybestMcp, mytourMcp, directrateMcp, trivagoMcp]);
+const supplierToolCalls = () => [flybestMcp, mytourMcp, directrateMcp, trivagoMcp]
+  .flatMap(server => server.calls)
+  .filter(call => call.method === 'tools/call').length;
+const recentTravelContext = (result, conversationId = 'conv-round6') => {
+  const latest = [...(result.body.data?.travel_results || [])].reverse().find(item => item?.kind === 'hotel_channel_comparison');
+  if (!latest) return null;
+  const context = Round8Model.buildRecentTravelContext(latest);
+  if (context) context.conversation_id = conversationId;
+  return context;
+};
 
 let currentRun = null;
 let currentNetworkUrls = [];
@@ -333,7 +391,7 @@ globalThis.fetch = async (input, options = {}) => {
     }
     throw new Error(`Unexpected MCP method: ${payload.method}`);
   }
-  if (url === flybestMcp.url || url === mytourMcp.url || url === directrateMcp.url) {
+  if (url === flybestMcp.url || url === mytourMcp.url || url === directrateMcp.url || url === trivagoMcp.url) {
     return travelFixtureFetch(input, options);
   }
   throw new Error(`Unexpected network call in round-6 handler regression: ${url}`);
@@ -1240,7 +1298,16 @@ for (const [roleLabel, profileRole] of [['employee', 'staff'], ['admin', 'admin'
   assert.equal(internalTravel.rows[0].offers[0].points_per_night, 56000);
   assert.equal(internalTravel.rows[0].offers[0].cents_per_point, 1.02);
   assert.deepEqual(internalTravel.customer_quotes, [], 'points offers never become customer quotes');
-  assert.equal(currentNetworkUrls.includes(directrateMcp.url), true, `${roleLabel} internal view may query Directrate`);
+  // Round 9 enables a short chat cache. The second internal role may reuse the
+  // first role's identical request; a real points result with cache_hit=true
+  // still proves Directrate was selected and queried. A cache miss must show
+  // the actual MCP request.
+  const directrateRow = internalTravel.rows[0];
+  if (currentNetworkUrls.includes(directrateMcp.url)) {
+    assert.notEqual(directrateRow.cache_hit, true, 'a fresh Directrate call must not claim a cache hit');
+  } else {
+    assert.equal(directrateRow.cache_hit, true, `${roleLabel} must only skip the network on an explicit cache hit`);
+  }
   assert.match(result.body.data.answer, /56000/);
 }
 {
@@ -1413,6 +1480,295 @@ for (const [roleLabel, profileRole] of [['employee', 'staff'], ['admin', 'admin'
   assert.equal(state.mcpCalls.length, 0, 'explicit no-query must not call any supplier');
   assert.equal(state.modelRequests[0].tools.some(tool => tool.function?.name === 'compare_travel_hotels'), false, 'no-query turns must not expose a hotel supplier tool');
   assert.match(result.body.data.answer, /未重新查询/);
+}
+
+// ---------------------------------------------------------------------------
+// Round 9 P0 / P1 journeys. These use the real handler with a controlled
+// model and synthetic MCP channels only. They prove tool arguments, cache /
+// exclusions and visible result shape; they do not claim the live model or a
+// real supplier behaves this way.
+// ---------------------------------------------------------------------------
+const round9State = ({ userId, customer = false, profiles = [] }) => baseState({
+  user: { id: userId },
+  profile: { user_id: userId, role: 'staff', account_status: 'approved' },
+  settings: { user_id: userId, base_url: 'https://api.openai.com/v1', model: 'controlled-model', temperature: 0, enabled: true },
+  deniedFeatures: customer ? ['travel.raw_price'] : [],
+  travelChannelSettings: channelPreferenceRows(['trivago', 'flybest', 'mytour', 'directrate'], ['trivago', 'flybest', 'directrate']),
+  oauthTokens: [dbFlyBestToken],
+  hotelProfiles: profiles,
+});
+const rosewoodProfile = userId => ({
+  user_id: userId, match_key: 'rosewood-guangzhou', city: 'Guangzhou',
+  hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', sabre_code: 'RW 324222',
+  aliases: [], points_eligibility: 'not_applicable', perks_eligibility: 'confirmed',
+});
+const travelResultRows = result => result.body.data.travel_results?.[0]?.rows || [];
+
+// Journey 1: price → room change → filters → hotel shuttle question. Existing
+// context must be passed to the next model turn, and no supplier is called
+// when the model answers from that context.
+{
+  const userId = 'user-r9-rosewood';
+  const state = round9State({ userId, profiles: [rosewoodProfile(userId)] });
+  const directrateBefore = directrateMcp.calls.filter(call => call.name === 'award').length;
+  const first = await runScenario({
+    state,
+    body: baseBody('查广州瑰丽明天的价格', null),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', adults: 2, rooms: 1,
+    } }],
+    finalAnswer: '已按 1 晚、1 间、2 成人试查参考价。',
+  });
+  assert.equal(first.response.status, 200, JSON.stringify(first.body));
+  assert.deepEqual(first.body.tool_calls.map(call => [call.name, call.status]), [['compare_travel_hotels', 'completed']]);
+  assert.equal(first.body.tool_calls[0].arguments.check_out, undefined, 'the controlled model supplied only a check-in date');
+  const firstResult = first.body.data.travel_results[0];
+  assert.equal(firstResult.query.check_out, '2027-03-16', 'the tool applies the documented one-night reference default');
+  assert.equal(firstResult.query.nights, 1);
+  assert.equal(firstResult.rows.some(row => row.channel_id === 'trivago'), true);
+  assert.equal(firstResult.rows.some(row => row.channel_id === 'flybest'), true);
+  assert.equal(firstResult.rows.some(row => row.channel_id === 'directrate'), false);
+  assert.equal(directrateMcp.calls.filter(call => call.name === 'award').length, directrateBefore, 'Rosewood must not spend points credits');
+  const firstContext = recentTravelContext(first);
+  assert.ok(firstContext);
+  assert.equal(firstContext.query.check_in, '2027-03-15');
+
+  const callsAfterFirst = supplierToolCalls();
+  const noToolTurns = [
+    ['换成双床呢', '沿用上一轮的酒店和日期，只筛选双床方案。'],
+    ['只看双早可退', '沿用上一轮条件，筛选双早且可取消的方案。'],
+    ['含往返接送吗', '当前报价没有接送信息，无法确认含接送，也没有查询机票。'],
+  ];
+  for (const [question, answer] of noToolTurns) {
+    const next = await runScenario({
+      state,
+      body: baseBody(question, null, { recent_travel_context: firstContext }),
+      toolCalls: [],
+      finalAnswer: answer,
+    });
+    assert.equal(next.response.status, 200, JSON.stringify(next.body));
+    assert.equal(supplierToolCalls(), callsAfterFirst, `${question} must not spend a supplier call when answered from visible context`);
+    const modelInput = parseLastUser(state.modelRequests[0]);
+    assert.equal(modelInput.recent_travel_context.query.hotel_name, 'Rosewood Guangzhou');
+    assert.equal(modelInput.recent_travel_context.query.check_in, '2027-03-15');
+    assert.ok(modelInput.recent_travel_context.rows.some(row => row.offers.length), 'the next model turn receives the visible offers');
+    const visibleTools = toolNames(state.modelRequests[0]);
+    assert.ok(visibleTools.includes('compare_travel_hotels'));
+    assert.equal(visibleTools.includes('search_travel_flights'), false, 'a hotel shuttle question must not expose the flight tool');
+    assert.equal(visibleTools.includes('search_travel_activities'), false);
+  }
+}
+
+// Journey 2: read-only price request, channel-only follow-up, then refresh.
+// The follow-up reuses the two-minute chat cache; an explicit refresh bypasses
+// only the targeted FlyBest entry.
+{
+  const userId = 'user-r9-flybest';
+  const state = round9State({ userId, profiles: [rosewoodProfile(userId)] });
+  const flyCalls = () => flybestMcp.calls.filter(call => call.name === 'sabre_hotel_rates_coded').length;
+  const trivagoCalls = () => trivagoMcp.calls.filter(call => call.name === 'trivago-accommodation-search').length;
+  const first = await runScenario({
+    state,
+    body: baseBody('广州瑰丽 2027-03-15 到 2027-03-17，两人，只查价不要保存', null),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-17', adults: 2, rooms: 1,
+    } }],
+    finalAnswer: '已查到参考报价。',
+  });
+  assert.equal(first.response.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.data.draft, null, '只查价不要保存 must not produce a draft');
+  assert.equal(toolNames(state.modelRequests[0]).includes('draft_accounting'), false, 'do-not-save turns must not expose accounting writes');
+  assert.equal(state.writes.some(write => write.table === 'order_intake_drafts'), false);
+  const firstFlyCalls = flyCalls();
+  const firstTrivagoCalls = trivagoCalls();
+  assert.ok(firstFlyCalls >= 1, 'the first default comparison queries FlyBest');
+  assert.ok(firstTrivagoCalls >= 1, 'the first default comparison queries Trivago');
+  const firstContext = recentTravelContext(first);
+  assert.ok(firstContext);
+
+  const onlyFlyBest = await runScenario({
+    state,
+    body: baseBody('只查 FlyBest', null, { recent_travel_context: firstContext }),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-17', adults: 2, rooms: 1, channels: ['flybest'],
+    } }],
+    finalAnswer: '只保留 FlyBest 的参考报价。',
+  });
+  assert.equal(onlyFlyBest.response.status, 200, JSON.stringify(onlyFlyBest.body));
+  assert.equal(flyCalls(), firstFlyCalls, 'the identical FlyBest sub-request reuses the short chat cache');
+  assert.equal(trivagoCalls(), firstTrivagoCalls, 'only FlyBest was named');
+  const onlyResult = onlyFlyBest.body.data.travel_results[0];
+  assert.deepEqual(onlyResult.rows.map(row => row.channel_id), ['flybest']);
+  assert.equal(onlyResult.query.requested_channels.includes('flybest'), true);
+  assert.equal(onlyResult.rows[0].cache_hit, true);
+  const onlyContext = recentTravelContext(onlyFlyBest);
+
+  const refreshed = await runScenario({
+    state,
+    body: baseBody('刷新这家', null, { recent_travel_context: onlyContext }),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-17', adults: 2, rooms: 1, channels: ['flybest'], refresh_channels: ['flybest'],
+    } }],
+    finalAnswer: '已按要求刷新 FlyBest 最新价。',
+  });
+  assert.equal(refreshed.response.status, 200, JSON.stringify(refreshed.body));
+  assert.equal(flyCalls(), firstFlyCalls + 1, 'refresh must bypass the targeted FlyBest cache entry');
+  assert.equal(trivagoCalls(), firstTrivagoCalls, 'refresh-only target must not query Trivago');
+  const refreshedResult = refreshed.body.data.travel_results[0];
+  assert.deepEqual(refreshedResult.rows.map(row => row.channel_id), ['flybest']);
+  assert.equal(refreshedResult.rows[0].cache_hit, false);
+  assert.equal(refreshedResult.query.check_in, '2027-03-15');
+  assert.equal(refreshedResult.query.check_out, '2027-03-17');
+  assert.equal(refreshedResult.query.adults_per_room, 2);
+}
+
+// Journey 3: Sheraton (brand evidence only) → Rosewood → Sheraton. Internal
+// turns add Marriott points only for the Sheraton; switching away clears it and
+// switching back may reuse the correct cache entry. A customer rerun never
+// calls Directrate and never receives internal points fields.
+{
+  const userId = 'user-r9-sheraton';
+  const state = round9State({ userId });
+  const awardCalls = () => directrateMcp.calls.filter(call => call.name === 'award').length;
+  const hotelsCalls = () => directrateMcp.calls.filter(call => call.name === 'hotels').length;
+  const awardBefore = awardCalls();
+  const hotelsBefore = hotelsCalls();
+  const sheraton = await runScenario({
+    state,
+    body: baseBody('广州粤海喜来登住一晚', null),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: '广州粤海喜来登酒店', hotel_name_en: 'Sheraton Guangzhou Hotel', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', adults: 2, rooms: 1,
+    } }],
+    finalAnswer: '已按 1 晚查询，内部可用积分房。',
+  });
+  assert.equal(sheraton.response.status, 200, JSON.stringify(sheraton.body));
+  const sheratonResult = sheraton.body.data.travel_results[0];
+  assert.equal(sheratonResult.query.directrate_chain, 'marriott', 'brand evidence fills the missing group internally');
+  assert.equal(sheratonResult.query.check_out, '2027-03-16');
+  assert.ok(sheratonResult.planning.selected.some(item => item.channel_id === 'directrate'));
+  const sheratonPoints = sheratonResult.rows.find(row => row.channel_id === 'directrate');
+  assert.ok(sheratonPoints, 'Sheraton must return an internal points row');
+  assert.equal(sheratonPoints.offers[0].points_per_night, 56000);
+  assert.ok(awardCalls() > awardBefore, 'Directrate award is queried once for the first Sheraton request');
+  assert.ok(hotelsCalls() > hotelsBefore, 'Directrate code resolution runs through its hotels tool');
+  const awardAfterSheraton = awardCalls();
+  const sheratonContext = recentTravelContext(sheraton);
+
+  const rosewood = await runScenario({
+    state,
+    body: baseBody('同一天换广州瑰丽', null, { recent_travel_context: sheratonContext }),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', adults: 2, rooms: 1,
+    } }],
+    finalAnswer: '已切换到广州瑰丽。',
+  });
+  assert.equal(rosewood.response.status, 200, JSON.stringify(rosewood.body));
+  const rosewoodResult = rosewood.body.data.travel_results[0];
+  assert.equal(rosewoodResult.query.hotel_name, 'Rosewood Guangzhou');
+  assert.equal(rosewoodResult.query.directrate_chain, undefined, 'the old Sheraton group must not leak into Rosewood');
+  assert.equal(rosewoodResult.planning.selected.some(item => item.channel_id === 'directrate'), false);
+  assert.equal(rosewoodResult.rows.some(row => row.channel_id === 'directrate'), false);
+  const awardAfterRosewood = awardCalls();
+  assert.equal(awardAfterRosewood, awardAfterSheraton, 'Rosewood must not call Directrate award');
+  const rosewoodContext = recentTravelContext(rosewood);
+
+  const back = await runScenario({
+    state,
+    body: baseBody('再换回喜来登', null, { recent_travel_context: rosewoodContext }),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: '广州粤海喜来登酒店', hotel_name_en: 'Sheraton Guangzhou Hotel', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', adults: 2, rooms: 1,
+    } }],
+    finalAnswer: '已换回喜来登。',
+  });
+  assert.equal(back.response.status, 200, JSON.stringify(back.body));
+  const backResult = back.body.data.travel_results[0];
+  assert.equal(backResult.query.hotel_name, '广州粤海喜来登酒店');
+  assert.equal(backResult.planning.selected.some(item => item.channel_id === 'directrate'), true);
+  assert.equal(backResult.rows.find(row => row.channel_id === 'directrate')?.offers[0].points_per_night, 56000);
+  if (awardCalls() === awardAfterRosewood) {
+    assert.equal(backResult.rows.find(row => row.channel_id === 'directrate')?.cache_hit, true, 'a reused Sheraton points row must be an explicit cache hit');
+  }
+
+  const customerId = 'user-r9-sheraton-customer';
+  const customerState = round9State({ userId: customerId, customer: true });
+  const customerAwardBefore = awardCalls();
+  const customerHotelsBefore = hotelsCalls();
+  const customer = await runScenario({
+    state: customerState,
+    body: baseBody('广州粤海喜来登住一晚', null),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Sheraton Guangzhou Hotel', hotel_name_en: 'Sheraton Guangzhou Hotel', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', adults: 2, rooms: 1,
+      directrate_chain: 'marriott', directrate_hotel_code: 'GZ-SH',
+    } }],
+    finalAnswer: '已返回当前可见的对客参考报价。',
+  });
+  assert.equal(customer.response.status, 200, JSON.stringify(customer.body));
+  assert.equal(awardCalls(), customerAwardBefore, 'customer rerun must never call Directrate award');
+  assert.equal(hotelsCalls(), customerHotelsBefore, 'customer rerun must never call Directrate code resolution');
+  assert.equal(customer.body.data.travel_results[0].customer_pricing, true);
+  assert.equal(customer.body.data.travel_results[0].rows.some(row => row.channel_id === 'directrate'), false);
+  assert.equal(customer.body.data.travel_results[0].rows.some(row => row.offers.some(offer => offer.price_kind === 'points')), false);
+  assert.equal(JSON.stringify(customer.body.data).includes('directrate'), false);
+  assert.equal(JSON.stringify(customerState.modelRequests).includes('directrate'), false);
+}
+
+// Journey 4: one cash channel times out while FlyBest succeeds. Retrying only
+// the failed channel does not repeat the successful FlyBest request.
+{
+  const userId = 'user-r9-timeout';
+  const state = round9State({ userId, profiles: [rosewoodProfile(userId)] });
+  const flyCalls = () => flybestMcp.calls.filter(call => call.name === 'sabre_hotel_rates_coded').length;
+  const trivagoCalls = () => trivagoMcp.calls.filter(call => call.name === 'trivago-accommodation-search').length;
+  const flyBefore = flyCalls();
+  const trivagoBefore = trivagoCalls();
+  trivagoTransientFailures = 1;
+  const first = await runScenario({
+    state,
+    body: baseBody('广州瑰丽 2027-03-15 住一晚，两成人', null),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1, channels: ['trivago', 'flybest'],
+    } }],
+    finalAnswer: 'Trivago 暂时失败，FlyBest 报价仍然保留。',
+  });
+  assert.equal(first.response.status, 200, JSON.stringify(first.body));
+  const firstRows = first.body.data.travel_results[0].rows;
+  const failed = firstRows.find(row => row.channel_id === 'trivago');
+  const surviving = firstRows.find(row => row.channel_id === 'flybest');
+  assert.ok(failed, 'the failed channel keeps a visible row');
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.offers.length, 0);
+  assert.ok(surviving?.offers.length, 'the other cash/perks channel result survives');
+  assert.equal(flyCalls(), flyBefore + 1, 'FlyBest is queried once in the first parallel pass');
+  assert.equal(trivagoCalls(), trivagoBefore + 1, 'the timed-out Trivago attempt is counted');
+  const failedContext = recentTravelContext(first);
+
+  const retry = await runScenario({
+    state,
+    body: baseBody('重试 Trivago', null, { recent_travel_context: failedContext }),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1,
+      channels: ['trivago'], refresh_channels: ['trivago'],
+    } }],
+    finalAnswer: '只重试 Trivago，其他渠道没有重复查询。',
+  });
+  assert.equal(retry.response.status, 200, JSON.stringify(retry.body));
+  const retryRows = retry.body.data.travel_results[0].rows;
+  assert.deepEqual(retryRows.map(row => row.channel_id), ['trivago']);
+  assert.equal(retryRows[0].status, 'ok');
+  assert.ok(retryRows[0].offers.length, 'the retry returns a real refreshed row');
+  assert.equal(retryRows[0].cache_hit, false);
+  assert.equal(trivagoCalls(), trivagoBefore + 2, 'the retry hits Trivago once more');
+  assert.equal(flyCalls(), flyBefore + 1, 'the already successful FlyBest is not queried again');
 }
 
 assert.equal(cases.length, 6);

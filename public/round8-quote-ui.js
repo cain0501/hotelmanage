@@ -90,6 +90,8 @@
     messageRegistry: new Map(),
     messageState: new Map(),
     live: new Map(),
+    refreshVersions: new Map(),
+    refreshBusy: new Set(),
     lastQuoteTrigger: null,
     lastImageTrigger: null,
     imageDialog: null,
@@ -977,10 +979,12 @@
       }
       if (view.priceBasisLabel && isPoints) internalBody += rateKv('价格口径', esc(view.priceBasisLabel));
       if (isPoints) internalBody += '<div class="r8-rate-detail-text">积分房仅内部参考；不进入客户报价，也不参与现金最低价。</div>';
+      if (view.rowStale) internalBody += `<div class="r8-rate-detail-text">本次刷新未成功，保留上次成功结果；取价时间 ${esc(M.formatDateTime(view.rowRetrievedAt) || '待核')}。${esc(view.rowStaleNotice || '')}</div>`;
       if (!internalBody) internalBody = '<div class="r8-rate-detail-text">内部参考，不进入客户报价。</div>';
       internalBlock = `<div class="r8-rate-detail-block r8-rate-internal">
         <div class="r8-rate-detail-label">内部口径</div>
         ${internalBody}
+        ${view.channelId ? `<button type="button" class="r8-text-button r8-rate-refresh" data-r8-retry-channel="${esc(view.channelId)}" data-r8-retry-label="${esc(view.channelLabel)}" data-r8-focus="retry-channel:${esc(view.channelId)}">${icon('clock', 'r8-icon r8-inline-icon')}刷新此渠道</button>` : ''}
         <div class="r8-rate-private-line">内部信息，不进入客户报价。</div>
       </div>`;
     }
@@ -1040,7 +1044,7 @@
       ? `<tr class="r8-rate-detail-row" data-r8-rate-detail-row="${esc(view.id)}"><td class="r8-rate-detail-cell" colspan="${customer ? 6 : 7}">${renderRateDetail(group, item, { customer, strictIds, query })}</td></tr>`
       : '';
     return `<tr class="r8-rate-row${isSelected ? ' is-selected' : ''}${open ? ' is-open' : ''}${points ? ' is-points' : ''}${strictIds.has(view.id) ? ' is-strict-lowest' : ''}" data-r8-rate-row data-r8-offer-id="${esc(view.id)}" data-r8-row-id="${esc(view.rowId)}">
-        <td class="r8-rate-channel">${esc(view.channelLabel)}</td>
+        <td class="r8-rate-channel">${esc(view.channelLabel)}${view.rowStale ? `<span class="r8-rate-stale" title="${esc(view.rowStaleNotice || '本次刷新失败，保留上次成功结果')}">旧价 · ${esc(M.formatDateTime(view.rowRetrievedAt) || '时间待核')}</span>` : ''}</td>
         <td class="r8-rate-room">
           <span class="r8-rate-room-name">${esc(view.roomName)}</span>
           ${plan ? `<span class="r8-rate-plan">${esc(plan)}</span>` : ''}
@@ -1083,6 +1087,7 @@
           <span class="r8-rate-block-name">${esc(group.channelLabel)}</span>
           ${group.isPoints ? '<span class="r8-badge r8-badge-soft">积分</span>' : ''}
           <span class="r8-rate-block-count">${group.rooms.length} 个房型 · ${group.allItems.length} 个方案</span>
+          ${!customer && group.channelId ? `<button type="button" class="r8-text-button r8-rate-refresh" data-r8-retry-channel="${esc(group.channelId)}" data-r8-retry-label="${esc(group.channelLabel)}" data-r8-focus="retry-channel:${esc(group.channelId)}">刷新此渠道</button>` : ''}
         </div>
         <table class="r8-rate-table">
           <caption>${esc(group.channelLabel)} 房型与价格参考</caption>
@@ -1342,7 +1347,7 @@
   }
   function cleanQueryPayload(query) {
     const output = {};
-    const stringFields = ['hotel_name', 'city', 'country', 'check_in', 'check_out', 'currency', 'room_keyword', 'directrate_chain', 'directrate_hotel_code'];
+    const stringFields = ['hotel_name', 'hotel_name_en', 'city', 'country', 'check_in', 'check_out', 'currency', 'room_keyword', 'directrate_chain', 'directrate_hotel_code'];
     for (const field of stringFields) {
       const value = String(query?.[field] ?? '').trim();
       if (value) output[field] = value;
@@ -1354,6 +1359,7 @@
     if (Array.isArray(query?.child_ages) && query.child_ages.length) output.child_ages = query.child_ages.map(Number).filter(Number.isFinite);
     else if (Number(query?.children) > 0) output.child_ages = [];
     if (Array.isArray(query?.channels) && query.channels.length) output.channels = query.channels.map(item => String(item)).filter(Boolean);
+    if (Array.isArray(query?.exclude_channels) && query.exclude_channels.length) output.exclude_channels = query.exclude_channels.map(item => String(item)).filter(Boolean);
     return output;
   }
   function fieldValue(id) { return byId(id)?.value?.trim?.() || ''; }
@@ -1773,6 +1779,214 @@
     hideNewQuoteNotice();
   }
 
+  function mergeChannelRefreshResult(original, refreshed, channelId, label, failureMessage = '') {
+    if (typeof M.mergeChannelRefreshResult === 'function') {
+      return M.mergeChannelRefreshResult(original, refreshed, channelId, label, failureMessage);
+    }
+    const copy = JSON.parse(JSON.stringify(original));
+    const incoming = (Array.isArray(refreshed?.rows) ? refreshed.rows : []).find(row => String(row?.channel_id || '') === String(channelId));
+    const oldIndex = (copy.rows || []).findIndex(row => String(row?.channel_id || '') === String(channelId));
+    const oldRow = oldIndex >= 0 ? copy.rows[oldIndex] : null;
+    const success = Boolean(incoming && incoming.status === 'ok' && Array.isArray(incoming.offers) && incoming.offers.length);
+    let outcome = 'failed';
+    let reason = String(failureMessage || incoming?.message || '该渠道本次未返回有效报价').slice(0, 240);
+    if (success) {
+      const row = JSON.parse(JSON.stringify(incoming));
+      delete row.stale;
+      delete row.stale_notice;
+      if (oldIndex >= 0) copy.rows[oldIndex] = row;
+      else copy.rows.push(row);
+      outcome = 'updated';
+    } else if (oldRow && Array.isArray(oldRow.offers) && oldRow.offers.length) {
+      oldRow.stale = true;
+      oldRow.stale_notice = `本次刷新失败：${reason}；保留上次成功结果。`;
+      outcome = 'stale';
+    } else if (incoming) {
+      const row = JSON.parse(JSON.stringify(incoming));
+      delete row.stale;
+      delete row.stale_notice;
+      if (oldIndex >= 0) copy.rows[oldIndex] = row;
+      else copy.rows.push(row);
+    } else if (oldRow) {
+      oldRow.status = 'error';
+      oldRow.message = reason;
+      oldRow.offers = [];
+    }
+    // A single-channel refresh cannot prove cross-channel lowest prices any
+    // more. Clear stale groups rather than showing an old "lowest" badge.
+    copy.comparable_groups = [];
+    copy.reference_groups = [];
+    const offerIds = new Set((copy.rows || []).flatMap(row => (Array.isArray(row?.offers) ? row.offers : []).map(offer => String(offer?.offer_id || ''))).filter(Boolean));
+    if (Array.isArray(copy.customer_quotes)) {
+      copy.customer_quotes = copy.customer_quotes.filter(quote => !quote?.offer_id || offerIds.has(String(quote.offer_id)));
+    }
+    const times = (copy.rows || []).map(row => String(row?.retrieved_at || '')).filter(Boolean).sort();
+    if (times.length) copy.retrieved_at = times[times.length - 1];
+    copy.notes = Array.isArray(copy.notes) ? copy.notes.slice() : [];
+    const note = success
+      ? `单渠道刷新：仅重新查询「${label}」，其余渠道保留上次结果；跨渠道最低价分组已重置。`
+      : outcome === 'stale'
+        ? `单渠道刷新失败：保留「${label}」上次成功结果并标记为旧价；其它渠道未改动。`
+        : `单渠道刷新失败：${label} 未返回有效报价；其它渠道结果保留。`;
+    if (!copy.notes.includes(note)) copy.notes.push(note);
+    if (copy.planning && success) copy.planning.cache = { hits: [], misses: [channelId] };
+    return { result: copy, outcome, reason };
+  }
+
+  async function finishChannelRefresh(live, refreshed, failureMessage = '') {
+    if (!live || live.finished) return;
+    live.finished = true;
+    const target = live.refreshTarget;
+    if (!target || ui.refreshVersions.get(target.scope) !== target.version) return;
+    if (!sessionValid(target.userId, target.epoch) || currentConversationValue() !== target.conversationId) return;
+    if (typeof assistantMessages === 'undefined' || typeof updateAssistantTravelMessage !== 'function') return;
+    const local = assistantMessages.find(message => message.id === target.messageId);
+    if (!local) return;
+    const merged = mergeChannelRefreshResult(target.originalResult, refreshed, target.channelId, target.label, failureMessage);
+    const previous = local.metadata && typeof local.metadata === 'object' ? local.metadata : {};
+    const results = Array.isArray(previous.travel_results) ? previous.travel_results.slice() : [];
+    const targetIdentity = M.hotelIdentity(target.originalResult);
+    const targetQuery = JSON.stringify(target.originalResult.query || {});
+    let replaced = false;
+    for (let index = 0; index < results.length; index += 1) {
+      const item = results[index];
+      if (!M.isRound8Result(item)) continue;
+      if (M.hotelIdentity(item) === targetIdentity && JSON.stringify(item.query || {}) === targetQuery) {
+        results[index] = merged.result;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      if (results.length === 1) results[0] = merged.result;
+      else results.push(merged.result);
+    }
+    const metadata = {
+      ...previous,
+      travel_results: results,
+      ...(previous.direct_travel_quote === true ? { direct_travel_quote: true } : {}),
+      round8_query: {
+        ...(previous.round8_query && typeof previous.round8_query === 'object' ? previous.round8_query : {}),
+        refreshed_at: new Date().toISOString(),
+        refreshed_channel: target.channelId,
+      },
+    };
+    const updated = await updateAssistantTravelMessage(target.messageId, metadata, target.conversationId, target.userId, target.epoch);
+    if (!updated) {
+      if (sessionValid(target.userId, target.epoch) && currentConversationValue() === target.conversationId) {
+        setAppStatus('会话已切换，刷新结果未应用。', 'error');
+      }
+      return;
+    }
+    setAppStatus(
+      merged.outcome === 'updated'
+        ? `已只刷新「${target.label}」，其余渠道保留原结果。`
+        : `刷新「${target.label}」未成功，已保留旧结果并标记取价时间。`,
+      merged.outcome === 'updated' ? 'success' : 'error',
+    );
+  }
+
+  async function startChannelRefresh(entry, channelId, label) {
+    const target = entry?.result;
+    const scope = entry?.scope || '';
+    const messageId = entry?.context?.messageId || '';
+    if (!entry || !target || !scope || !channelId) return;
+    if (ui.refreshBusy.has(scope)) {
+      setAppStatus('当前渠道正在刷新，请稍候。');
+      return;
+    }
+    const user = currentUserValue();
+    const conversationId = currentConversationValue();
+    const epoch = typeof sessionEpoch !== 'undefined' ? sessionEpoch : 0;
+    if (!messageId || typeof updateAssistantTravelMessage !== 'function') {
+      setAppStatus('这条历史报价缺少可更新的消息定位，请重新查询。', 'error');
+      return;
+    }
+    if (!user || !conversationId || !sessionValid(user.id, epoch) || !feature('travel.raw_price')) return;
+    const version = (ui.refreshVersions.get(scope) || 0) + 1;
+    ui.refreshVersions.set(scope, version);
+    ui.refreshBusy.add(scope);
+    const board = findBoard(scope);
+    board?.classList.add('is-refreshing');
+    board?.setAttribute('aria-busy', 'true');
+    const requestId = globalThis.crypto?.randomUUID?.() || `r8-refresh-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const query = cleanQueryPayload(M.queryFromResult(target, { channels: [channelId] }));
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeoutMs = Number(window.__round8QuoteTimeoutMs || 30000);
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      try { controller.abort(); } catch {}
+    }, timeoutMs);
+    const live = {
+      requestId, conversationId, userId: user.id, epoch, controller, finished: false,
+      refreshTarget: { scope, channelId, label, messageId, originalResult: target, version, conversationId, userId: user.id, epoch },
+    };
+    try {
+      let token = '';
+      try {
+        const sessionResult = await supabaseClient.auth.getSession();
+        token = sessionResult?.data?.session?.access_token || '';
+      } catch {}
+      if (!sessionValid(user.id, epoch) || currentConversationValue() !== conversationId) return;
+      let response;
+      try {
+        response = await fetch(`${SUPABASE_URL}/functions/v1/ai-accounting`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+          body: JSON.stringify({ mode: 'travel_quote', request_id: requestId, conversation_id: conversationId, query, refresh_channels: [channelId] }),
+          signal: controller.signal,
+        });
+      } catch {
+        if (timedOut) await finishChannelRefresh(live, null, '刷新超时');
+        else await finishChannelRefresh(live, null, '刷新连接中断');
+        return;
+      }
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok || !contentType.toLowerCase().includes('text/event-stream')) {
+        const payload = await response.json().catch(() => ({}));
+        await finishChannelRefresh(live, null, String(payload?.error || `刷新失败（HTTP ${response.status}）`));
+        return;
+      }
+      const run = S.createTravelQuoteRun({
+        requestId, conversationId, customerPricing: false,
+        canReadInternal: () => feature('travel.raw_price') && sessionValid(user.id, epoch) && currentConversationValue() === conversationId,
+      });
+      try {
+        await S.decodeSseResponse(response, event => {
+          if (!sessionValid(user.id, epoch) || currentConversationValue() !== conversationId) {
+            try { controller.abort(); } catch {}
+            return;
+          }
+          const accepted = run.acceptEvent(event);
+          if (!accepted.accepted && (accepted.reason === 'permission_changed' || accepted.reason === 'audience_mismatch')) {
+            try { controller.abort(); } catch {}
+          }
+        }, { signal: controller.signal, onParseError: () => {} });
+      } catch {
+        await finishChannelRefresh(live, null, timedOut ? '刷新超时' : '刷新连接中断，结果不完整');
+        return;
+      }
+      if (run.hasFinal()) {
+        const view = run.getView();
+        if (!view?.result || !view.result.rows?.some(row => String(row?.channel_id || '') === String(channelId))) {
+          await finishChannelRefresh(live, null, '刷新未返回目标渠道结果');
+          return;
+        }
+        await finishChannelRefresh(live, view.result);
+      } else {
+        const view = run.getView();
+        await finishChannelRefresh(live, null, timedOut ? '刷新超时' : (view?.error || '刷新连接中断，结果不完整'));
+      }
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      ui.refreshBusy.delete(scope);
+      const current = findBoard(scope);
+      current?.classList.remove('is-refreshing');
+      current?.removeAttribute('aria-busy');
+    }
+  }
+
   async function startDirectQuote(input = {}) {
     const query = cleanQueryPayload(input.query || {});
     const user = currentUserValue();
@@ -1819,7 +2033,13 @@
     // start order, and so a slower A response can never replace B's card.
     updateLiveArticle(live, run.getView());
     try {
-      const body = { mode: 'travel_quote', request_id: requestId, conversation_id: conversationId, query };
+      const refreshChannels = Array.isArray(input.refreshChannels) && input.refreshChannels.length
+        ? input.refreshChannels.map(item => String(item || '')).filter(Boolean)
+        : input.source === 'refresh' ? ['all'] : [];
+      const body = {
+        mode: 'travel_quote', request_id: requestId, conversation_id: conversationId, query,
+        ...(refreshChannels.length ? { refresh_channels: refreshChannels } : {}),
+      };
       let response;
       try {
         response = await fetch(`${SUPABASE_URL}/functions/v1/ai-accounting`, {
@@ -2025,12 +2245,20 @@
     const conversationId = currentConversationValue();
     if (!user || !conversationId) return;
     if (!feature('travel.raw_price')) return;
+    if (entry.live || entry.liveView?.phase === 'querying') { setAppStatus('当前查询仍在进行中，请稍候。'); return; }
     if (!window.confirm(`将只重新查询「${label}」这一家渠道的当前酒店报价。供应商查询可能产生费用，是否继续？`)) return;
+    const messageId = entry.context?.messageId || '';
+    if (messageId && typeof updateAssistantTravelMessage === 'function') {
+      startChannelRefresh(entry, channelId, label).catch(error => {
+        setAppStatus(error?.message || '单渠道刷新失败。', 'error');
+      });
+      return;
+    }
     const query = M.queryFromResult(entry.result, { channels: [channelId] });
     startDirectQuote({
       query, userText: `请重新查询 ${M.hotelName(entry.result)} 在「${label}」的酒店报价。`,
       conversationId, userId: user.id, epoch: typeof sessionEpoch !== 'undefined' ? sessionEpoch : 0,
-      source: 'retry-channel', allowFallback: false,
+      source: 'retry-channel', allowFallback: false, refreshChannels: [channelId],
     }).catch(() => {});
   }
   function openRequery(board, trigger) {
@@ -2040,9 +2268,15 @@
     if (entry.live && entry.liveView?.phase === 'querying') { setAppStatus('当前查询仍在进行中，请稍候。'); return; }
     const prefill = M.queryFromResult(entry.result);
     const requested = Array.isArray(entry.result.query?.requested_channels) ? entry.result.query.requested_channels.filter(Boolean) : [];
+    const extra = {};
+    if (requested.length) extra.channels = requested;
+    if (prefill.hotel_name_en) extra.hotel_name_en = prefill.hotel_name_en;
+    if (prefill.directrate_chain) extra.directrate_chain = prefill.directrate_chain;
+    if (prefill.directrate_hotel_code) extra.directrate_hotel_code = prefill.directrate_hotel_code;
+    if (Array.isArray(prefill.exclude_channels) && prefill.exclude_channels.length) extra.exclude_channels = prefill.exclude_channels;
     openQuoteForm({
       prefill, source: 'refresh', trigger,
-      extraQuery: requested.length ? { channels: requested } : null,
+      extraQuery: Object.keys(extra).length ? extra : null,
     });
   }
 

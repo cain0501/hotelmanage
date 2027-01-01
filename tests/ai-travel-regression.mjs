@@ -74,7 +74,7 @@ assert.match(source, /直接引用，不要自行加价、减价、换算或反�
 assert.match(source, /name: 'compare_travel_hotels'/, 'multi-source hotel comparison tool must be present');
 assert.match(source, /name: 'search_travel_flights'/, 'read-only flight search tool must be present');
 assert.match(source, /name: 'search_travel_activities'/, 'read-only activity search tool must be present');
-assert.match(source, /runTravelHotelComparison\(buildHotelComparisonRequest\(args\)/, 'the AI handler must call the unified hotel comparison service');
+assert.match(source, /runTravelHotelComparison\(buildHotelComparisonRequest\(args, \{ defaultOneNight: true \}\)/, 'the AI handler must call the unified hotel comparison service and apply the documented one-night reference default');
 assert.match(source, /loadTravelComparisonRuntime\(adminClient, undefined, \{ userId \}\)/, 'runtime channel preferences must be loaded through the service-role client');
 assert.match(source, /recordTravelChannelObservations\(executionContext\.adminClient, observations\)/, 'actual query telemetry must be written by the server');
 assert.match(source, /customerTravelView \? travelComparisonCustomerBaseRules : travelComparisonBaseRules/, 'customer prompts must not receive internal price-basis, commission or points-valuation rules');

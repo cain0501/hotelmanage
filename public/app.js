@@ -517,7 +517,42 @@ function assistantModelContext(){
   // conversation summary from memorising internal prices across a downgrade.
   const visibleHistory=assistantMessages.filter(message=>!assistantMessageHiddenFromTravelPricing(message)&&!assistantMessageMetadata(message).travel_results);
   const hidLegacyTravel=visibleHistory.length!==assistantMessages.length;
-  return {context_state:assistantContext,business_context:currentBusinessContext(),conversation_summary:hidLegacyTravel?'':conversation?.summary||'',message_count:visibleHistory.length,history:visibleHistory.slice(-8).map(message=>({role:message.role,content:message.content}))};
+  const recentTravel=assistantRecentTravelContext(currentUser?.id,assistantConversationId);
+  return {context_state:assistantContext,business_context:currentBusinessContext(),conversation_summary:hidLegacyTravel?'':conversation?.summary||'',message_count:visibleHistory.length,history:visibleHistory.slice(-8).map(message=>({role:message.role,content:message.content})),...(recentTravel?{recent_travel_context:recentTravel}:{})};
+}
+const assistantTravelContextCache=new Map();
+function assistantTravelContextFromResults(results){
+  if(!Array.isArray(results)||!results.length)return null;
+  const latest=[...results].reverse().find(result=>result&&result.kind==='hotel_channel_comparison');
+  if(!latest)return null;
+  const builder=globalThis.Round8QuoteModel?.buildRecentTravelContext;
+  if(typeof builder!=='function')return null;
+  try{return builder(latest);}catch{return null;}
+}
+function rememberAssistantTravelContext(userId,conversationId,metadata){
+  if(!userId||!conversationId||!metadata||!Array.isArray(metadata.travel_results)||!metadata.travel_results.length)return;
+  const context=assistantTravelContextFromResults(metadata.travel_results);
+  if(!context)return;
+  context.conversation_id=conversationId;
+  assistantTravelContextCache.set(assistantCacheKey(userId,conversationId),context);
+}
+function assistantRecentTravelContext(userId,conversationId){
+  if(!userId||!conversationId)return null;
+  const key=assistantCacheKey(userId,conversationId);
+  let context=assistantTravelContextCache.get(key)||null;
+  if(!context){
+    for(const message of [...assistantMessages].reverse()){
+      const metadata=assistantMessageMetadata(message);
+      if(!Array.isArray(metadata.travel_results)||!metadata.travel_results.length)continue;
+      context=assistantTravelContextFromResults(metadata.travel_results);
+      if(context){context={...context,conversation_id:conversationId};assistantTravelContextCache.set(key,context);break;}
+    }
+  }
+  // A downgraded account must not send an internal snapshot to the model. The
+  // server also rejects/rewrites this, but dropping it client-side prevents any
+  // internal price from leaving the browser under a customer view.
+  if(context&&context.audience==='internal'&&!feature('travel.raw_price'))return null;
+  return context;
 }
 function renderKnowledgeList(){
   const panel=byId('knowledgeList');if(!panel)return;
@@ -1143,6 +1178,7 @@ function clearSessionScopedState(){
   assistantBusinessContextEnabled=true;
   assistantActiveProcess=null;
   assistantConversationCache.clear();
+  assistantTravelContextCache.clear();
   assistantComposerDrafts.clear();
   assistantConversationDataVersions.clear();
   assistantConversationClearVersions.clear();
@@ -3476,6 +3512,7 @@ async function clearAssistantConversation(){
   assistantProcessRuns.delete(key);
   assistantProcessCache.delete(key);
   assistantRetryRequests.delete(key);
+  assistantTravelContextCache.delete(key);
   let results;
   try{
     results=await Promise.all([
@@ -3527,12 +3564,28 @@ async function saveAssistantFeedback(messageId,rating,correction=''){
   local.metadata=metadata;
   renderAssistantConversation();
 }
+async function updateAssistantTravelMessage(messageId,metadata,conversationId=assistantConversationId,userId=currentUser?.id,epoch=sessionEpoch){
+  if(!messageId||!conversationId||!userId||!isSessionCurrent(userId,epoch)||assistantConversationId!==conversationId)return false;
+  const local=assistantMessages.find(message=>message.id===messageId);
+  if(!local)return false;
+  local.metadata=metadata;
+  const key=assistantCacheKey(userId,conversationId);
+  const cached=assistantConversationCache.get(key);
+  if(cached)assistantConversationCache.set(key,{...cached,messages:[...assistantMessages],updatedAt:Date.now()});
+  rememberAssistantTravelContext(userId,conversationId,metadata);
+  renderAssistantConversation();
+  if(!assistantWorkspaceAvailable||!supabaseClient||!isSessionCurrent(userId,sessionEpoch))return true;
+  const {error}=await supabaseClient.from('assistant_messages').update({metadata}).eq('id',messageId).eq('user_id',userId).select('id').maybeSingle();
+  if(error)console.warn('AI travel result update failed',error.message);
+  return true;
+}
 async function saveAssistantMessage(role,content,metadata={},conversationId=assistantConversationId,userId=currentUser?.id,guardClearVersion=null){
   if(!content||!conversationId||!userId)return null;
   const key=assistantCacheKey(userId,conversationId);
   if(guardClearVersion!==null&&currentAssistantClearVersion(key)!==guardClearVersion)return null;
   const messageId=globalThis.crypto?.randomUUID?.()||'';
   const record={...(messageId?{id:messageId}:{}),role,content:String(content),metadata,created_at:new Date().toISOString()};
+  rememberAssistantTravelContext(userId,conversationId,metadata);
   const isActive=conversationId===assistantConversationId&&userId===currentUser?.id;
   if(isActive){
     assistantMessages=[...assistantMessages.slice(-99),record];

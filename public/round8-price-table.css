@@ -338,6 +338,21 @@
   background: #FBF0E6;
   color: #8E4E3A;
 }
+.r8-rate-stale {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border: 1px solid #EBD5C4;
+  border-radius: 999px;
+  background: #FBF0E6;
+  color: #8E4E3A;
+  font-size: 9px;
+  line-height: 1.4;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.r8-rate-refresh { margin-top: 6px; }
 .r8-rate-detail-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));

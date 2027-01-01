@@ -165,6 +165,7 @@
       : [];
     return {
       hotel_name: text(result?.hotel_name) || text(query.hotel_name) || '酒店待确认',
+      hotel_name_en: text(query.hotel_name_en),
       city: text(query.city), country: text(query.country),
       check_in: checkIn, check_out: checkOut,
       nights: Math.max(1, Number(query.nights) || computed || 1),
@@ -174,6 +175,10 @@
       room_keyword: text(query.room_keyword),
       channels_mode: text(query.channels_mode),
       requested_channels: Array.isArray(query.requested_channels) ? query.requested_channels.slice() : [],
+      exclude_channels: Array.isArray(query.excluded_channels) ? query.excluded_channels.slice()
+        : Array.isArray(query.exclude_channels) ? query.exclude_channels.slice() : [],
+      directrate_chain: text(query.directrate_chain),
+      directrate_hotel_code: text(query.directrate_hotel_code),
     };
   }
   function hotelName(result) {
@@ -226,9 +231,15 @@
       adults: query.adults_per_room, rooms: query.rooms, children: query.children,
       child_ages: query.child_ages, currency: query.currency || 'CNY',
     };
+    if (query.hotel_name_en) payload.hotel_name_en = query.hotel_name_en;
     if (query.city) payload.city = query.city;
     if (query.country) payload.country = query.country;
     if (query.room_keyword) payload.room_keyword = query.room_keyword;
+    if (query.exclude_channels.length) payload.exclude_channels = query.exclude_channels.slice();
+    if (result?.customer_pricing !== true) {
+      if (query.directrate_chain) payload.directrate_chain = query.directrate_chain;
+      if (query.directrate_hotel_code) payload.directrate_hotel_code = query.directrate_hotel_code;
+    }
     return { ...payload, ...(override || {}) };
   }
 
@@ -335,6 +346,8 @@
       rowStatus: text(row?.status || 'ok'),
       rowMessage: text(row?.message),
       rowRetrievedAt: text(row?.retrieved_at),
+      rowStale: row?.stale === true,
+      rowStaleNotice: text(row?.stale_notice),
       latencyMs: internal ? number(row?.latency_ms) : null,
       priceKind: text(offer?.price_kind || 'cash'),
       isPoints, isReferenceText: offer?.price_kind === 'reference_text',
@@ -568,6 +581,182 @@
     return `同条件参考比较：${label || '该渠道'} 全程 ${formatMoney(lowestPrice, group.currency || lowest?.currency)}${extras.length ? `（${extras.join('、')}）` : ''}；仅作参考，不是严格最低价。`;
   }
 
+  /**
+   * Compact, audience-safe snapshot of the latest visible comparison for the
+   * conversation model. The server rebuilds the same allow-list; this copy
+   * keeps the chat request small and never includes booking links, images or
+   * internal customer_quotes. `display_order` follows the price table's
+   * channel -> room -> offer order.
+   */
+  function buildRecentTravelContext(input) {
+    if (!isRound8Result(input)) return null;
+    const customer = input.customer_pricing === true;
+    const rawQuery = input.query && typeof input.query === 'object' ? input.query : {};
+    const query = {};
+    for (const field of ['hotel_name', 'hotel_name_en', 'city', 'country', 'check_in', 'check_out', 'currency', 'room_keyword']) {
+      const value = text(rawQuery[field]);
+      if (value) query[field] = value;
+    }
+    for (const field of ['nights', 'rooms', 'adults_per_room', 'children']) {
+      const value = number(rawQuery[field]);
+      if (value !== null) query[field] = value;
+    }
+    if (Array.isArray(rawQuery.child_ages)) query.child_ages = rawQuery.child_ages.map(Number).filter(Number.isFinite);
+    if (Array.isArray(rawQuery.excluded_channels)) query.excluded_channels = rawQuery.excluded_channels.map(text).filter(Boolean);
+    if (!customer) {
+      for (const field of ['channels_mode', 'directrate_chain', 'directrate_hotel_code', 'hotel_code']) {
+        const value = text(rawQuery[field]);
+        if (value) query[field] = value;
+      }
+      if (Array.isArray(rawQuery.requested_channels)) query.requested_channels = rawQuery.requested_channels.map(text).filter(Boolean);
+    }
+
+    const offerFields = [
+      'offer_id', 'price_kind', 'currency', 'price_per_night', 'total_price',
+      'price_per_room_per_night', 'price_all_rooms_per_night', 'total_is_estimate', 'tax_included',
+      'room_name', 'meal_plan', 'breakfast_count', 'cancel_policy', 'refundable', 'cancellation_class',
+      'cancel_deadline', 'inventory_status', 'inventory_remaining', 'is_on_request', 'price_note', 'reference_text',
+    ];
+    const internalExtras = [
+      'rate_plan_name', 'bed_type', 'bed_class', 'price_basis', 'is_sandbox', 'commission_known',
+      'commission_estimate_percent', 'commission_pretax_total', 'commission_estimate', 'commission_estimate_currency',
+      'commission_estimate_note', 'commission_amount', 'commission_currency', 'commission_rate_percent',
+      'commission_basis', 'net_total', 'net_known', 'points_per_night', 'points_total', 'cash_copay', 'award_type',
+      'cents_per_point', 'lowest_cash', 'lowest_cash_currency', 'points_value_per_10k', 'points_value_currency',
+      'points_benchmark_per_10k', 'points_benchmark_currency', 'points_advantage', 'points_cash_total',
+      'points_cash_currency', 'points_copay', 'points_fees', 'points_program', 'points_value_basis',
+    ];
+    const fields = customer ? offerFields : [...offerFields, ...internalExtras];
+    const offers = rows => (Array.isArray(rows) ? rows : []).map(offer => {
+      const output = {};
+      for (const field of fields) {
+        const value = offer?.[field];
+        if (value === undefined || value === null) continue;
+        if (field === 'reference_text' || field === 'price_note' || field === 'commission_estimate_note') {
+          const short = text(value).slice(0, 500);
+          if (short) output[field] = short;
+        } else if (Array.isArray(value)) {
+          output[field] = value.map(item => text(item)).filter(Boolean).slice(0, 10);
+        } else if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'string') {
+          output[field] = typeof value === 'string' ? value.slice(0, 240) : value;
+        }
+      }
+      if (Array.isArray(offer?.perks)) output.perks = offer.perks.map(item => text(item)).filter(Boolean).slice(0, 10);
+      return output;
+    });
+    const rows = (Array.isArray(input.rows) ? input.rows : []).slice(0, 16).map(row => ({
+      row_id: text(row?.row_id),
+      ...(!customer && text(row?.channel_id) ? { channel_id: text(row.channel_id) } : {}),
+      channel_label: text(row?.channel_label),
+      status: text(row?.status || 'ok'),
+      message: text(row?.message).slice(0, 400),
+      retrieved_at: text(row?.retrieved_at),
+      ...(!customer && row?.cache_hit === true ? { cache_hit: true } : {}),
+      offers: offers(row?.offers),
+    }));
+
+    const displayOrder = [];
+    let globalIndex = 0;
+    for (const row of Array.isArray(input.rows) ? input.rows : []) {
+      const items = rowOffers(input).filter(item => item.row === row);
+      if (!items.length) continue;
+      const rooms = [];
+      const roomMap = new Map();
+      for (const item of items) {
+        const room = roomGroupKey(item.view);
+        if (!roomMap.has(room)) {
+          const entry = { key: room, items: [] };
+          roomMap.set(room, entry);
+          rooms.push(entry);
+        }
+        roomMap.get(room).items.push(item);
+      }
+      let channelVisibleIndex = 0;
+      rooms.forEach((room, roomIndex) => {
+        const visible = roomIndex < 3;
+        for (const item of room.items) {
+          globalIndex += 1;
+          if (visible) channelVisibleIndex += 1;
+          displayOrder.push({
+            offer_id: item.view.id,
+            channel_label: item.view.channelLabel,
+            room_name: item.view.roomName,
+            ...(!customer ? { bed_type: item.view.bedType } : {}),
+            room_index: roomIndex,
+            visible_without_expand: visible,
+            display_index: globalIndex,
+            ...(visible ? { channel_visible_index: channelVisibleIndex } : {}),
+          });
+        }
+      });
+    }
+
+    const output = {
+      version: 1,
+      audience: customer ? 'customer' : 'internal',
+      retrieved_at: text(input.retrieved_at),
+      query,
+      rows,
+      display_order: displayOrder,
+    };
+    if (Array.isArray(input.rows) && input.rows.length > 16) output.truncated = true;
+    return output;
+  }
+
+  /**
+   * Merge one refreshed channel back into the previously visible result.
+   * Other channels and their timestamps stay untouched. A failed refresh keeps
+   * the old successful row and marks it stale instead of dropping it.
+   */
+  function mergeChannelRefreshResult(original, refreshed, channelId, label, failureMessage = '') {
+    const copy = JSON.parse(JSON.stringify(original));
+    const incoming = (Array.isArray(refreshed?.rows) ? refreshed.rows : []).find(row => String(row?.channel_id || '') === String(channelId));
+    const oldIndex = (copy.rows || []).findIndex(row => String(row?.channel_id || '') === String(channelId));
+    const oldRow = oldIndex >= 0 ? copy.rows[oldIndex] : null;
+    const success = Boolean(incoming && incoming.status === 'ok' && Array.isArray(incoming.offers) && incoming.offers.length);
+    let outcome = 'failed';
+    const reason = String(failureMessage || incoming?.message || '该渠道本次未返回有效报价').slice(0, 240);
+    if (success) {
+      const row = JSON.parse(JSON.stringify(incoming));
+      delete row.stale;
+      delete row.stale_notice;
+      if (oldIndex >= 0) copy.rows[oldIndex] = row;
+      else copy.rows.push(row);
+      outcome = 'updated';
+    } else if (oldRow && Array.isArray(oldRow.offers) && oldRow.offers.length) {
+      oldRow.stale = true;
+      oldRow.stale_notice = `本次刷新失败：${reason}；保留上次成功结果。`;
+      outcome = 'stale';
+    } else if (incoming) {
+      const row = JSON.parse(JSON.stringify(incoming));
+      delete row.stale;
+      delete row.stale_notice;
+      if (oldIndex >= 0) copy.rows[oldIndex] = row;
+      else copy.rows.push(row);
+    } else if (oldRow) {
+      oldRow.status = 'error';
+      oldRow.message = reason;
+      oldRow.offers = [];
+    }
+    copy.comparable_groups = [];
+    copy.reference_groups = [];
+    const offerIds = new Set((copy.rows || []).flatMap(row => (Array.isArray(row?.offers) ? row.offers : []).map(offer => String(offer?.offer_id || ''))).filter(Boolean));
+    if (Array.isArray(copy.customer_quotes)) {
+      copy.customer_quotes = copy.customer_quotes.filter(quote => !quote?.offer_id || offerIds.has(String(quote.offer_id)));
+    }
+    const times = (copy.rows || []).map(row => String(row?.retrieved_at || '')).filter(Boolean).sort();
+    if (times.length) copy.retrieved_at = times[times.length - 1];
+    copy.notes = Array.isArray(copy.notes) ? copy.notes.slice() : [];
+    const note = success
+      ? `单渠道刷新：仅重新查询「${label}」，其余渠道保留上次结果；跨渠道最低价分组已重置。`
+      : outcome === 'stale'
+        ? `单渠道刷新失败：保留「${label}」上次成功结果并标记为旧价；其它渠道未改动。`
+        : `单渠道刷新失败：${label} 未返回有效报价；其它渠道结果保留。`;
+    if (!copy.notes.includes(note)) copy.notes.push(note);
+    if (copy.planning && success) copy.planning.cache = { hits: [], misses: [channelId] };
+    return { result: copy, outcome, reason };
+  }
+
   function parseQuoteHints(value) {
     const input = text(value);
     const hints = {};
@@ -631,6 +820,8 @@
     queryFromResult, sanitizeResultForAudience, offerView, rowOffers, strictLowestIds, groupOffers,
     pointsOffers, failedRows, activeChannels, referenceOffers, offerMatchesFilters, filterGroups,
     availableBedClasses, offerSignature, quoteForOffer, referenceSummary, parseQuoteHints,
+    buildRecentTravelContext,
+    mergeChannelRefreshResult,
     statusLabel, roleLabel, programLabel, bedLabel, breakfastLabel, taxLabel, cancellationLabel,
     inventoryLabel, onRequestLabel, priceBasisLabel, flagLabel,
   };

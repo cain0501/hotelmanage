@@ -274,6 +274,8 @@ export type HotelComparisonRequest = {
   childAges?: number[];
   currency?: string;
   channels?: string[];
+  /** Explicitly excluded channels. Exclusions are never silently re-added. */
+  excludeChannels?: string[];
   roomKeyword?: string;
   directrateChain?: string;
   directrateHotelCode?: string;
@@ -461,6 +463,7 @@ export type HotelComparisonResult = {
   kind: 'hotel_channel_comparison';
   query: {
     hotel_name: string;
+    hotel_name_en?: string;
     city: string | null;
     country: string | null;
     check_in: string;
@@ -473,6 +476,9 @@ export type HotelComparisonResult = {
     currency: string;
     channels_mode?: 'default' | 'requested' | 'all';
     requested_channels?: string[];
+    excluded_channels?: string[];
+    directrate_chain?: string;
+    directrate_hotel_code?: string;
     room_keyword: string | null;
   };
   retrieved_at: string;
@@ -698,6 +704,29 @@ function normalizeRequestedChannels(input: string[] | undefined): string[] {
     .filter(Boolean);
 }
 
+/**
+ * Conservative brand-to-loyalty inference used only when neither the request
+ * nor a verified hotel profile supplies the chain. It deliberately contains
+ * brand families (not a hotel whitelist) and returns nothing when names point
+ * at conflicting groups. Eligibility flags such as not_applicable still win.
+ */
+export function inferLoyaltyChainFromHotelNames(names: Array<string | undefined>): string {
+  const haystack = names
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .join(' | ')
+    .normalize('NFKC')
+    .toLowerCase();
+  if (!haystack) return '';
+  const families: Array<[string, RegExp]> = [
+    ['marriott', /sheraton|st\.?\s*regis|ritz[- ]?carlton|westin|le m[ée]ridien|jw marriott|marriott|autograph collection|tribute portfolio|design hotels|renaissance hotels|courtyard by marriott|four points|aloft hotels|element hotels|delta hotels|moxy hotels|the luxury collection|喜来登|万豪|瑞吉|丽思卡尔顿|威斯汀|艾美|万丽|万怡|万枫|源宿|臻品之选|德尔塔|傲途格|豪华精选/i],
+    ['hilton', /hilton|waldorf astoria|conrad|canopy by hilton|curio collection|tapestry collection|doubletree|embassy suites|homewood suites|home2 suites|tru by hilton|signia by hilton|lxr hotels|希尔顿|华尔道夫|康莱德|嘉悦里|逸林|欢朋|格芮|安泊|启缤|惠庭/i],
+    ['hyatt', /park hyatt|grand hyatt|hyatt regency|hyatt place|hyatt house|hyatt centric|andaz|alila|thompson hotels|dream hotels|miraval|zilara|ziva|凯悦|柏悦|君悦|安达仕|阿丽拉/i],
+    ['ihg', /intercontinental|kimpton|hotel indigo|crowne plaza|holiday inn|staybridge suites|candlewood suites|even hotels|avid hotels|vignette collection|garner hotels|six senses|regent hotels|voco|洲际|英迪格|金普顿|洲至奢选|皇冠假日|智选假日|假日酒店|华邑|逸衡|丽晶|六善/i],
+  ];
+  const matched = families.filter(([, pattern]) => pattern.test(haystack)).map(([chain]) => chain);
+  return matched.length === 1 ? matched[0] : '';
+}
+
 export function selectChannelsForKind(
   views: TravelChannelAdminView[],
   kind: 'hotel' | 'flight' | 'activity',
@@ -816,6 +845,7 @@ const planSkipReason = (code: string, view: TravelChannelAdminView, role: HotelC
   if (code === 'not_requested') {
     return view.id === 'ctrip' ? '携程问道默认不自动补查，未点名时不发送查询。' : '未点名该渠道，默认查询未自动加入。';
   }
+  if (code === 'explicitly_excluded') return '用户明确排除该渠道，本次未发送查询，默认策略也不会补回。';
   if (code === 'not_default') return '该渠道非默认参与，本次未点名。';
   if (code === 'missing_points_chain') return '缺少可核实的酒店集团，未查询积分渠道。';
   if (code === 'missing_points_code') return '缺少已验证的 Directrate 酒店代码，未查询积分渠道。';
@@ -834,7 +864,7 @@ const planSkipReason = (code: string, view: TravelChannelAdminView, role: HotelC
  */
 export function planHotelComparisonChannels(
   views: TravelChannelAdminView[],
-  input: Pick<HotelComparisonRequest, 'hotelName' | 'city' | 'channels' | 'children' | 'childAges' | 'rooms' | 'directrateChain' | 'directrateHotelCode'>,
+  input: Pick<HotelComparisonRequest, 'hotelName' | 'hotelNameEn' | 'city' | 'channels' | 'excludeChannels' | 'children' | 'childAges' | 'rooms' | 'directrateChain' | 'directrateHotelCode'>,
   options: { customerView?: boolean; profile?: ConfirmedHotelProfile } = {},
 ): { unknown: string[]; plan: HotelChannelPlan } {
   const customerView = options.customerView === true;
@@ -867,7 +897,19 @@ export function planHotelComparisonChannels(
   };
   const mode = base.mode;
   const flyBestSupported = !(Number(input.children || 0) > 0 || (input.childAges?.length || 0) > 0 || Number(input.rooms || 1) > 1);
-  const pointsChain = String(input.directrateChain || profile?.loyaltyProgram || '').trim();
+  const excludedIds = new Set<string>();
+  for (const raw of normalizeRequestedChannels(input.excludeChannels)) {
+    const id = CHANNEL_ALIASES[raw];
+    if (id) excludedIds.add(id);
+  }
+  const inferredChain = inferLoyaltyChainFromHotelNames([
+    input.hotelName,
+    input.hotelNameEn,
+    profile?.hotelName,
+    profile?.hotelNameEn,
+    ...(profile?.aliases || []),
+  ]);
+  const pointsChain = String(input.directrateChain || profile?.loyaltyProgram || inferredChain || '').trim();
 
   for (const view of views) {
     const role = hotelChannelRole(view);
@@ -875,6 +917,10 @@ export function planHotelComparisonChannels(
     const isRequested = mode === 'requested' && requestedSet.has(view.id);
     const isSelectedByBase = baseSelected.has(view.id);
     const callable = view.enabled && view.state === 'available';
+    if (excludedIds.has(view.id)) {
+      addSkipped(view, role, 'explicitly_excluded');
+      continue;
+    }
 
     if (role === 'cash') {
       // Ctrip is a natural-language reference, never an automatic default.
@@ -977,7 +1023,9 @@ export function planHotelComparisonChannels(
   const sabreCodes = sabreCodesForProfile(profile);
   const verifiedSabre = Boolean(sabreCodes.chainCode && sabreCodes.hotelCode);
   if (helperView) {
-    if (flyBestSelected && !verifiedSabre) {
+    if (excludedIds.has(helperView.id)) {
+      addSkipped(helperView, 'helper', 'explicitly_excluded');
+    } else if (flyBestSelected && !verifiedSabre) {
       if (helperView.enabled && helperView.state === 'available') helpers.push(helperView);
       else addSkipped(helperView, 'helper', viewStateReasonCode(helperView));
     } else {
@@ -1843,6 +1891,11 @@ export function validateHotelComparisonQueryInput(raw: Record<string, unknown>):
     if (raw.channels.length > 10) throw new Error('channels 一次最多指定 10 个渠道，系统不会静默丢弃');
     if (raw.channels.some(item => typeof item !== 'string')) throw new Error('channels 只能包含渠道名称字符串');
   }
+  if (raw.exclude_channels !== undefined && raw.exclude_channels !== null) {
+    if (!Array.isArray(raw.exclude_channels)) throw new Error('exclude_channels 必须是渠道数组');
+    if (raw.exclude_channels.length > 10) throw new Error('exclude_channels 一次最多排除 10 个渠道，系统不会静默丢弃');
+    if (raw.exclude_channels.some(item => typeof item !== 'string')) throw new Error('exclude_channels 只能包含渠道名称字符串');
+  }
   if (raw.currency !== undefined && raw.currency !== null && String(raw.currency).trim() !== '') {
     if (typeof raw.currency !== 'string' || !/^[A-Za-z]{3}$/.test(raw.currency.trim())) {
       throw new Error('币种需为三位 ISO 代码，系统不会静默截断');
@@ -1866,7 +1919,6 @@ function hotelAdapterCacheKey(
       enabled: view.enabled,
       isDefault: view.isDefault,
       sandbox: view.sandbox,
-      updatedAt: view.updatedAt,
       authExpiresAt: view.authExpiresAt,
       helperAvailable: context.mytourHelperAvailable !== false,
       flybestTokenExpiresAt: context.flybestToken?.expiresAt,
@@ -1875,6 +1927,7 @@ function hotelAdapterCacheKey(
     },
     request: {
       hotelName: input.hotelName,
+      hotelNameEn: input.hotelNameEn || '',
       city: input.city || '',
       country: input.country || '',
       checkIn: input.checkIn,
@@ -1889,6 +1942,9 @@ function hotelAdapterCacheKey(
       directrateHotelCode: input.directrateHotelCode || '',
     },
     profile: profile ? {
+      hotelName: profile.hotelName || '',
+      hotelNameEn: profile.hotelNameEn || '',
+      aliases: profile.aliases || [],
       providerId: profile.providerId || '',
       chainCode: profile.chainCode || '',
       hotelCode: profile.hotelCode || '',
@@ -1939,12 +1995,23 @@ export async function runTravelHotelComparison(
   const selection = selectChannelsForKind(views, 'hotel', input.channels);
   if (selection.unknown.length) throw new Error(`未知渠道：${selection.unknown.join('、')}`);
   const hotelProfile = findConfirmedHotelProfile(input, context.confirmedHotelProfiles);
+  const inferredChain = inferLoyaltyChainFromHotelNames([
+    input.hotelName,
+    input.hotelNameEn,
+    hotelProfile?.hotelName,
+    hotelProfile?.hotelNameEn,
+    ...(hotelProfile?.aliases || []),
+  ]);
+  const effectiveChain = String(input.directrateChain || hotelProfile?.loyaltyProgram || inferredChain || '').trim();
+  const effectiveDirectrateCode = String(input.directrateHotelCode || hotelProfile?.directrateHotelCode || '').trim();
+  if (!input.directrateChain && effectiveChain) input = { ...input, directrateChain: effectiveChain };
   const planned = planHotelComparisonChannels(views, input, { customerView, profile: hotelProfile });
   const customerPlan = customerHotelPlanView(planned.plan);
   const planning: HotelComparisonResult['planning'] = customerView ? undefined : buildHotelPlanningView(planned.plan, input);
   const queryView: HotelComparisonResult['query'] = customerView
     ? {
         hotel_name: input.hotelName,
+        ...(input.hotelNameEn ? { hotel_name_en: input.hotelNameEn } : {}),
         city: input.city || null,
         country: input.country || null,
         check_in: input.checkIn,
@@ -1956,9 +2023,21 @@ export async function runTravelHotelComparison(
         child_ages: childAges,
         currency,
         room_keyword: input.roomKeyword?.trim() || null,
+        ...(Array.isArray(input.excludeChannels) && input.excludeChannels.length
+          ? {
+              excluded_channels: Array.from(new Set(input.excludeChannels
+                .map(item => {
+                  const normalized = String(item || '').trim().toLowerCase();
+                  const id = CHANNEL_ALIASES[normalized] || normalized;
+                  return customerTravelChannelLabel(id, '');
+                })
+                .filter((label): label is string => Boolean(label)))),
+            }
+          : {}),
       }
     : {
         hotel_name: input.hotelName,
+        ...(input.hotelNameEn ? { hotel_name_en: input.hotelNameEn } : {}),
         city: input.city || null,
         country: input.country || null,
         check_in: input.checkIn,
@@ -1971,8 +2050,18 @@ export async function runTravelHotelComparison(
         currency,
         channels_mode: selection.mode,
         requested_channels: selection.mode === 'requested' ? selection.requested : [],
+        ...(effectiveChain ? { directrate_chain: effectiveChain } : {}),
+        ...(effectiveDirectrateCode ? { directrate_hotel_code: effectiveDirectrateCode } : {}),
+        ...(Array.isArray(input.excludeChannels) && input.excludeChannels.length
+          ? {
+              excluded_channels: Array.from(new Set(input.excludeChannels
+                .map(item => CHANNEL_ALIASES[String(item || '').trim().toLowerCase()] || String(item || '').trim().toLowerCase())
+                .filter(Boolean))),
+            }
+          : {}),
         room_keyword: input.roomKeyword?.trim() || null,
       };
+  let resolvedDirectrateHotelCode = effectiveDirectrateCode;
   // Customer results never call points. Ctrip Wendao is an explicitly
   // requested natural-language reference only; it is never a price/quote.
   const selectedViews = planned.plan.selected
@@ -2062,6 +2151,10 @@ export async function runTravelHotelComparison(
           });
       const loadPrepared = async () => {
         const prepared = summarizeHotelOffers(await runHotelAdapter(view, input, helperContext, env, nights), input.roomKeyword);
+        if (view.id === 'directrate' && prepared.result.status === 'ok') {
+          const resolvedCode = prepared.result.metadata?.hotel_code;
+          if (typeof resolvedCode === 'string' && resolvedCode.trim()) resolvedDirectrateHotelCode = resolvedCode.trim();
+        }
         observations.push({
           channelId: view.id,
           status: prepared.result.status === 'error' ? 'failed' : 'success',
@@ -2075,7 +2168,11 @@ export async function runTravelHotelComparison(
       let prepared: Awaited<ReturnType<typeof loadPrepared>>;
       if (cacheConfig) {
         const key = hotelAdapterCacheKey(view, input, context, hotelProfile);
-        if ((cacheConfig.refreshChannels || []).includes(view.id)) cacheStore.delete(key);
+        const refreshRequested = (cacheConfig.refreshChannels || []).some(item => {
+          const raw = String(item || '').trim().toLowerCase();
+          return raw === 'all' || raw === '全部' || (CHANNEL_ALIASES[raw] || raw) === view.id;
+        });
+        if (refreshRequested) cacheStore.delete(key);
         const outcome = await cacheStore.getOrLoad(
           key,
           loadPrepared,
@@ -2254,6 +2351,7 @@ export async function runTravelHotelComparison(
     })());
   }
   await Promise.allSettled(tasks);
+  if (!customerView && resolvedDirectrateHotelCode) queryView.directrate_hotel_code = resolvedDirectrateHotelCode;
   if (planning) planning.cache = { hits: cacheHits, misses: cacheMisses };
   if (context.observe && observations.length) {
     try { await context.observe(observations); } catch { /* telemetry never blocks a price result */ }

@@ -35,6 +35,7 @@ import { summarizeTravelRates } from './travel-rate-summary.ts';
 import { TRAVEL_RAW_PRICE_FEATURE, applyCustomerTravelHotel, applyCustomerTravelRate, shapeTravelRateResult } from './travel-customer-pricing.ts';
 import { loadRecentTravelSearch } from './travel-state.ts';
 import type { RecentTravelSearchState } from './travel-state.ts';
+import { normaliseRecentTravelContext } from './travel-context.ts';
 import { travelToolResultForModel } from './travel-public.ts';
 import { buildDraftAnswer, visibleQueryResultsForDraft } from './draft-summary.ts';
 import { isMaterialOrderDraftRequest, rewriteDraftSaveClaim } from './material-intent.ts';
@@ -111,12 +112,17 @@ const travelCustomerPromptRules = travelSearchEnabled
 const travelComparisonBaseRules = travelChannelQueryEnabled
   ? [
     '旅行多源查询均为只读：酒店实时价格/比价调用 compare_travel_hotels，机票调用 search_travel_flights，玩乐体验调用 search_travel_activities。用户只问某个服务时不要顺便查询其他服务。不得锁价、预订、支付、取消，也不得写入订单、GMV、成本、收款、返佣或供应商付款。',
-    'compare_travel_hotels 默认使用管理员启用并设为默认参与比价的渠道；用户明确指定渠道时，channels 只能传用户点名的那几个渠道，不能擅自加入被排除的渠道。用户说“全部渠道”时可传 ["all"]；普通默认比价不要传 channels。酒店英文名能确定时务必传 hotel_name_en（如 Sheraton Guangzhou Hotel、Rosewood Guangzhou），系统会用它解析境外渠道和酒店代码；不确定就不要编造。内部比价时，只要能明确判断酒店属于万豪/希尔顿/凯悦/洲际等已支持集团，就传 directrate_chain（喜来登/万豪/瑞吉=marriott、希尔顿/华尔道夫=hilton、凯悦=hyatt、洲际=ihg 等），用户没提积分时也可以传，系统会自动解析酒店代码并查积分房，不需要用户先保存酒店资料或提供代码；不能确定集团时不要猜。',
+    '工具由服务端按权限提供；看到工具不等于必须调用。普通聊天、订单查询、复述或筛选 recent_travel_context 中已有的可见结果可以零调用；只有需要新的供应商价格、库存确认或静态资料时才调用对应工具。',
+    'compare_travel_hotels 默认使用管理员启用并设为默认参与比价的渠道；普通默认比价不要传 channels。用户明确点名渠道时 channels 只能包含点名渠道，不能擅自加入其它渠道；用户明确排除渠道时用 exclude_channels 传入，不能靠不传 channels 假装排除。用户说“全部渠道”时可传 ["all"]，仍只查有权且适用的渠道。用户明确要求最新价/刷新时传 refresh_channels（刷新单渠道时 channels 也限定为该渠道，全部刷新可传 ["all"]）；普通追问可复用系统短期缓存，命中缓存时说明取价时间。',
+    '酒店英文名能确定时务必传 hotel_name_en（如 Sheraton Guangzhou Hotel、Rosewood Guangzhou），系统会用它解析境外渠道和酒店代码；不确定就不要编造。内部比价时，只要能明确判断酒店属于万豪/希尔顿/凯悦/洲际等已支持集团，就传 directrate_chain（喜来登/万豪/瑞吉=marriott、希尔顿/华尔道夫=hilton、凯悦=hyatt、洲际=ihg 等），用户没提积分时也可以传；资料未填集团时系统也会按可靠品牌名保守补全。不能确定集团时不要猜。',
     '海外奢华酒店默认同时比较已启用的主渠道、公开价、净价和权益价；能从酒店/上下文明确判断酒店集团时，由系统带上积分房（Directrate）。主渠道参考价是券前参考价，后台券后可能略低，不得自行改价或承诺更低。积分房可用内部基准辅助判断：每万分万豪按约 ¥400、洲际约 ¥330、凯悦约 ¥1,000 折算；只能在确实返回积分方案时使用，必须说明是按内部基准估算，不能把基准当成供应商报价或现金承诺。',
     '先核对再比较：只有 comparable_groups 中房型名称、床型、餐食、取消、税费口径和币种完全一致的报价组才可直接说最低。其它渠道只能并列展示各自条件和价格，不得宣称全网最低、比别家便宜或节省金额。不能把抽成前、含佣、净价、权益价、积分价值或自然语言摘要素性混为同一种价格。',
     'FlyBest 查价必须区分顾问权益价与公开价：只有计划名含 Virtuoso、STARS、Privé、PenClub、Destined、Elite，或供应商明确标注 NEGOTIATED partner rate 的才是权益价；仅有公开价/会员价时如实写“无权益价/仅公开价”，不得把公开价包装成权益价。SVAMI/MyTour 查不到酒店代码、或 FlyBest 未返回可订价格时如实说明查不到，不猜代码。FlyBest 返回的供应商佣金字段属于顾问，不引用；内部预计佣金只使用系统按税前基础房费算出的预估值。',
     '每个渠道返回行都必须保留：查不到、缺日期、缺酒店集团/代码、缺授权、服务暂停或明确停用的行，要如实说明不能查询及原因，不能静默省略、补造价格或拿别的酒店/日期代替。沙盒价格不承诺真实可订；没有库存字段或库存未确认时必须标注。',
-    '日期必须使用用户明确给出的入住/离店或出发/返程日期；不要自行改日期或人数。用户只给酒店名但没有可检索日期时，先用一句话追问日期和入住人数；用户明确没有日期时才可以说明默认口径，但多渠道稳定比价必须有日期。酒店名不确定时不要编造酒店代码。',
+    '日期按业务时区 Asia/Shanghai 解析，回答显示绝对日期、区间和晚数。用户只给入住日或只问“下周五多少钱”而没有离店日时，普通参考询价可按 1 晚、1 间、2 成人试查并在回答说明口径，不必先追问；用户明确给出的日期/人数不得改。缺入住日期且无法推断、同名酒店无法区分、儿童年龄会影响报价时，只问影响本次结果的信息；其他可先查的渠道先查，别让一个渠道的缺参卡住全部。',
+    'recent_travel_context 是当前浏览器会话最近一次可见查价结果的紧凑快照，只作继承条件、筛选和比较的提示，不是供应商权威回包，也不能替代新的查询。它包含 query（上次条件）、rows（渠道、状态、报价）、display_order（界面顺序）和取价时间。用户本轮新说法优先于上下文；换酒店必须清除旧英文名、集团、酒店代码和渠道查号结果，换日期必须清除旧价，不能把旧酒店/旧日期的价格当新结果，也不能跨会话或跨账号沿用。用户说“第几个方案”时按 display_order 对应用户实际看到的顺序；若筛选、折叠或结果截断导致顺序无法确定，先澄清，不要猜。',
+    '区分“不要保存”和“不要查”：用户说只查价/不要保存时照常只读查价，但不生成订单草稿或写入；用户明确说不要查了/只总结/只复述已有结果时，不调用任何旅行工具，只根据 recent_travel_context 和对话说明已知内容，并说明不是最新查询。',
+    '酒店接送、停车、早餐、退改、床型等问题先看已有报价；信息不足再按需查酒店资料或房型详情。酒店接送问题不是机票需求，只有明确的机票/航班意图才调用 search_travel_flights；只有明确的玩乐体验需求才调用 search_travel_activities。',
     '回答保持简洁：优先给条件对齐后的简短结论和需要补充的信息，不要逐项复述所有卡片，不要输出原始 URL、域名、Markdown 链接、内部渠道 id、工具名、执行过程或密钥。管理员/内部视图必须使用真实渠道名：道旅 RollingGo、Trivago、FlyBest、Directrate、携程问道；不要用“奢隐主渠道”“公开住宿价渠道一”“权益价渠道二”等内部选路代号替代渠道名。普通用户和客户报价才使用返回的对客渠道名称。旅行报价查询结果不是订单，也不能用于经营统计。',
   ]
   : [];
@@ -127,10 +133,14 @@ const travelComparisonCustomerRule = '当前为对客展示视图：工具返回
 const travelComparisonCustomerBaseRules = travelChannelQueryEnabled
   ? [
     '旅行多源查询均为只读：酒店价格/比价调用 compare_travel_hotels，机票调用 search_travel_flights，玩乐体验调用 search_travel_activities。用户只问某个服务时不要顺便查询其他服务。不得锁价、预订、支付、取消，也不得写入订单、GMV、成本、收款、返佣或供应商付款。',
-    'compare_travel_hotels 默认使用当前已启用的对客渠道；用户明确指定渠道时，channels 只能包含用户点名的渠道，不能擅自加入被排除的渠道。用户说“全部渠道”时可传 ["all"]；普通默认比价不要传 channels。不要向用户展示内部渠道 ID 或服务品牌映射。',
+    '工具由服务端按权限提供；看到工具不等于必须调用。普通聊天、订单查询、复述或筛选 recent_travel_context 中已有的可见结果可以零调用；只有需要新的供应商价格、库存确认或静态资料时才调用对应工具。',
+    'compare_travel_hotels 默认使用当前已启用的对客渠道；普通默认比价不要传 channels。用户明确点名渠道时 channels 只能包含点名渠道；用户明确排除渠道时用 exclude_channels 传入对客渠道名称。用户说“全部渠道”时可传 ["all"]，仍只查当前有权且适用的渠道。用户明确要求最新价/刷新时传 refresh_channels；普通追问可复用系统短期缓存，命中缓存时说明取价时间。不要向用户展示内部渠道 ID 或服务品牌映射。',
     '先核对再比较：只有 comparable_groups 中房型名称、床型、早餐份数、取消条件、税费口径、权益和币种完全一致的报价组才可直接说最低。其它渠道只能并列展示各自条件和价格，不得宣称全网最低、比别家便宜或节省金额；不得推测或解释任何未展示的价格构成。',
     '每个返回行都要保留并如实说明：查不到、缺输入或当前不可用时不要补造价格，不能拿别的酒店、日期或人数代替。库存未确认或需人工确认时必须明确标注；只读参考价不是锁定价。',
-    '日期和入住人数必须使用用户明确给出的条件，不要自行改日期或人数；酒店名不确定时不要编造酒店代码。',
+    '日期按业务时区 Asia/Shanghai 解析，回答显示绝对日期、区间和晚数。用户只给入住日或只问“下周五多少钱”而没有离店日时，普通参考询价可按 1 晚、1 间、2 成人试查并在回答说明口径，不必先追问；用户明确给出的日期/人数不得改。缺入住日期且无法推断、同名酒店无法区分、儿童年龄会影响报价时，只问影响本次结果的信息；其他可先查的渠道先查。',
+    'recent_travel_context 是当前浏览器会话最近一次可见查价结果的紧凑快照，只作继承条件、筛选和比较的提示，不是供应商权威回包。用户本轮新说法优先；换酒店必须清除旧条件与旧价格，换日期必须清除旧价，不能跨会话或跨账号沿用。用户说“第几个方案”时按 display_order 对应用户实际看到的顺序；若筛选、折叠或截断导致顺序无法确定，先澄清。不要展示任何内部渠道、成本、佣金或积分信息。',
+    '区分“不要保存”和“不要查”：用户说只查价/不要保存时照常只读查价，但不生成订单草稿或写入；用户明确说不要查了/只总结/只复述已有结果时，不调用任何旅行工具，只根据 recent_travel_context 和对话说明已知内容，并说明不是最新查询。',
+    '酒店接送、停车、早餐、退改、床型等问题先看已有报价；信息不足再按需查资料。酒店接送问题不是机票需求，只有明确的机票/航班意图才调用 search_travel_flights；只有明确的玩乐体验需求才调用 search_travel_activities。',
     '回答保持简洁：优先给条件对齐后的简短结论和需要补充的信息，不要逐项复述所有卡片，不要输出原始 URL、域名、Markdown 链接、内部渠道 id、工具名、执行过程或密钥。只使用返回结果中的对客渠道名称，不补充供应商英文名、内部渠道编号或括号说明。旅行报价查询结果不是订单，也不能用于经营统计。',
   ]
   : [];
@@ -194,7 +204,22 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false)
   if (has('draft_memory')) rules.push('只有用户明确说“记住、以后默认、以后都按、这是我们的规则”等内容时，才可以调用 draft_memory；它只生成待确认草稿，必须等用户点击保存后才会进入长期记忆。普通聊天、订单事实和一次性筛选条件不要写入长期记忆。');
   if (route.includeMaterials) rules.push('只有本次问题与材料内容相关（上传、读取、核对、识别、建单、追问材料）时，才把 materials 作为事实来源；与材料无关的问题不要引用材料内容。只能读取材料明确出现的内容，读不到就留空或要求用户补充，不要用文件名猜酒店、日期、金额或订单号。材料建单时 customer、booker、gmv、cost、customer_payment_status、supplier_payment_status、payment_platform、invoice_company 必须留空，交给销售商手动填写。材料中的 Reference Number、Order Number 或 S 开头编号写入 platform_order_no，Hotel Confirmation Code 写入 confirmation，不能把平台订单号当酒店确认号。');
   if (has('draft_accounting') || has('draft_data_change') || has('update_active_draft') || has('discard_active_draft')) rules.push('生成草稿后，只能说明“已生成草稿，请核对后点击填入表单，最终由你手动保存”。不得声称你已经保存、已经提交，或将在用户确认后自动提交。只有用户明确要求只读分析、不建单、不保存时，才不生成草稿。');
-  if (route.includeActiveDraft) rules.push('如果本次上下文提供了 active_order_draft（当前对话已有待确认订单草稿）：用户补充当前草稿缺失字段、回答待确认项或明确要求修改时，调用 update_active_draft，只改用户明确提供的允许业务字段；不要因为用户没有说“修改”就重新生成草稿，也不要直接修改 orders 表。只有用户明确说“新增订单、新建订单、重新建一单”时，才使用 draft_accounting 新建。客户、预订人、售价/GMV、成本、已收金额、客户/供应商付款状态、返佣、结算模式、开票等销售财务字段必须由用户在表单中手工填写；用户要求改这些字段时，说明 AI 不能代改，并继续处理其它允许更新的字段。用户明确要求放弃草稿时，调用 discard_active_draft。用户没有修改意图时，不要主动改动当前草稿。');
+  if (route.includeActiveDraft) {
+    const canMutateDraft = has('update_active_draft') || has('discard_active_draft') || has('draft_accounting');
+    if (!canMutateDraft) {
+      rules.push('如果本次上下文提供了 active_order_draft（当前对话已有待确认订单草稿）：本轮只提供只读查看，用于理解当前草稿，不提供更新、新建或放弃工具；不得改动草稿，也不得声称已经修改。用户明确要求修改或新建时，如实说明当前步骤只能读取，需在对应操作中完成。');
+    } else {
+      const parts = ['如果本次上下文提供了 active_order_draft（当前对话已有待确认订单草稿）：'];
+      if (has('update_active_draft')) parts.push('用户补充当前草稿缺失字段、回答待确认项或明确要求修改时，调用 update_active_draft，只改用户明确提供的允许业务字段；不要因为用户没有说“修改”就重新生成草稿，也不要直接修改 orders 表。');
+      parts.push(has('draft_accounting')
+        ? '只有用户明确说“新增订单、新建订单、重新建一单”时，才使用 draft_accounting 新建。'
+        : '只有用户明确说“新增订单、新建订单、重新建一单”时，才可以新建另一单；本轮未提供新建工具，不得声称已新建。');
+      parts.push('客户、预订人、售价/GMV、成本、已收金额、客户/供应商付款状态、返佣、结算模式、开票等销售财务字段必须由用户在表单中手工填写；用户要求改这些字段时，说明 AI 不能代改，并继续处理其它允许更新的字段。');
+      if (has('discard_active_draft')) parts.push('用户明确要求放弃草稿时，调用 discard_active_draft。');
+      parts.push('用户没有修改意图时，不要主动改动当前草稿。');
+      rules.push(parts.join(''));
+    }
+  }
   if (route.draftIntakeAmbiguous) rules.push('用户粘贴了包含多项订单字段的完整单据，而当前对话已有待确认草稿。此时无法判断是补充当前草稿还是新建另一单：必须先询问用户选择“补充当前草稿”还是“新建另一单”，本轮不得调用 draft_accounting、update_active_draft、discard_active_draft 或任何写入工具，也不得覆盖现有草稿。只有用户明确回答后才执行对应动作。');
   if (route.travelQueryBlocked) rules.push('用户本轮明确要求不要查询（例如“不要查了，只总结刚才的”）。不得调用任何酒店、机票或玩乐旅行工具，不得向供应商发请求；只根据 recent_travel_context 中已有的上一轮可见结果和对话说明能确定的内容，并说明这是上一轮结果、不能代表最新价。不要把“不要查”理解成“不要保存”：后者仍可只读查价，但不得生成草稿或写入订单。');
   if (travelSearchEnabled && ['search_travel_hotels', 'get_travel_hotel_rates', 'get_travel_hotel_info', 'get_travel_hotel_tags'].some(has)) rules.push(...(customerTravelView ? travelCustomerPromptRules : travelPromptRules));
@@ -546,18 +571,18 @@ if (travelChannelQueryEnabled) {
     type: 'function',
     function: {
       name: 'compare_travel_hotels',
-      description: '按具体酒店和入住日期做多源只读比价。默认查询管理员已启用并设为默认参与比价的渠道，每个渠道保留一行（包含查不到、缺输入、缺授权或服务暂停）；只有条件完全对齐的 comparable_groups 才能比较最低价，其余不得宣称最低。用户明确点名渠道时才传 channels 且只能包含被点名的渠道，普通默认比价不要传 channels。酒店英文名能明确判断时传 hotel_name_en，用于境外渠道和酒店代码解析。酒店属于已支持集团且集团能明确判断时传 directrate_chain，系统会自动解析 Directrate 酒店代码并查积分房，不需要用户先保存酒店资料或提供代码。FlyBest 由系统通过 SVAMI/MyTour 查号后再直达查询，返回结果区分顾问权益价（计划名含 Virtuoso/STARS/Privé/PenClub/Destined/Elite 或 NEGOTIATED partner rate）与公开价；只有公开价时必须写明无权益价/仅公开价。结果只作参考，不锁价、不预订、不写入订单；本工具不会猜集团或酒店代码。',
+      description: '按具体酒店和入住日期做多源只读比价。默认查询管理员已启用并设为默认参与比价的渠道，每个渠道保留一行（包含查不到、缺输入、缺授权、被排除或服务暂停）；只有条件完全对齐的 comparable_groups 才能比较最低价，其余不得宣称最低。普通默认比价不要传 channels；用户明确点名渠道时 channels 只能包含被点名的渠道，用户明确排除时传 exclude_channels（排除项不会被默认策略补回）。只有需要最新价/刷新时才传 refresh_channels；普通追问可复用短期缓存。酒店英文名能明确判断时传 hotel_name_en，用于境外渠道和酒店代码解析。酒店属于已支持集团且集团能明确判断时传 directrate_chain，系统会自动解析 Directrate 酒店代码并查积分房，不需要用户先保存酒店资料或提供代码；资料未填集团时系统也会按可靠品牌名保守补全。FlyBest 由系统通过 SVAMI/MyTour 查号后再直达查询，返回结果区分顾问权益价（计划名含 Virtuoso/STARS/Privé/PenClub/Destined/Elite 或 NEGOTIATED partner rate）与公开价；只有公开价时必须写明无权益价/仅公开价。结果只作参考，不锁价、不预订、不写入订单；本工具不会猜集团或酒店代码。',
       parameters: {
         type: 'object',
         additionalProperties: false,
-        required: ['hotel_name', 'check_in', 'check_out'],
+        required: ['hotel_name', 'check_in'],
         properties: {
           hotel_name: { type: 'string', description: '具体酒店名称，例如「广州瑰丽酒店」；不要传城市名或泛称' },
           hotel_name_en: { type: 'string', description: '酒店的英文名/国际名，例如 Sheraton Guangzhou Hotel、Rosewood Guangzhou。能确定时务必提供，用于境外渠道和酒店代码解析；不确定就不要编造。' },
           city: { type: 'string', description: '城市名；公开价渠道和积分代码解析需要城市，请尽量提供英文城市名（如 Guangzhou、Shanghai、New York）' },
           country: { type: 'string', description: '酒店所在国家的 ISO 两位代码，例如中国 CN、美国 US。请尽量提供；未提供时公开价渠道和净价渠道默认使用 CN 市场' },
           check_in: { type: 'string', description: '入住日期 YYYY-MM-DD' },
-          check_out: { type: 'string', description: '退房日期 YYYY-MM-DD，必须晚于入住' },
+          check_out: { type: 'string', description: '退房日期 YYYY-MM-DD，必须晚于入住；普通参考询价未给出离店日时省略，系统按入住日 + 1 晚试查，回答必须说明 1 晚口径' },
           adults: { type: 'integer', description: '每间房成人数，默认 2' },
           rooms: { type: 'integer', description: '房间数，默认 1' },
           children: { type: 'integer', description: '儿童总数，默认 0' },
@@ -566,7 +591,17 @@ if (travelChannelQueryEnabled) {
           channels: {
             type: 'array',
             items: { type: 'string', enum: ['rollinggo', 'trivago', 'flybest', 'directrate', 'ctrip', 'mytour', 'all'] },
-            description: '仅当用户明确指定渠道时传入，只能包含用户点名的渠道；不能排除渠道时不要传。用户说全部渠道可传 ["all"]。用户若用中文渠道名，按此内部映射：主渠道/奢隐主渠道=rollinggo，公开住宿价渠道一=trivago，权益价渠道二=flybest，积分渠道=directrate，独立授权渠道一=ctrip，权益价渠道一=mytour（仅身份解析）。这些 ID 只用于选路，不要输出内部 ID；对客视图使用对客名称，管理员内部视图使用真实渠道名。',
+            description: '仅当用户明确指定渠道时传入，只能包含用户点名的渠道，普通默认比价不要传。用户说全部渠道可传 ["all"]。用户若用中文渠道名，按此内部映射：主渠道/奢隐主渠道=rollinggo，公开住宿价渠道一=trivago，权益价渠道二=flybest，积分渠道=directrate，独立授权渠道一=ctrip，权益价渠道一=mytour（仅身份解析）。这些 ID 只用于选路，不要输出内部 ID；对客视图使用对客名称，管理员内部视图使用真实渠道名。',
+          },
+          exclude_channels: {
+            type: 'array',
+            items: { type: 'string', enum: ['rollinggo', 'trivago', 'flybest', 'directrate', 'ctrip', 'mytour'] },
+            description: '用户明确要求排除的酒店渠道。排除项不会被默认策略补回；若与 channels 冲突，以排除为准并说明未发送查询。使用与 channels 相同的内部映射，不要输出该字段值给客户。',
+          },
+          refresh_channels: {
+            type: 'array',
+            items: { type: 'string', enum: ['rollinggo', 'trivago', 'flybest', 'directrate', 'ctrip', 'mytour', 'all'] },
+            description: '仅当用户明确要求最新价/刷新时传入。只刷新某渠道时只放该渠道（并可用 channels 限定范围），全部刷新可传 ["all"]。普通追问不要传，以便复用短期缓存并在回答注明取价时间。',
           },
           room_keyword: { type: 'string', description: '用户明确指定房型特征时传入，如「双卧」「套房」「海景」「大床」；仅用于筛选展示，不会把不同房型当作同条件。' },
           directrate_chain: {
@@ -1347,13 +1382,20 @@ function buildTravelStaticRequest(args: Record<string, unknown>): { identifier: 
   };
 }
 
-function buildHotelComparisonRequest(args: Record<string, unknown>): HotelComparisonRequest {
+function buildHotelComparisonRequest(args: Record<string, unknown>, options: { defaultOneNight?: boolean } = {}): HotelComparisonRequest {
   // Reject out-of-range values before the lenient defaults below can clamp
   // them into a different occupancy than the one the user/model supplied.
   validateHotelComparisonQueryInput(args);
   const hotelName = String(args.hotel_name || '').trim();
   if (!hotelName) throw new Error('请提供具体酒店名称');
-  const stay = travelStayFromArgs(args);
+  const checkIn = String(args.check_in || '').trim();
+  let checkOut = String(args.check_out || '').trim();
+  if (!checkOut && options.defaultOneNight === true && travelUtcDay(checkIn) !== null) {
+    const [year, month, day] = checkIn.split('-').map(Number);
+    const next = new Date(Date.UTC(year, month - 1, day + 1));
+    checkOut = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`;
+  }
+  const stay = travelStayFromArgs({ ...args, check_in: checkIn, check_out: checkOut });
   if (stay.nights > 30) throw new Error('多渠道酒店比价一次最多查询 30 晚');
   const children = travelInteger(args.children, 0, 0, 8);
   const childAges = Array.isArray(args.child_ages)
@@ -1361,6 +1403,7 @@ function buildHotelComparisonRequest(args: Record<string, unknown>): HotelCompar
     : [];
   if (childAges.length > children) throw new Error('child_ages 数量不能超过儿童数');
   const channels = travelStringList(args.channels);
+  const excludeChannels = travelStringList(args.exclude_channels);
   return {
     hotelName: hotelName.slice(0, 200),
     ...(String(args.hotel_name_en || '').trim() ? { hotelNameEn: String(args.hotel_name_en).trim().slice(0, 200) } : {}),
@@ -1374,6 +1417,7 @@ function buildHotelComparisonRequest(args: Record<string, unknown>): HotelCompar
     childAges,
     ...(String(args.currency || '').trim() ? { currency: String(args.currency).trim().toUpperCase().slice(0, 3) } : {}),
     ...(channels.length ? { channels } : {}),
+    ...(excludeChannels.length ? { excludeChannels } : {}),
     ...(String(args.room_keyword || '').trim() ? { roomKeyword: String(args.room_keyword).trim().slice(0, 60) } : {}),
     ...(String(args.directrate_chain || '').trim() ? { directrateChain: String(args.directrate_chain).trim().toLowerCase() } : {}),
     ...(String(args.directrate_hotel_code || '').trim() ? { directrateHotelCode: String(args.directrate_hotel_code).trim().slice(0, 40) } : {}),
@@ -1509,9 +1553,13 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
       ...(executionContext.userId ? {
         cache: {
           scopeId: `user:${executionContext.userId}:${customerTravelView ? 'customer' : 'internal'}`,
-          // The model tool path keeps in-flight coalescing; durable short
-          // caching is enabled on the direct quote endpoint used by the UI.
-          ttlMs: 0,
+          // A short chat cache prevents an accidental second paid lookup while
+          // an agent is still reasoning about the same request. It is long
+          // enough for a follow-up turn, short enough that an explicit price
+          // refresh remains meaningful; callers bypass it with
+          // refresh_channels when the user asks for the latest price.
+          ttlMs: 2 * 60 * 1000,
+          refreshChannels: travelStringList(args.refresh_channels),
         },
       } : {}),
       observe: async (observations: Parameters<typeof recordTravelChannelObservations>[1]) => {
@@ -1522,7 +1570,7 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
     };
     if (toolName === 'compare_travel_hotels') {
       return {
-        travel_reference: await runTravelHotelComparison(buildHotelComparisonRequest(args), comparisonContext),
+        travel_reference: await runTravelHotelComparison(buildHotelComparisonRequest(args, { defaultOneNight: true }), comparisonContext),
       };
     }
     if (toolName === 'search_travel_flights') {
@@ -2158,11 +2206,21 @@ function customerTravelToolDefinition(tool: any): any {
   const fn = copy.function;
   const properties = fn.parameters?.properties || {};
   if (name === 'compare_travel_hotels') {
-    fn.description = '按具体酒店和入住日期做多源只读比价。默认查询当前可用的对客渠道；用户明确点名渠道时 channels 只能包含用户点名的那几个对客渠道或 ["all"]，普通默认比价不要传 channels。结果只包含对客字段，不包含预订链接、内部渠道或采购信息；只有条件完全一致的 comparable_groups 才能说最低。不得锁价、预订或付款。';
+    fn.description = '按具体酒店和入住日期做多源只读比价。默认查询当前可用的对客渠道；普通默认比价不要传 channels，用户明确点名时 channels 只能包含点名的对客渠道，用户明确排除时用 exclude_channels（排除项不会被补回），需要最新价/刷新时才传 refresh_channels。结果只包含对客字段，不包含预订链接、内部渠道或采购信息；只有条件完全一致的 comparable_groups 才能说最低。不得锁价、预订或付款。';
     properties.channels = {
       type: 'array',
       items: { type: 'string' },
       description: '仅当用户明确点名渠道时传入用户使用的对客渠道名称（如 奢隐、海外公开价、海外优惠价、高端权益价、公开住宿价渠道二）或 ["all"]；普通默认比价不要传 channels。不要使用内部渠道 ID。',
+    };
+    properties.exclude_channels = {
+      type: 'array',
+      items: { type: 'string' },
+      description: '仅当用户明确要求排除渠道时传入对客渠道名称；排除项不会被默认策略补回。不要使用内部渠道 ID。',
+    };
+    properties.refresh_channels = {
+      type: 'array',
+      items: { type: 'string' },
+      description: '仅当用户明确要求最新价/刷新时传入要刷新渠道的对客名称或 ["all"]；普通追问不要传，以便复用短期缓存并注明取价时间。',
     };
     delete properties.directrate_chain;
     delete properties.directrate_hotel_code;
@@ -2213,13 +2271,14 @@ function customerTravelToolArguments(toolName: string, args: Record<string, unkn
   const copy = { ...args };
   delete copy.directrate_chain;
   delete copy.directrate_hotel_code;
-  if (Array.isArray(copy.channels)) {
+  const safeChannelLabels = (value: unknown, allowAll = true): string[] => {
     const labels: string[] = [];
-    for (const value of copy.channels) {
-      const raw = String(value ?? '').trim();
+    if (!Array.isArray(value)) return labels;
+    for (const item of value) {
+      const raw = String(item ?? '').trim();
       const normalized = raw.toLowerCase();
       if (!raw) continue;
-      if (normalized === 'all' || normalized === '全部') {
+      if (allowAll && (normalized === 'all' || normalized === '全部')) {
         if (!labels.includes('all')) labels.push('all');
         continue;
       }
@@ -2227,7 +2286,16 @@ function customerTravelToolArguments(toolName: string, args: Record<string, unkn
       const label = CUSTOMER_TRAVEL_REQUEST_LABELS[normalized] || raw;
       if (!labels.includes(label)) labels.push(label);
     }
-    copy.channels = labels;
+    return labels;
+  };
+  if (Array.isArray(copy.channels)) {
+    copy.channels = safeChannelLabels(copy.channels, true);
+  }
+  if (Array.isArray(copy.exclude_channels)) {
+    copy.exclude_channels = safeChannelLabels(copy.exclude_channels, false);
+  }
+  if (Array.isArray(copy.refresh_channels)) {
+    copy.refresh_channels = safeChannelLabels(copy.refresh_channels, true);
   }
   return copy;
 }
@@ -2342,9 +2410,7 @@ Deno.serve(async (request) => {
             conversationId,
             cache: {
               scopeId: `user:${user.id}:${customerTravelView ? 'customer' : 'internal'}`,
-              refreshChannels: Array.isArray(body?.refresh_channels)
-                ? body.refresh_channels.map((item: unknown) => String(item || '').trim()).filter(Boolean)
-                : [],
+              refreshChannels: travelStringList(body?.refresh_channels),
             },
             observe: async (observations: Parameters<typeof recordTravelChannelObservations>[1]) => {
           if (adminClient) await recordTravelChannelObservations(adminClient, observations);
@@ -2473,6 +2539,10 @@ Deno.serve(async (request) => {
           console.warn('recent travel search unavailable', error instanceof Error ? error.message : error);
         }
       }
+      const recentTravelContext = normaliseRecentTravelContext(body?.recent_travel_context, {
+        conversationId,
+        customerTravelView,
+      });
       const routeToolNames = new Set(route.toolNames);
       const selectedTools = availableChatTools
         .filter((tool) => routeToolNames.has(String(tool.function?.name || '')))
@@ -2485,7 +2555,7 @@ Deno.serve(async (request) => {
       ].filter(Boolean).join('\n');
       const chatMessages: any[] = [
         { role: 'system', content: `${chatPrompt(today, route, customerTravelView)}${routeRules ? `\n${routeRules}` : ''}` },
-        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, verified_business_context: modelBusinessContext, conversation_summary: String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch }) },
+        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, verified_business_context: modelBusinessContext, conversation_summary: String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch, recent_travel_context: recentTravelContext }) },
       ];
       let analysis: Record<string, unknown> | null = null;
       let draft: Record<string, unknown> | null = null;
