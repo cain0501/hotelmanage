@@ -919,7 +919,21 @@ async function scenarioVipCustomerPoints() {
     result: {
       ...base.result,
       rows: [
-        ...base.result.rows,
+        ...base.result.rows.map(row => row.channel_label === '高端权益价'
+          ? {
+              ...row,
+              offers: row.offers.map(offer => offer.price_kind === 'perks'
+                ? {
+                    ...offer,
+                    commission_estimate: 136,
+                    commission_estimate_percent: 8,
+                    commission_estimate_currency: 'CNY',
+                    commission_pretax_total: 1700,
+                    commission_estimate_note: '预计佣金按全程税前房费 CNY 1,700 × 8% 预估，不是平台承诺或已到账。',
+                  }
+                : offer),
+            }
+          : row),
         {
           row_id: 'row_vip_points',
           channel_label: '积分兑换',
@@ -977,21 +991,41 @@ async function scenarioVipCustomerPoints() {
     assert.equal(await page.locator('.r8-rate-commission').count(), 0);
     assert.equal(await page.locator('.r8-rate-internal').count(), 0);
     const boardHtml = await page.locator('.r8-quote-board').evaluate(element => element.innerHTML);
-    for (const forbidden of ['points_value', 'lowest_cash', 'cents_per_point', 'commission_estimate', 'channel_id', 'price_basis', 'directrate']) {
+    for (const forbidden of ['points_value', 'lowest_cash', 'cents_per_point', 'commission_amount', 'channel_id', 'price_basis', 'directrate']) {
       assert.equal(boardHtml.includes(forbidden), false, `VIP customer DOM must not contain ${forbidden}`);
     }
     await scrollPanelTo(page, '.r8-rate-panel', 'start');
     await shot(page, '17-vip-customer-points.png');
 
+    await page.locator('.r8-rate-panel .r8-rate-panel-close').first().click();
+    const flyBestRow = page.locator('.r8-rate-row').filter({ hasText: '高端权益价' }).first();
+    await flyBestRow.click();
+    const commissionPanel = page.locator('.r8-rate-panel').filter({ hasText: '预计佣金' }).first();
+    await commissionPanel.waitFor();
+    const commissionText = normalize(await commissionPanel.innerText());
+    assert.match(commissionText, /预计佣金/);
+    assert.match(commissionText, /¥136/);
+    assert.match(commissionText, /8%/);
+    assert.match(commissionText, /不是平台承诺或已到账/);
+    assert.equal(commissionText.includes('内部收益参考'), false);
+    assert.equal(commissionText.includes('不进入客户报价'), false);
+    assert.equal(await page.locator('.r8-rate-commission').count(), 1);
+    await scrollPanelTo(page, '.r8-rate-commission', 'center');
+    await shot(page, '18-vip-customer-flybest-commission.png');
+
     // A downgrade keeps the old history stored, but the browser immediately
-    // re-renders it without points because the current role is no longer VIP.
+    // re-renders it without points or the VIP-only commission estimate.
     await page.evaluate(() => {
       currentProfile = { ...currentProfile, role: 'user' };
       syncCustomerPointsAccess(currentProfile);
       renderAssistantConversation();
     });
-    await page.waitForFunction(() => !document.getElementById('assistantConversation')?.innerText.includes('积分兑换'));
+    await page.waitForFunction(() => {
+      const text = document.getElementById('assistantConversation')?.innerText || '';
+      return !text.includes('积分兑换') && !text.includes('预计佣金');
+    });
     assert.equal(await page.locator('.r8-rate-row').filter({ hasText: '积分兑换' }).count(), 0);
+    assert.equal(await page.locator('.r8-rate-commission').count(), 0, 'ordinary history must not keep the VIP-only FlyBest commission estimate');
     assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'VIP view and downgrade must not make extra supplier calls');
   } finally {
     await app.context.close();

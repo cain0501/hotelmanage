@@ -86,6 +86,18 @@ const CUSTOMER_OFFER_FIELDS: Array<[string, 'text' | 'number' | 'boolean']> = [
   ['price_per_room_per_night_cny', 'number'], ['price_all_rooms_per_night_cny', 'number'],
 ];
 
+// VIP-only customer-safe fields. The estimated FlyBest commission is shown to
+// VIP customers by owner policy; ordinary customers must never receive it.
+const VIP_CUSTOMER_OFFER_FIELDS: Array<[string, 'text' | 'number' | 'boolean']> = [
+  ['commission_estimate_percent', 'number'],
+  ['commission_pretax_total', 'number'],
+  ['commission_estimate', 'number'],
+  ['commission_estimate_currency', 'text'],
+  ['commission_estimate_note', 'text'],
+  ['commission_estimate_cny', 'number'],
+  ['commission_pretax_total_cny', 'number'],
+];
+
 const INTERNAL_OFFER_EXTRA_FIELDS: Array<[string, 'text' | 'number' | 'boolean']> = [
   ['rate_plan_name', 'text'], ['bed_type', 'text'], ['bed_class', 'text'],
   ['price_basis', 'text'], ['is_sandbox', 'boolean'],
@@ -110,7 +122,7 @@ const INTERNAL_OFFER_EXTRA_FIELDS: Array<[string, 'text' | 'number' | 'boolean']
 function normaliseOffer(input: UnknownRecord, customerView: boolean, allowCustomerPoints = false): UnknownRecord | null {
   if (customerView && !allowCustomerPoints && cleanText(input.price_kind) === 'points') return null;
   const fields = customerView
-    ? CUSTOMER_OFFER_FIELDS
+    ? [...CUSTOMER_OFFER_FIELDS, ...(allowCustomerPoints ? VIP_CUSTOMER_OFFER_FIELDS : [])]
     : [...CUSTOMER_OFFER_FIELDS, ...INTERNAL_OFFER_EXTRA_FIELDS];
   const output: UnknownRecord = {};
   for (const [field, kind] of fields) {
@@ -123,7 +135,9 @@ function normaliseOffer(input: UnknownRecord, customerView: boolean, allowCustom
       if (bool !== undefined) output[field] = bool;
     } else {
       const text = customerView
-        ? customerTravelText(value, '')
+        ? (allowCustomerPoints && field === 'commission_estimate_note'
+          ? cleanText(value, 320)
+          : customerTravelText(value, ''))
         : cleanText(value, field === 'reference_text' ? 800 : 240);
       if (text) output[field] = text;
     }

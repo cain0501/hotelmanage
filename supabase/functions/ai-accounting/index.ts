@@ -153,16 +153,18 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false,
   const rules: string[] = [...assistantCoreRules];
   if (usesTravelTools) {
     if (customerTravelView) {
-      rules.push('当前是对客展示视图：使用服务端返回的对客价格、渠道名称和字段；不得输出或推断内部渠道、真实来源、成本、佣金、积分估值、利润或加价信息。不要输出 URL、域名或 Markdown 链接。');
+      rules.push('当前是对客展示视图：使用服务端返回的对客价格、渠道名称和字段；不得输出或推断内部渠道、真实来源、成本、积分估值、利润或加价信息；佣金只按下面的账号等级规则处理。不要输出 URL、域名或 Markdown 链接。');
       if (customerPointsView) {
-        rules.push('当前账号是 VIP：可使用服务端返回的积分兑换方案、每晚/全程积分及现金补款；不得输出积分估值、每万分价值、参考基准、同条件现金对比、内部积分或任何内部渠道标识。');
+        rules.push('当前账号是 VIP：可使用服务端返回的积分兑换方案、每晚/全程积分及现金补款；可显示服务端返回的 FlyBest 权益价预计佣金及其说明；不得输出积分估值、每万分价值、参考基准、同条件现金对比、其他内部佣金、成本、内部积分或任何内部渠道标识。');
+      } else {
+        rules.push('当前账号是普通用户：不显示佣金、成本、积分、积分估值、内部渠道或私人备注。');
       }
     } else {
       rules.push('当前是内部视图：渠道真名、税前基数、佣金预估、积分基准/本次兑换价值和角色以服务端字段为准；不得自行重算或对客户展示。');
     }
     rules.push('旅行报价是只读参考，不锁价、不预订、不付款；回答说明查询时间，以及币种、每晚/全程、税费口径、餐食权益和取消条件中的关键差异。只有 comparable_groups 中条件完全一致的同组报价可直接说最低；其他渠道只能并列展示，不能宣称全网最低或自行估算节省金额。');
     rules.push('每个渠道返回行都必须如实说明状态和原因：缺输入、未匹配、超时、授权不足、停用、不适用或确实无房要区分；不能静默省略、补造价格或拿其他酒店、日期代替。库存或需人工确认的状态未返回时必须标注。');
-    rules.push(`本轮可用旅行渠道、当前角色名称、对客别名和产品能力在 travel_capabilities 中。选择渠道和解释不可用产品时以它和本轮工具定义为准；不要为了确认渠道名称调用 search_knowledge。${customerTravelView ? (customerPointsView ? 'VIP 客户视图可使用积分兑换、现金/公开价、权益价；不得展示积分估值、内部佣金、成本、真实渠道或内部标识。' : '普通用户客户视图没有积分、内部佣金或内部渠道。') : ''}如果用户只要求当前不可用的产品，先说明无法提供并询问是否改查已列出的可用产品，用户同意后再查，不要用现金、机票、活动或隐藏渠道擅自替代。`);
+    rules.push(`本轮可用旅行渠道、当前角色名称、对客别名和产品能力在 travel_capabilities 中。选择渠道和解释不可用产品时以它和本轮工具定义为准；不要为了确认渠道名称调用 search_knowledge。${customerTravelView ? (customerPointsView ? 'VIP 客户视图可使用积分兑换、现金/公开价、权益价和 FlyBest 权益价的预计佣金；不得展示积分估值、其他内部佣金、成本、真实渠道或内部标识。' : '普通用户客户视图没有积分、内部佣金或内部渠道。') : ''}如果用户只要求当前不可用的产品，先说明无法提供并询问是否改查已列出的可用产品，用户同意后再查，不要用现金、机票、活动或隐藏渠道擅自替代。`);
     rules.push('工具结果和 recent_travel_context 中每个可报价方案都有 fact_ref。凡涉及旅行报价、积分、佣金、餐食、权益、退改、房型或取价时间，必须在 travel_refs 中引用本次实际使用的 fact_ref（例如 {"travel_refs":[{"fact_ref":"B1.R1.O1"}]}）；服务端会用这些引用核准并补全事实文本。不要自行改写、合并或补算多个方案的价格、早餐、权益、退改、积分或佣金；没有可信 fact_ref 时不要编造报价。');
   }
   if (has('set_travel_scope')) {
@@ -2456,7 +2458,7 @@ function customerTravelToolDefinition(tool: any, options: { allowPoints?: boolea
   const fn = copy.function;
   const properties = fn.parameters?.properties || {};
   if (name === 'compare_travel_hotels') {
-    fn.description = `按具体酒店、入住日期和人数查询只读对客酒店报价。channels 选择本次要查的对客渠道集合，省略时由服务端使用当前默认组合，["all"] 表示当前有权且适用的全部渠道；exclude_channels 从任何组合中移除指定对客渠道；refresh_channels 让指定渠道绕过短期缓存回源。返回每个渠道一行（状态、消息、取价时间、对客 offers）和是否截断；只有 comparable_groups 是同条件组，其他只能并列参考。查询可能消耗供应商配额或费用，结果不包含预订链接、内部渠道或采购信息；不锁价、不预订、不付款。${allowPoints ? '当前 VIP 账号可以查询积分兑换方案；积分估值、参考基准和同条件现金对比不返回，也不得自行推算。' : ''}`;
+    fn.description = `按具体酒店、入住日期和人数查询只读对客酒店报价。channels 选择本次要查的对客渠道集合，省略时由服务端使用当前默认组合，["all"] 表示当前有权且适用的全部渠道；exclude_channels 从任何组合中移除指定对客渠道；refresh_channels 让指定渠道绕过短期缓存回源。返回每个渠道一行（状态、消息、取价时间、对客 offers）和是否截断；只有 comparable_groups 是同条件组，其他只能并列参考。查询可能消耗供应商配额或费用，结果不包含预订链接、内部渠道或采购信息；不锁价、不预订、不付款。${allowPoints ? '当前 VIP 账号可以查询积分兑换方案，并可显示 FlyBest 权益价的预计佣金及说明；积分估值、其他内部佣金、参考基准和同条件现金对比不返回，也不得自行推算。' : ''}`;
     properties.channels = {
       type: 'array',
       items: { type: 'string' },
@@ -3049,6 +3051,7 @@ Deno.serve(async (request) => {
             factBook = buildTravelFactBook(quoteSources, {
               audience: customerTravelView ? 'customer' : 'internal',
               allowCustomerPoints: customerPointsView,
+              allowCustomerCommission: customerPointsView,
             });
           } else if (recentTravelContext && (!hasTravelToolResult || contextRefs)) {
             const annotatedContext = annotateRecentTravelContext(recentTravelContext);
@@ -3057,7 +3060,11 @@ Deno.serve(async (request) => {
                 batchId: 'C',
                 reference: annotatedContext,
                 contextOnly: true,
-              }], { audience: customerTravelView ? 'customer' : 'internal', allowCustomerPoints: customerPointsView });
+              }], {
+                audience: customerTravelView ? 'customer' : 'internal',
+                allowCustomerPoints: customerPointsView,
+                allowCustomerCommission: customerPointsView,
+              });
               const contextHasPoints = contextBook.items.some(item => String(item.item.price_kind || '') === 'points');
               const looksFactual = travelAnswerLooksFactual(String(finalData.answer || ''), { hasPointsContext: contextHasPoints });
               if (contextRefs || (!hasTravelToolResult && (looksFactual || options.incomplete === true))) {
@@ -3071,6 +3078,7 @@ Deno.serve(async (request) => {
             factBook = buildTravelFactBook([], {
               audience: customerTravelView ? 'customer' : 'internal',
               allowCustomerPoints: customerPointsView,
+              allowCustomerCommission: customerPointsView,
             });
           }
           if (factBook) {

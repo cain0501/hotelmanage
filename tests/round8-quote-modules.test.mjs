@@ -317,15 +317,27 @@ assert.equal(runB.isEnded(), false);
   }
   assert.equal(JSON.stringify(vipCustomer).includes('points_value'), false);
   assert.equal(JSON.stringify(vipCustomer).includes('lowest_cash'), false);
+  const vipPerks = M.rowOffers(vipCustomer).find(item => item.view.priceKind === 'perks');
+  assert.ok(vipPerks, 'VIP sanitised fixture keeps the FlyBest benefits offer');
+  assert.equal(vipPerks.offer.commission_estimate, 136, 'VIP can receive the server estimated FlyBest commission');
+  assert.match(vipPerks.offer.commission_estimate_note, /预计佣金/);
+  assert.equal('commission_amount' in vipPerks.offer, false);
+  assert.equal(vipPerks.view.customerCommission?.commissionEstimate, 136);
   const vipContext = M.buildRecentTravelContext({ ...vipCustomer, query: points.result.query });
   assert.equal(JSON.stringify(vipContext).includes('points_per_night'), true, 'VIP recent context keeps the safe award fields');
   assert.equal(JSON.stringify(vipContext).includes('points_value_per_10k'), false);
+  assert.equal(JSON.stringify(vipContext).includes('commission_estimate'), true, 'VIP recent context keeps the safe FlyBest commission estimate');
 
   M.setCustomerPointsAccess(false);
   const ordinaryCustomer = M.sanitizeResultForAudience({ ...points.result, customer_pricing: true });
   assert.equal(M.pointsOffers(ordinaryCustomer).length, 0, 'ordinary customers lose points even from old or crafted history');
+  const ordinaryPerks = M.rowOffers(ordinaryCustomer).find(item => item.view.priceKind === 'perks');
+  assert.ok(ordinaryPerks, 'ordinary customer still sees the FlyBest benefits offer');
+  assert.equal('commission_estimate' in ordinaryPerks.offer, false, 'ordinary customer history drops the FlyBest commission estimate');
+  assert.equal(ordinaryPerks.view.customerCommission, null);
   const ordinaryContext = M.buildRecentTravelContext({ ...ordinaryCustomer, query: points.result.query });
   assert.equal(JSON.stringify(ordinaryContext).includes('points_per_night'), false);
+  assert.equal(JSON.stringify(ordinaryContext).includes('commission_estimate'), false);
 }
 
 console.log('Round 8 quote model and stream tests passed');

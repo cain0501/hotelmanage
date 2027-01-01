@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import { runTravelHotelComparison } from '../supabase/functions/ai-accounting/travel-comparison.ts';
+import {
+  annotateTravelReference,
+  buildTravelFactBook,
+  renderTravelFactResponse,
+} from '../supabase/functions/ai-accounting/travel-facts.ts';
 import { makeMcpServer, routerFetch, textPayload } from './support/mcp-fake.mjs';
 
 const CHECK_IN = '2027-01-11';
@@ -80,13 +85,14 @@ const input = {
   currency: 'USD',
 };
 
-const context = (customerTravelView = false) => ({
+const context = (customerTravelView = false, customerPointsView = false) => ({
   env,
   fetchImpl: routerFetch([mytour, flybest]),
   rows,
   settingsReady: true,
   confirmedHotelProfiles: [],
   ...(customerTravelView ? { customerTravelView: true } : {}),
+  ...(customerPointsView ? { customerPointsView: true } : {}),
 });
 
 const internal = await runTravelHotelComparison(input, context(false));
@@ -126,4 +132,39 @@ assert.equal(JSON.stringify(customer).includes('commission'), false, 'customer r
 assert.equal(JSON.stringify(customer).includes('FlyBest'), false, 'customer result must use only the customer-facing channel name');
 assert.equal(JSON.stringify(customer).includes('flybest'), false, 'customer result must not expose the internal channel id');
 
-console.log('Customer FlyBest regression passed: ordinary users get the enabled FlyBest benefits channel without a saved hotel profile, at the original FlyBest price, with commission and internal fields hidden');
+// VIP customer: same FlyBest original price, but owner policy allows the
+// FlyBest estimated commission to be displayed to this customer tier.
+const vip = await runTravelHotelComparison(input, context(true, true));
+const vipCustomerRow = vip.rows.find(row => row.channel_label === '高端权益价');
+assert.ok(vipCustomerRow, 'VIP customer still sees the high-end benefits channel');
+assert.equal('channel_id' in vipCustomerRow, false);
+const vipCustomerOffer = vipCustomerRow.offers.find(offer => offer.price_kind === 'perks');
+assert.ok(vipCustomerOffer, 'VIP customer FlyBest view contains the benefits offer');
+assert.equal(vipCustomerOffer.total_price, 2982.93, 'VIP FlyBest price stays the original quote');
+assert.equal(vipCustomerOffer.commission_estimate, internalOffer.commission_estimate, 'VIP FlyBest commission estimate matches the server internal estimate');
+assert.equal(vipCustomerOffer.commission_estimate_percent, internalOffer.commission_estimate_percent);
+assert.equal(vipCustomerOffer.commission_estimate_currency, internalOffer.commission_estimate_currency);
+assert.match(vipCustomerOffer.commission_estimate_note, /预计佣金/, 'VIP customer gets the estimate explanation');
+assert.equal('commission_amount' in vipCustomerOffer, false, 'VIP customer gets the estimate, not an actual commission amount');
+assert.equal(JSON.stringify(vip).includes('FlyBest'), false, 'VIP customer result still hides the internal supplier name');
+assert.equal(JSON.stringify(vip).includes('flybest'), false, 'VIP customer result still hides the internal channel id');
+assert.equal(JSON.stringify(vip).includes('directrate'), false, 'VIP FlyBest-only result still hides Directrate');
+const annotatedVip = annotateTravelReference(vip, 'B1');
+const vipBook = buildTravelFactBook([{ batchId: 'B1', reference: annotatedVip }], {
+  audience: 'customer',
+  allowCustomerCommission: true,
+});
+const vipFact = vipBook.items.find(item => item.item.price_kind === 'perks' && item.item.commission_estimate === vipCustomerOffer.commission_estimate);
+assert.ok(vipFact, 'VIP facts retain the estimated FlyBest commission');
+const vipFactAnswer = renderTravelFactResponse(vipBook, { travelRefs: [{ fact_ref: vipFact.fact_ref }] });
+assert.match(vipFactAnswer.answer, /预计佣金/);
+assert.match(vipFactAnswer.answer, /2982\.93|2,982\.93/);
+const ordinaryBook = buildTravelFactBook([{ batchId: 'B1', reference: annotatedVip }], {
+  audience: 'customer',
+});
+const ordinaryFact = ordinaryBook.items.find(item => item.item.price_kind === 'perks');
+assert.ok(ordinaryFact);
+const ordinaryFactAnswer = renderTravelFactResponse(ordinaryBook, { travelRefs: [{ fact_ref: ordinaryFact.fact_ref }] });
+assert.doesNotMatch(ordinaryFactAnswer.answer, /预计佣金/, 'ordinary customer facts must not render the VIP commission estimate');
+
+console.log('Customer FlyBest regression passed: ordinary users see FlyBest benefits without commission; VIP customers see the same original price plus the server-estimated FlyBest commission, with internal ids hidden');

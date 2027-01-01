@@ -1068,6 +1068,9 @@
       const originalOffers=Array.isArray(row.offers)?row.offers:[];
       if(Array.isArray(next.offers))next.offers=next.offers.map(sanitizeCustomerOfferText);
       if(!pointsAllowed&&Array.isArray(next.offers)){
+        for(const offer of next.offers){
+          for(const field of ['commission_estimate','commission_estimate_percent','commission_estimate_currency','commission_estimate_note','commission_estimate_cny','commission_pretax_total','commission_pretax_total_cny']) delete offer[field];
+        }
         next.offers=next.offers.filter(offer=>offer?.price_kind!=='points');
         if(originalOffers.length&&originalOffers.every(offer=>offer?.price_kind==='points'))return null;
       }

@@ -126,7 +126,8 @@ const vipPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({
   const prompt = customerPromptFor({ text: '梅森酒店双卧别墅多少钱？', travelEnabled: true });
   assert.match(prompt, /CORE_RULE_1/);
   assert.match(prompt, /当前是对客展示视图/, 'customer prompts carry the customer-safe role rule');
-  assert.match(prompt, /不得输出或推断内部渠道、真实来源、成本、佣金、积分估值、利润或加价信息/, 'customer prompts state the internal-field boundary');
+  assert.match(prompt, /不得输出或推断内部渠道、真实来源、成本、积分估值、利润或加价信息/, 'customer prompts state the internal-field boundary');
+  assert.match(prompt, /当前账号是普通用户：不显示佣金、成本、积分/, 'ordinary customer prompts keep commission and points hidden');
   assert.match(prompt, /旅行报价是只读参考/, 'customer travel prompts state reference-price semantics');
   assert.doesNotMatch(prompt, /当前是内部视图/, 'customer prompts do not receive the internal view rule');
   assert.doesNotMatch(prompt, /内部 FlyBest 预计佣金/, 'customer prompts do not receive internal commission rules');
@@ -137,6 +138,7 @@ const vipPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({
   assert.match(prompt, /当前账号是 VIP/, 'VIP prompts carry the points allowance');
   assert.match(prompt, /积分兑换/, 'VIP prompts may use award offers');
   assert.match(prompt, /不得输出积分估值、每万分价值、参考基准、同条件现金对比/, 'VIP prompts still hide internal points valuation');
+  assert.match(prompt, /FlyBest 权益价预计佣金/, 'VIP prompts may use the server FlyBest commission estimate');
   assert.doesNotMatch(prompt, /普通用户客户视图没有积分/, 'VIP prompts do not carry the ordinary-user points prohibition');
 }
 

@@ -84,6 +84,8 @@ export type TravelFactBatch = {
 
 export type TravelFactBook = {
   audience: TravelFactAudience;
+  /** VIP customers may receive FlyBest's estimated commission in facts. */
+  allow_customer_commission?: boolean;
   context_only: boolean;
   batches: TravelFactBatch[];
   rows: TravelFactRow[];
@@ -481,10 +483,11 @@ function currentContextItems(reference: Rec, allowCustomerPoints = false): Trave
  */
 export function buildTravelFactBook(
   sources: TravelFactSource[],
-  options: { audience: TravelFactAudience; allowCustomerPoints?: boolean },
+  options: { audience: TravelFactAudience; allowCustomerPoints?: boolean; allowCustomerCommission?: boolean },
 ): TravelFactBook {
   const audience = options.audience;
   const allowCustomerPoints = options.allowCustomerPoints === true;
+  const allowCustomerCommission = audience === 'customer' && options.allowCustomerCommission === true;
   const batches: TravelFactBatch[] = [];
   const current = new Map<string, TravelFactRow>();
   const order: string[] = [];
@@ -609,6 +612,7 @@ export function buildTravelFactBook(
   const byRef = new Map(items.map(item => [item.fact_ref, item]));
   return {
     audience,
+    allow_customer_commission: allowCustomerCommission,
     context_only: contextOnly,
     batches,
     rows,
@@ -801,19 +805,27 @@ function inventoryText(record: Rec): string {
   return '';
 }
 
-function commissionText(record: Rec, audience: TravelFactAudience): string {
-  if (audience !== 'internal') return '';
+function commissionText(record: Rec, audience: TravelFactAudience, allowCustomerCommission = false): string {
+  if (audience !== 'internal' && !allowCustomerCommission) return '';
   const estimate = asNumber(record.commission_estimate);
   const percent = asNumber(record.commission_estimate_percent);
   const currency = asText(record.commission_estimate_currency) || asText(record.currency);
-  if (estimate === undefined) return asText(record.commission_known) === 'false' || record.commission_known === false ? '预计佣金待核' : '';
-  return `预计佣金 ${money(estimate, currency)}${percent !== undefined ? `（${formatNumber(percent)}%，内部估算）` : '（内部估算）'}`;
+  if (estimate === undefined) {
+    if (audience === 'internal' && (asText(record.commission_known) === 'false' || record.commission_known === false)) return '预计佣金待核';
+    if (allowCustomerCommission) {
+      return `预计佣金待核${percent !== undefined ? `（${formatNumber(percent)}%，按税前房费估算）` : ''}`;
+    }
+    return '';
+  }
+  const basis = audience === 'internal' ? '内部估算' : '按税前房费估算';
+  return `预计佣金 ${money(estimate, currency)}${percent !== undefined ? `（${formatNumber(percent)}%，${basis}）` : `（${basis}）`}`;
 }
 
-function offerLine(item: TravelFactItem, audience: TravelFactAudience): string {
+function offerLine(item: TravelFactItem, audience: TravelFactAudience, allowCustomerCommission = false): string {
   const record = item.item;
   const rawChannel = item.channel_label || '渠道';
   const priceKind = asText(record.price_kind);
+  const flyBestPerks = priceKind === 'perks' && /flybest|权益价|高端权益价/i.test(`${rawChannel} ${item.channel_id || ''}`);
   const channel = priceKind === 'cash' && /flybest|权益价|高端权益价/i.test(`${rawChannel} ${item.channel_id || ''}`)
     ? `${rawChannel}（公开价）`
     : rawChannel;
@@ -880,7 +892,7 @@ function offerLine(item: TravelFactItem, audience: TravelFactAudience): string {
   if (perks) parts.push(perks);
   const inventory = inventoryText(record);
   if (inventory) parts.push(inventory);
-  const commission = commissionText(record, audience);
+  const commission = commissionText(record, audience, allowCustomerCommission && flyBestPerks);
   if (commission) parts.push(commission);
   return parts.join('；');
 }
@@ -1326,7 +1338,7 @@ export function renderTravelFactResponse(
     }
     for (const group of groups.values()) {
       lines.push(scopeHeading(group[0].scope));
-      for (const item of group) lines.push(`- ${offerLine(item, audience)}`);
+      for (const item of group) lines.push(`- ${offerLine(item, audience, book.allow_customer_commission === true)}`);
     }
     if (!selectedQuotes.length && quoteItems.length > quoteEntries.length) {
       lines.push(`另有 ${quoteItems.length - quoteEntries.length} 个方案，请查看下方报价表。`);

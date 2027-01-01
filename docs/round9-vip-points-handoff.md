@@ -1,13 +1,13 @@
 # 2027-01-02 VIP / 普通用户积分分层交接
 
-更新时间：2027-01-02 00:38（Asia/Shanghai）。工作分支：`round9-autonomous-pricing`。
+更新时间：2027-01-02 01:02（Asia/Shanghai）。工作分支：`round9-autonomous-pricing`。
 
 ## 1. 本次结果
 
-- 现有客户账号升级为 **VIP**，可以查看酒店积分兑换；管理员和员工内部视图保持不变。
+- 现有客户账号升级为 **VIP**，可以查看酒店积分兑换和 FlyBest“高端权益价”的服务端预计佣金；管理员和员工内部视图保持不变。
 - 新增“**普通用户**”账号等级，默认没有积分，不调用、不显示积分渠道。
 - 管理端“用户管理”支持账号等级显示、创建时选择等级，以及把已有客户在 VIP / 普通用户之间调整。
-- FlyBest 对普通客户的既有行为不变：展示“高端权益价”，按原报价、不加价、不显示佣金。
+- FlyBest 对普通客户的既有行为不变：展示“高端权益价”，按原报价、不加价、不显示佣金、公开价行或真实渠道。
 
 ## 2. 数据库与账号
 
@@ -24,7 +24,7 @@
 
 | 位置 | 行为 |
 | --- | --- |
-| `profiles.role` | `admin` / `vip` / `user`；`vip` 有积分，`user` 没有积分 |
+| `profiles.role` | `admin` / `vip` / `user`；`vip` 有积分和 FlyBest 预计佣金，`user` 两者都没有 |
 | `public/app.js` | 列表显示管理员 / VIP / 普通用户；创建时提交所选等级；非管理员账号提供“设为 VIP / 设为普通用户”按钮 |
 | `public/index.html` | 直接开通账号表单新增等级下拉框，默认普通用户 |
 | `supabase/functions/admin-users` | 创建账号只接受 `vip` 或 `user`；新增 `update_role` 操作，仅管理员可调用，禁止改动管理员账号，并写入审计日志 |
@@ -40,23 +40,24 @@
   - 允许：`offer_id`、`price_kind`、安全币种、房型/床型/餐食/退改/库存、`points_per_night`、`points_total`、`cash_copay`、`cash_fees`、`points_program` 和安全 `price_note`。
   - 禁止：`points_value_per_10k`、基准、优势判断、`lowest_cash`、`cents_per_point`、`points_cash_total`、内部 `points_copay` / `points_fees`、`award_type`、`rate_plan_name`、`price_basis`、佣金/成本和内部渠道 ID。
   - 客户行的渠道显示名为“积分兑换”，不带 `channel_id`。
+- VIP 的 FlyBest 权益价（`price_kind=perks`）可额外输出服务端预计佣金：`commission_estimate`、`commission_estimate_percent`、`commission_estimate_currency`、`commission_pretax_total`、`commission_estimate_note` 及 CNY 参考字段。普通用户和员工生成的客户现金报价都不接收这些字段；不输出 `commission_amount` 等实际佣金或成本。
 - `travel-scope.ts`、`travel-context.ts`、`travel-facts.ts` 同步支持 VIP 的安全积分事实；普通用户即使提交旧积分上下文，积分 offer 仍会被过滤。
 - 员工生成客户现金报价的 `customer_quotes` 不包含积分；积分不能变成现金客户报价或订单成本。
 
 ## 5. 前端展示
 
 - `round8-quote-model.js` 的客户脱敏白名单允许安全积分字段，但由当前服务端账号等级控制开关；`setCustomerPointsAccess` 只由 `app.js` 设置。
-- `round8-quote-ui.js` 的客户积分详情只显示每晚积分、全程积分、积分计划、现金补款、额外费用及库存/退改说明；不显示内部估值、基准、同条件现金对比或佣金。
-- 降级为普通用户后，前端立即用当前角色重新过滤旧历史：积分行消失，不留下空行、失败行或“积分兑换”标签。
-- `travel-channels.js` 的旧历史渲染也按当前角色移除普通用户的积分行。
-- 前端缓存版本：`app.js?v=20270102-0036`、`travel-channels.js?v=20270102-0036`、`round8-quote-model.js?v=20270102-0039`、`round8-quote-ui.js?v=20270102-0039`。
+- `round8-quote-ui.js` 的客户积分详情只显示每晚积分、全程积分、积分计划、现金补款、额外费用及库存/退改说明；不显示内部估值、基准或同条件现金对比。VIP 的 FlyBest 详情显示“预计佣金”金额及说明，不显示“内部收益参考”或“不进入客户报价”等内部文案。
+- 降级为普通用户后，前端立即用当前角色重新过滤旧历史：积分行消失，不留下空行、失败行或“积分兑换”标签；FlyBest 佣金字段和详情也会消失。
+- `travel-channels.js` 的旧历史渲染也按当前角色移除普通用户的积分行和 FlyBest 佣金字段。
+- 前端缓存版本：`app.js?v=20270102-0036`、`travel-channels.js?v=20270102-0101`、`round8-quote-model.js?v=20270102-0101`、`round8-quote-ui.js?v=20270102-0101`。
 
 ## 6. 生产部署状态
 
 | 项目 | 状态 |
 | --- | --- |
 | 数据库迁移 | 已应用，版本 `20270102110000` |
-| `ai-accounting` | ACTIVE，版本 **86** |
+| `ai-accounting` | ACTIVE，版本 **87** |
 | `admin-users` | ACTIVE，版本 **7** |
 | 前端 | 已更新缓存版本；由 GitHub Pages workflow 发布 |
 
@@ -64,13 +65,15 @@
 
 - 单元测试：**85/85 通过**。
   - 新增 `tests/round9-vip-points-regression.mjs`：VIP/普通用户选路、真实 Directrate 模拟回包、客户安全字段、积分上下文/事实、客户范围声明。
-  - 扩展 `tests/round8-quote-modules.test.mjs`：VIP 客户脱敏和普通用户旧积分过滤。
+  - 扩展 `tests/round8-quote-modules.test.mjs`：VIP 客户脱敏、普通用户旧积分过滤，以及 VIP 佣金字段开关。
+  - 扩展 `tests/round9-customer-flybest-regression.mjs`：VIP FlyBest 预计佣金与服务端内部估算一致，普通用户不返回佣金；事实渲染区分 VIP/普通用户。
 - TypeScript：`tsconfig.round7.json`、`tsconfig.round6.json` 均通过。
 - Round 8 浏览器回归通过，新增 VIP 场景：
   - VIP 客户可见“积分兑换”行和积分详情。
-  - 页面不出现积分估值、基准、同条件现金对比、佣金、内部渠道。
-  - 降级到普通用户后积分行立即消失。
-- 证据目录：`E:\hotelmanage-round7-evidence\round9\ui-vip\`，包含单元日志、浏览器日志、迁移日志和 `17-vip-customer-points.png`。
+  - 页面不出现积分估值、基准、同条件现金对比、实际佣金、内部渠道。
+  - VIP 的 FlyBest 详情显示“预计佣金 ¥136”和 8% 说明；普通用户不显示。
+  - 降级到普通用户后积分行和 FlyBest 佣金立即消失。
+- 证据目录：`E:\hotelmanage-round7-evidence\round9\ui-vip\`，包含单元日志、浏览器日志、迁移日志、`17-vip-customer-points.png` 和 `18-vip-customer-flybest-commission.png`。
 - 说明：自动化供应商调用使用本地脱敏模拟 MCP；本轮没有再次发起真实供应商付费查询。
 
 ## 8. 已知边界

@@ -39,6 +39,20 @@ assert.equal('commission_estimate' in customer, false);
 assert.equal('commission_pretax_total' in customer, false);
 assert.equal('commission_estimate_note' in customer, false);
 assert.equal(JSON.stringify(customer).includes('佣金'), false);
+const vipCustomer = buildCustomerHotelOffer(flyBest, 'flybest', NIGHTS, ROOMS, '', { allowCommission: true });
+assert.ok(vipCustomer);
+assert.equal(vipCustomer.total_price, 3000);
+assert.equal(vipCustomer.commission_estimate_percent, 8);
+assert.equal(vipCustomer.commission_estimate, 200);
+assert.equal(vipCustomer.commission_pretax_total, 2500);
+assert.equal(vipCustomer.commission_estimate_currency, 'CNY');
+assert.match(vipCustomer.commission_estimate_note, /CNY 2500 × 8% 预估/);
+assert.equal('commission_amount' in vipCustomer, false, 'VIP sees the estimate, not an actual commission amount');
+const rollingWithVipFlag = buildCustomerHotelOffer({
+  ...flyBest, priceKind: 'cash', priceBasis: 'channel_reference',
+}, 'rollinggo', NIGHTS, ROOMS, '', { allowCommission: true });
+assert.ok(rollingWithVipFlag);
+assert.equal('commission_estimate' in rollingWithVipFlag, false, 'VIP commission allowance is FlyBest-only');
 
 // Only the tax-inclusive 3000 total is present: 8% (240) must not appear.
 {

@@ -269,6 +269,12 @@
   function sanitizeCustomerOffer(offer) {
     if (!offer || typeof offer !== 'object') return null;
     const safe = {};
+    const vipCustomerFields = [
+      'points_per_night', 'points_total', 'cash_copay', 'cash_fees', 'points_program',
+      'commission_estimate_percent', 'commission_pretax_total', 'commission_estimate',
+      'commission_estimate_currency', 'commission_estimate_note',
+      'commission_estimate_cny', 'commission_pretax_total_cny',
+    ];
     const fields = [
       'offer_id', 'price_kind', 'currency', 'price_per_night', 'total_price',
       'price_per_room_per_night', 'price_all_rooms_per_night', 'total_is_estimate',
@@ -279,11 +285,17 @@
       'exchange_rate_to_cny', 'price_per_night_cny', 'total_price_cny',
       'price_per_room_per_night_cny', 'price_all_rooms_per_night_cny',
       'points_per_night', 'points_total', 'cash_copay', 'cash_fees', 'points_program',
+      'commission_estimate_percent', 'commission_pretax_total', 'commission_estimate',
+      'commission_estimate_currency', 'commission_estimate_note',
+      'commission_estimate_cny', 'commission_pretax_total_cny',
     ];
     for (const field of fields) {
       if (offer[field] !== undefined) safe[field] = field === 'perks' && Array.isArray(offer[field])
         ? offer[field].map(item => text(item)).filter(Boolean)
         : offer[field];
+    }
+    if (!customerPointsAccess) {
+      for (const field of vipCustomerFields) delete safe[field];
     }
     if (safe.price_kind === 'points' && !customerPointsAccess) return null;
     return safe;
@@ -377,6 +389,24 @@
     const isPoints = offer?.price_kind === 'points';
     const internal = result?.customer_pricing !== true;
     const channelLabel = text(row?.channel_label || row?.channel_id);
+    const hasCustomerCommission = !internal && (
+      offer?.commission_estimate !== undefined
+      || offer?.commission_estimate_percent !== undefined
+      || Boolean(text(offer?.commission_estimate_note))
+    );
+    const customerCommission = hasCustomerCommission ? {
+      commissionEstimate: number(offer?.commission_estimate),
+      commissionEstimateCurrency: text(offer?.commission_estimate_currency || currency),
+      commissionEstimatePercent: number(offer?.commission_estimate_percent),
+      commissionPretaxTotal: number(offer?.commission_pretax_total),
+      commissionPretaxTotalCny: number(offer?.commission_pretax_total_cny),
+      commissionEstimateNote: text(offer?.commission_estimate_note),
+      commissionKnown: false,
+      commissionAmount: null,
+      commissionEstimateCny: number(offer?.commission_estimate_cny),
+      commissionAmountCny: null,
+      commissionRatePercent: number(offer?.commission_estimate_percent),
+    } : null;
     return {
       id: text(offer?.offer_id),
       rowId: text(row?.row_id),
@@ -450,6 +480,7 @@
         centsPerPoint: number(offer?.cents_per_point),
         isCustomerPrice: offer?.is_customer_price === true,
       } : null,
+      customerCommission,
     };
   }
 
@@ -679,7 +710,12 @@
       'points_cash_currency', 'points_copay', 'points_fees', 'points_program', 'points_value_basis',
       'commission_amount_cny', 'commission_estimate_cny', 'commission_pretax_total_cny',
     ];
-    const safeCustomerPointsFields = ['points_per_night', 'points_total', 'cash_copay', 'cash_fees', 'points_program'];
+    const safeCustomerPointsFields = [
+      'points_per_night', 'points_total', 'cash_copay', 'cash_fees', 'points_program',
+      'commission_estimate_percent', 'commission_pretax_total', 'commission_estimate',
+      'commission_estimate_currency', 'commission_estimate_note',
+      'commission_estimate_cny', 'commission_pretax_total_cny',
+    ];
     const fields = customer
       ? [...offerFields, ...(customerPointsAccess ? safeCustomerPointsFields : [])]
       : [...offerFields, ...internalExtras];

@@ -1706,8 +1706,10 @@ export function buildInternalHotelOffer(
 
 /**
  * Rebuild the customer-visible offer from an explicit allow-list. Nested
- * supplier text, internal ids, commission, cost, points valuations, sandbox
- * states and booking links cannot pass through because they are never copied.
+ * supplier text, internal ids, cost, points valuations, sandbox states and
+ * booking links cannot pass through. The one explicit exception is the
+ * server-calculated FlyBest estimated commission for a VIP customer; ordinary
+ * customers and staff-generated cash quotes never receive it.
  */
 export function buildCustomerHotelOffer(
   offer: TravelOffer,
@@ -1715,7 +1717,7 @@ export function buildCustomerHotelOffer(
   nights: number,
   rooms: number,
   idSalt = '',
-  options: { allowPoints?: boolean } = {},
+  options: { allowPoints?: boolean; allowCommission?: boolean } = {},
 ): ComparisonOffer | null {
   if (channelId === 'ctrip' && offer.priceKind === 'reference_text') {
     if (offer.isSandbox === true) return null;
@@ -1796,6 +1798,38 @@ export function buildCustomerHotelOffer(
   });
   if (total === null) return null;
   const views = stayMoneyViews(total, nights, rooms);
+  // VIP customers may see the FlyBest estimated commission that the internal
+  // view already calculates. Ordinary customers never receive these fields,
+  // and staff-generated cash customer quotes keep them off as well.
+  let vipCommission: Partial<ComparisonOffer> = {};
+  if (channelId === 'flybest' && offer.priceKind === 'perks' && options.allowCommission === true && offer.commissionKnown !== true) {
+    const rawEstimateBase = offer.pretaxRoomTotal;
+    const rawEstimateCurrency = offer.pretaxCurrency;
+    const estimateBaseMatchesCurrency = typeof rawEstimateBase === 'number'
+      && Number.isFinite(rawEstimateBase)
+      && rawEstimateBase > 0
+      && Boolean(rawEstimateCurrency)
+      && Boolean(offer.currency)
+      && rawEstimateCurrency === offer.currency;
+    const estimateBase = estimateBaseMatchesCurrency ? rawEstimateBase : undefined;
+    const estimateCurrency = estimateBaseMatchesCurrency ? rawEstimateCurrency : undefined;
+    const currencyMismatch = Boolean(
+      rawEstimateBase !== undefined
+      && rawEstimateCurrency
+      && offer.currency
+      && rawEstimateCurrency !== offer.currency,
+    );
+    const estimateRate = offer.flyBestEstimateRate === 9 ? 9 : 8;
+    const estimate = flyBestEstimate(estimateBase, estimateCurrency, estimateRate);
+    vipCommission = {
+      ...estimate,
+      commission_estimate_note: estimate.commission_pretax_total !== undefined
+        ? `预计佣金按全程税前房费 ${estimate.commission_estimate_currency || estimateCurrency} ${estimate.commission_pretax_total} × ${estimateRate}% 预估${estimateRate === 9 ? '（全款/预订时付清）' : ''}，不是平台承诺或已到账。`
+        : currencyMismatch
+          ? `税前房费币种与报价币种不一致，按税前房费 × ${estimateRate}% 预估，待核税前房费`
+          : `按税前房费 × ${estimateRate}% 预估，待核税前房费${estimateRate === 9 ? '（全款/预订时付清）' : ''}`,
+    };
+  }
   return {
     offer_id: travelOfferId(channelId, offer, idSalt),
     price_kind: offer.priceKind,
@@ -1820,6 +1854,7 @@ export function buildCustomerHotelOffer(
       ? offer.inventoryRemaining
       : null,
     is_on_request: offer.isOnRequest ?? null,
+    ...vipCommission,
     hotel_name: offer.hotelName,
     price_note: '对客参考价，最终以奢隐确认为准；不含订单、GMV 或收款含义。',
     is_customer_price: true,
@@ -2498,7 +2533,10 @@ export async function runTravelHotelComparison(
       const allCustomerOffers = sandboxHit && allowSandboxTest
         ? []
         : prepared.allOffers
-            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms, idSalt, { allowPoints: customerPointsView }))
+            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms, idSalt, {
+              allowPoints: customerPointsView,
+              allowCommission: customerPointsView,
+            }))
             .filter((offer): offer is ComparisonOffer => offer !== null);
       if (sandboxHit && !allowSandboxTest) {
         const row: HotelComparisonRow = {
@@ -2526,7 +2564,10 @@ export async function runTravelHotelComparison(
       const customerOffers = sandboxHit && allowSandboxTest
         ? []
         : result.offers
-            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms, idSalt, { allowPoints: customerPointsView }))
+            .map(offer => buildCustomerHotelOffer(offer, view.id, nights, rooms, idSalt, {
+              allowPoints: customerPointsView,
+              allowCommission: customerPointsView,
+            }))
             .filter((offer): offer is ComparisonOffer => offer !== null);
       if (customerView) {
         let status: ComparisonRowStatus = result.status === 'ok'

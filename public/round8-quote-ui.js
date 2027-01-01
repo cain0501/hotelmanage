@@ -425,8 +425,8 @@
   }
 
   function commissionSummary(view) {
-    if (!view.internal) return null;
-    const info = view.internal;
+    const info = view.internal || view.customerCommission;
+    if (!info) return null;
     if (info.commissionEstimate === null && info.commissionEstimatePercent === null && !info.commissionEstimateNote) return null;
     const currency = info.commissionEstimateCurrency || view.currency;
     const percent = info.commissionEstimatePercent ?? 8;
@@ -446,6 +446,13 @@
   function renderInternalCommission(view) {
     const summary = commissionSummary(view);
     if (!summary) return '';
+    if (!view.internal && view.customerCommission) {
+      return `<div class="r8-rate-commission">
+        <strong>${esc(summary.amountLine)}</strong>
+        <div>${esc(summary.detail)}</div>
+        <span class="r8-internal-note">仅为预估，不是平台承诺或已到账。</span>
+      </div>`;
+    }
     return `<div class="r8-internal-block">
       <span class="r8-private-tag">内部收益参考</span>
       <strong>${esc(summary.amountLine)}</strong>
@@ -944,7 +951,7 @@
   function renderRateDetail(group, item, options) {
     const view = item.view;
     const { customer, strictIds, query } = options;
-    const info = view.internal || {};
+    const info = view.internal || view.customerCommission || {};
     const isPoints = view.isPoints;
     const badges = [];
     const addBadge = (label, tone = 'outline') => {
@@ -970,7 +977,7 @@
     let priceBlock = '';
     let compareBlock = '';
     const showCny = Boolean(view.currency && view.currency !== 'CNY');
-    const commission = !customer ? commissionSummary(view) : null;
+    const commission = (!customer || view.customerCommission) ? commissionSummary(view) : null;
     if (isPoints) {
       const points = renderRatePointsDetail(view, query, view.currency, customer);
       priceBlock = points.price;
