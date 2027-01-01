@@ -1828,7 +1828,7 @@ function selectedViewResultMessage(view: TravelChannelAdminView, kind: 'hotel' |
   return '';
 }
 
-const HOTEL_OFFER_DISPLAY_LIMIT = 12;
+const HOTEL_OFFER_DISPLAY_LIMIT = 20;
 
 function emptyMatchSummary(keyword: string | undefined): HotelMatchSummary {
   const rawKeyword = String(keyword || '').trim();

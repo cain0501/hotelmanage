@@ -289,4 +289,18 @@ const compare = keyword => runTravelHotelComparison(
   assert.equal(comparedOffers.find(offer => offer.cancel_policy.startsWith('免费取消')).refundable, true);
 }
 
-console.log('Round 8 room/channel regression passed: RollingGo A03/A04 keyword-before-truncate, two-bedroom/twin/king/single classification, Chinese 双卧/双人床 variants, mixed free-then-nonrefundable policy, breakfast and cancellation buckets, and explicit fallback');
+// The final display list is capped at 20 plans per channel after grouping; the
+// cap is reported in match_summary so the UI can explain the truncation.
+{
+  extraRates = Array.from({ length: 30 }, (_, index) =>
+    rawRate(`cap-${index}`, `Cap Room ${index}`, '1 King Bed', 'Room only', 0, '不可取消', 7000 + index));
+  const capped = await compare();
+  extraRates = [];
+  assert.equal(capped.rows.length, 1);
+  assert.equal(capped.rows[0].offers.length, 20);
+  assert.equal(capped.rows[0].match_summary.returned_offers, 20);
+  assert.equal(capped.rows[0].match_summary.total_offers > 20, true);
+  assert.equal(capped.rows[0].match_summary.truncated, true);
+}
+
+console.log('Round 8 room/channel regression passed: RollingGo A03/A04 keyword-before-truncate, two-bedroom/twin/king/single classification, Chinese 双卧/双人床 variants, mixed free-then-nonrefundable policy, breakfast and cancellation buckets, explicit fallback, and the 20-plan per-channel display cap');

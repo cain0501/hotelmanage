@@ -16,7 +16,8 @@
   const byId = id => document.getElementById(id);
   const numberFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
   const prefersReducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-  const RATE_TABLE_DEFAULT_ROOMS = 3;
+  const RATE_TABLE_DEFAULT_OFFERS = 5;
+  const RATE_TABLE_MAX_OFFERS = 20;
   const roundMoney = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
   const ICONS = {
     pin: '<path d="M12 21s6-5.1 6-11a6 6 0 1 0-12 0c0 5.9 6 11 6 11Z"/><circle cx="12" cy="10" r="2.2"/>',
@@ -1107,8 +1108,12 @@
   function renderRateBlock(group, options) {
     const { scope, result, customer, viewState, strictIds, selectedId, query } = options;
     const expanded = viewState.extrasOpen.has(group.key);
-    const visibleRooms = expanded ? group.rooms : group.rooms.slice(0, RATE_TABLE_DEFAULT_ROOMS);
-    const extraRooms = Math.max(0, group.rooms.length - RATE_TABLE_DEFAULT_ROOMS);
+    const orderedItems = group.rooms.flatMap(room => room.items);
+    const cappedCount = Math.min(orderedItems.length, RATE_TABLE_MAX_OFFERS);
+    const defaultCount = Math.min(cappedCount, RATE_TABLE_DEFAULT_OFFERS);
+    const visibleItems = orderedItems.slice(0, expanded ? cappedCount : defaultCount);
+    const hiddenOffers = Math.max(0, cappedCount - defaultCount);
+    const capped = orderedItems.length > RATE_TABLE_MAX_OFFERS;
     const bodyId = `r8-rate-rows-${group.rowIndex}`;
     const colgroup = customer
       ? '<col class="r8-col-channel" /><col class="r8-col-room" /><col class="r8-col-meal" /><col class="r8-col-avg" /><col class="r8-col-total" /><col class="r8-col-cancel" />'
@@ -1116,13 +1121,13 @@
     const head = customer
       ? '<tr><th scope="col">渠道</th><th scope="col">房型</th><th scope="col">餐食</th><th scope="col" class="r8-rate-head-num">均价</th><th scope="col" class="r8-rate-head-num">总价</th><th scope="col">取消规则</th></tr>'
       : '<tr><th scope="col">渠道</th><th scope="col">房型 / 方案</th><th scope="col">餐食</th><th scope="col" class="r8-rate-head-num">均价</th><th scope="col" class="r8-rate-head-num">总价</th><th scope="col">取消规则</th><th scope="col" class="r8-rate-head-actions">操作</th></tr>';
-    const rowsHtml = visibleRooms.flatMap(room => room.items).map(item => renderRateRow(group, item, { scope, result, customer, viewState, strictIds, selectedId, query })).join('');
-    const moreHtml = extraRooms > 0
+    const rowsHtml = visibleItems.map(item => renderRateRow(group, item, { scope, result, customer, viewState, strictIds, selectedId, query })).join('');
+    const moreHtml = hiddenOffers > 0
       ? `<tr class="r8-rate-more-row"><td colspan="${customer ? 6 : 7}">
           <button type="button" class="r8-rate-more" data-r8-extras="${esc(group.key)}" data-r8-focus="extras:${esc(group.key)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-controls="${bodyId}">
             ${icon('chevron', `r8-icon r8-chevron${expanded ? ' is-open' : ''}`)}
-            <span class="r8-rate-more-label">${expanded ? '收起房型' : `展示剩下的 ${extraRooms} 个房型`}</span>
-            <span class="r8-rate-more-hint">当前共 ${group.rooms.length} 个房型 · ${group.allItems.length} 个方案</span>
+            <span class="r8-rate-more-label">${expanded ? '收起其余方案' : `展开其余 ${hiddenOffers} 个方案`}</span>
+            <span class="r8-rate-more-hint">当前共 ${group.allItems.length} 个方案 · ${group.rooms.length} 个房型${capped ? ` · 最多展示 ${RATE_TABLE_MAX_OFFERS} 个方案` : ''}</span>
           </button>
         </td></tr>`
       : '';
@@ -1371,23 +1376,23 @@
       for (const group of groups) {
         const expanded = viewState.extrasOpen.has(group.key);
         if (expanded) expandedGroups.push(group.key);
-        const rooms = expanded ? group.rooms : group.rooms.slice(0, RATE_TABLE_DEFAULT_ROOMS);
+        const orderedItems = group.rooms.flatMap((room, roomIndex) => room.items.map(item => ({ item, roomIndex })));
+        const cappedCount = Math.min(orderedItems.length, RATE_TABLE_MAX_OFFERS);
+        const visibleCount = expanded ? cappedCount : Math.min(cappedCount, RATE_TABLE_DEFAULT_OFFERS);
         let channelVisibleIndex = 0;
-        rooms.forEach((room, roomIndex) => {
-          for (const item of room.items) {
-            globalIndex += 1;
-            channelVisibleIndex += 1;
-            order.push({
-              offer_id: item.view.id,
-              channel_label: item.view.channelLabel,
-              room_name: item.view.roomName,
-              ...(entry.result.customer_pricing === true ? {} : { bed_type: item.view.bedType }),
-              room_index: roomIndex,
-              display_index: globalIndex,
-              channel_visible_index: channelVisibleIndex,
-              current_visible: true,
-            });
-          }
+        orderedItems.slice(0, visibleCount).forEach(({ item, roomIndex }) => {
+          globalIndex += 1;
+          channelVisibleIndex += 1;
+          order.push({
+            offer_id: item.view.id,
+            channel_label: item.view.channelLabel,
+            room_name: item.view.roomName,
+            ...(entry.result.customer_pricing === true ? {} : { bed_type: item.view.bedType }),
+            room_index: roomIndex,
+            display_index: globalIndex,
+            channel_visible_index: channelVisibleIndex,
+            current_visible: true,
+          });
         });
       }
       return {

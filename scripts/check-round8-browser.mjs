@@ -1664,7 +1664,7 @@ async function scenarioConcurrencyAndFallback() {
   assertNoPageErrors(fallbackApp, 'fallback and error');
 }
 
-async function scenarioPriceTableRoomPaging() {
+async function scenarioPriceTableOfferPaging() {
   const result = JSON.parse(JSON.stringify(fixtures['guangzhou-rosewood-internal'].result));
   const section = result.rows.find(row => row.channel_id === 'rollinggo');
   assert.ok(section, 'rollinggo fixture row exists');
@@ -1686,6 +1686,8 @@ async function scenarioPriceTableRoomPaging() {
     refundable: false,
     perks: [],
   });
+  const extraGardenOffers = Array.from({ length: 17 }, (_, index) =>
+    makeOffer(`garden_extra_${index}`, 'Garden Suite', 'king', '1 King Bed', 2700 + index));
   section.offers = [
     baseOfferA,
     baseOfferB,
@@ -1695,11 +1697,12 @@ async function scenarioPriceTableRoomPaging() {
     makeOffer('exec_twin', 'Executive Twin Room', 'twin', '2 Twin Beds', 2450),
     makeOffer('garden_a', 'Garden Suite', 'king', '1 King Bed', 2600),
     makeOffer('garden_b', 'Garden Suite', 'king', '1 King Bed', 2650),
+    ...extraGardenOffers,
   ];
   section.offers[1] = { ...baseOfferB, room_name: baseOfferA.room_name, bed_class: baseOfferA.bed_class, bed_type: baseOfferA.bed_type };
   section.match_summary = {
     ...(section.match_summary || {}),
-    total_offers: 8, matched_offers: 8, returned_offers: 8,
+    total_offers: 25, matched_offers: 25, returned_offers: 25,
     room_type_count: 6, matched_room_type_count: 6, returned_room_count: 6,
     truncated: false,
   };
@@ -1719,31 +1722,40 @@ async function scenarioPriceTableRoomPaging() {
   const { page } = app;
   try {
     await page.waitForSelector('.r8-quote-board');
-    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 8);
-    assert.match(await textOf(page, '.r8-result-meta'), /4 个渠道 · 12 个方案 · 9 个房型/);
     const block = page.locator('.r8-rate-block[aria-label="道旅 RollingGo 报价"]');
+    await page.waitForFunction(() => {
+      const rolling = document.querySelector('.r8-rate-block[aria-label="道旅 RollingGo 报价"]');
+      return rolling && rolling.querySelectorAll('.r8-rate-row').length === 5;
+    });
+    assert.match(await textOf(page, '.r8-result-meta'), /4 个渠道 · 29 个方案 · 9 个房型/);
     const more = block.locator('.r8-rate-more');
     assert.equal(await more.count(), 1);
-    assert.match(normalize(await more.innerText()), /展示剩下的 3 个房型/);
-    assert.match(normalize(await more.innerText()), /当前共 6 个房型 · 8 个方案/);
-    assert.equal(await page.locator('.r8-rate-row').filter({ hasText: 'Garden Suite' }).count(), 0, 'rooms beyond the first three are not rendered before expansion');
-    assert.equal(await page.locator('.r8-rate-row').filter({ hasText: 'Executive King Room' }).count(), 0);
+    assert.match(normalize(await more.innerText()), /展开其余 15 个方案/);
+    assert.match(normalize(await more.innerText()), /当前共 25 个方案 · 6 个房型 · 最多展示 20 个方案/);
+    assert.equal(await block.locator('.r8-rate-row').count(), 5, 'RollingGo shows five offers by default');
+    assert.equal(await block.locator('.r8-rate-row').filter({ hasText: 'Garden Suite' }).count(), 0, 'offers beyond the first five are not rendered before expansion');
+    assert.equal(await block.locator('.r8-rate-row').filter({ hasText: 'Executive King Room' }).count(), 1, 'the fifth offer is visible by default');
+
     await scrollPanelTo(page, '.r8-rate-meta', 'start');
     await shot(page, '16-desktop-rate-table-room-paging.png');
 
     await more.click();
-    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 12);
-    assert.equal(await page.locator('.r8-rate-row').filter({ hasText: 'Garden Suite' }).count(), 2, 'expanding shows all offers for the hidden rooms');
-    assert.equal(await page.locator('.r8-rate-row').filter({ hasText: 'Executive King Room' }).count(), 1);
-    assert.match(normalize(await block.locator('.r8-rate-more').innerText()), /收起房型/);
+    await page.waitForFunction(() => {
+      const rolling = document.querySelector('.r8-rate-block[aria-label="道旅 RollingGo 报价"]');
+      return rolling && rolling.querySelectorAll('.r8-rate-row').length === 20;
+    });
+    assert.equal(await block.locator('.r8-rate-row').count(), 20, 'expanding is capped at twenty offers');
+    assert.equal(await block.locator('.r8-rate-row').filter({ hasText: 'Garden Suite' }).count() > 0, true, 'expanding reveals the remaining offers up to the cap');
+    assert.equal(await block.locator('[data-r8-offer-id="offer_rate_paging_garden_extra_16"]').count(), 0, 'offers beyond the twenty-offer cap stay hidden');
+    assert.match(normalize(await block.locator('.r8-rate-more').innerText()), /收起其余方案/);
     assert.equal(await block.locator('.r8-rate-more').getAttribute('aria-expanded'), 'true');
-    assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'expanding room types never calls the backend');
+    assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'expanding offers never calls the backend');
     await scrollPanelTo(page, '.r8-rate-meta', 'start');
     await shot(page, '16b-desktop-rate-table-room-paging-expanded.png');
   } finally {
     await app.context.close();
   }
-  assertNoPageErrors(app, 'price table room paging');
+  assertNoPageErrors(app, 'price table offer paging');
 }
 
 async function scenarioSingleChannelRefresh() {
@@ -1940,14 +1952,17 @@ async function scenarioVisibleTravelContext() {
     makeOffer('b', 'Breakfast Room Two', 2, 2200),
     makeOffer('c', 'Breakfast Room Three', 2, 2300),
     makeOffer('d', 'Breakfast Room Four', 2, 2400),
-    makeOffer('e', 'Room Only One', 0, 2000),
-    makeOffer('f', 'Room Only Two', 0, 2050),
+    makeOffer('e', 'Breakfast Room Five', 2, 2500),
+    makeOffer('f', 'Breakfast Room Six', 2, 2600),
+    makeOffer('g', 'Breakfast Room Seven', 2, 2700),
+    makeOffer('h', 'Room Only One', 0, 2000),
+    makeOffer('i', 'Room Only Two', 0, 2050),
   ];
   section.match_summary = {
     ...(section.match_summary || {}),
     total_offers: section.offers.length, matched_offers: section.offers.length,
-    returned_offers: section.offers.length, room_type_count: 6, matched_room_type_count: 6,
-    returned_room_count: 6, truncated: false,
+    returned_offers: section.offers.length, room_type_count: section.offers.length, matched_room_type_count: section.offers.length,
+    returned_room_count: section.offers.length, truncated: false,
   };
   result.rows = [section];
   result.comparable_groups = [];
@@ -1968,30 +1983,30 @@ async function scenarioVisibleTravelContext() {
   const visibleIds = () => page.$$eval('.r8-rate-row[data-r8-offer-id]', rows => rows.map(row => row.getAttribute('data-r8-offer-id')));
   try {
     await page.waitForSelector('.r8-quote-board');
-    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 3);
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 5);
     await page.locator('[data-r8-meal="double"]').click();
     await page.waitForFunction(() => document.querySelector('.r8-chip[data-r8-meal="double"]')?.classList.contains('is-active') === true);
     const filteredIds = await visibleIds();
-    assert.equal(filteredIds.length, 3, 'only the first three filtered rooms are rendered before expansion');
+    assert.equal(filteredIds.length, 5, 'only the first five filtered offers are rendered before expansion');
     await page.evaluate(async () => { await runAssistantChat('把刚才第二个方案做成草稿', ''); });
     await page.waitForFunction(() => window.__r8Net.chatCalls.length === 1);
     const firstContext = await page.evaluate(() => window.__r8Net.chatCalls[0].recent_travel_context);
     assert.deepEqual(firstContext.display_order.map(item => item.offer_id), filteredIds, 'the model receives the actual filtered and rendered offer order');
     assert.equal(firstContext.ui_state.filters.meal, 'double');
-    assert.equal(firstContext.display_order.length, 3, 'filtered-out and unexpanded rooms are absent from the visible order');
+    assert.equal(firstContext.display_order.length, 5, 'filtered-out and unexpanded offers are absent from the visible order');
     assert.deepEqual(firstContext.ui_state.visible_offer_ids, filteredIds);
     assert.equal(firstContext.display_order[1].current_visible, true);
 
     await page.locator('.r8-rate-more').first().click();
-    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 4);
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 7);
     const expandedIds = await visibleIds();
-    assert.equal(expandedIds.length, 4, 'expanding the room pager reveals the fourth double-breakfast room');
+    assert.equal(expandedIds.length, 7, 'expanding the offer pager reveals the remaining double-breakfast offers');
     await page.evaluate(async () => { await runAssistantChat('第二个方案', ''); });
     await page.waitForFunction(() => window.__r8Net.chatCalls.length === 2);
     const expandedContext = await page.evaluate(() => window.__r8Net.chatCalls[1].recent_travel_context);
     assert.deepEqual(expandedContext.display_order.map(item => item.offer_id), expandedIds, 'the model sees the expanded visible order after the user expands');
     assert.equal(expandedContext.ui_state.filters.meal, 'double');
-    assert.equal(expandedContext.ui_state.visible_offer_ids.length, 4);
+    assert.equal(expandedContext.ui_state.visible_offer_ids.length, 7);
   } finally {
     await app.context.close();
   }
@@ -2131,8 +2146,8 @@ async function runRound8BrowserSuite() {
   console.log('[round8-ui] same-name multi-hotel candidate scenario passed');
   await scenarioSyntheticEdges();
   console.log('[round8-ui] strict/reference, commission, sandbox, failure and single-offer edge cases passed');
-  await scenarioPriceTableRoomPaging();
-  console.log('[round8-ui] price table room paging uses room-type counts and expands in place');
+  await scenarioPriceTableOfferPaging();
+  console.log('[round8-ui] price table offer paging shows five offers per channel by default and expands to a twenty-offer cap');
   await scenarioSingleChannelRefresh();
   console.log('[round8-ui] single-channel refresh updates only the target and keeps stale results on failure');
   await scenarioConversationTravelContext();
