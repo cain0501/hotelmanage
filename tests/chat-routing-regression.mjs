@@ -21,6 +21,7 @@ const ALL_TOOLS = [
   'search_knowledge',
   'draft_memory',
   'draft_accounting',
+  'draft_order_from_visible_quote',
   'get_travel_hotel_tags',
   'search_travel_hotels',
   'get_travel_hotel_info',
@@ -31,6 +32,15 @@ const ALL_TOOLS = [
   'get_active_draft',
   'update_active_draft',
   'discard_active_draft',
+];
+const BASE_READ_TOOL_NAMES = [
+  'summarize_business', 'get_order_detail', 'find_unpaid_orders', 'find_supplier_payables',
+  'find_commission_outstanding', 'find_invoice_issues', 'find_duplicate_orders', 'search_other_income',
+  'search_knowledge', 'get_active_draft',
+];
+const TRAVEL_READ_TOOL_NAMES = [
+  'get_travel_hotel_tags', 'search_travel_hotels', 'get_travel_hotel_info', 'get_travel_hotel_rates',
+  'compare_travel_hotels', 'search_travel_flights', 'search_travel_activities',
 ];
 
 function route(input) {
@@ -54,8 +64,10 @@ function assertNoTools(result, names, message) {
   assert.equal(result.includeActiveDraft, false);
   assert.ok(result.toolNames.includes('draft_accounting'));
   assert.ok(result.toolNames.includes('get_order_detail'));
-  assertNoTools(result, ['get_active_draft', 'update_active_draft', 'discard_active_draft'], 'material intake without an active draft must not expose active-draft tools');
-  assertNoTools(result, ['summarize_business', 'draft_data_change', 'draft_memory', 'search_knowledge', 'search_travel_hotels'], 'material intake must expose only its focused tools');
+  // Read-only capabilities stay discoverable; only mutation tools remain scoped.
+  assert.ok(result.toolNames.includes('get_active_draft'));
+  assertNoTools(result, ['update_active_draft', 'discard_active_draft'], 'material intake without an active draft must not expose active-draft mutation tools');
+  assertNoTools(result, ['draft_data_change', 'draft_memory'], 'material intake must not expose unrelated write tools');
 }
 
 {
@@ -63,7 +75,8 @@ function assertNoTools(result, names, message) {
   assert.deepEqual(result.intents, ['business_query']);
   assert.equal(result.includeMaterials, true, 'a material-data question may use the material context');
   assert.ok(result.toolNames.includes('get_order_detail'));
-  assertNoTools(result, ['draft_accounting', 'draft_memory', 'search_knowledge', 'search_travel_hotels'], 'reading a material field must not expose draft-creation tools');
+  assertNoTools(result, ['draft_accounting', 'draft_memory'], 'reading a material field must not expose write tools');
+  assert.ok(result.toolNames.includes('search_knowledge'), 'all authorised read-only capabilities stay discoverable');
 }
 
 {
@@ -71,34 +84,35 @@ function assertNoTools(result, names, message) {
   assert.deepEqual(result.intents, ['business_query']);
   assert.equal(result.includeMaterials, false, 'stale materials must not be sent to an unrelated business query');
   assert.ok(result.toolNames.includes('summarize_business'));
-  assertNoTools(result, ['draft_accounting', 'draft_data_change', 'draft_memory', 'search_knowledge', 'search_travel_hotels'], 'business query must not expose write tools');
+  assertNoTools(result, ['draft_accounting', 'draft_data_change', 'draft_memory'], 'business query must not expose write tools');
 }
 
 {
   const result = route({ text: '万豪入住政策是什么？', hasMaterials: true, travelEnabled: false });
   assert.deepEqual(result.intents, ['knowledge']);
-  assert.deepEqual(result.toolNames, ['search_knowledge']);
+  assert.deepEqual(result.toolNames, BASE_READ_TOOL_NAMES, 'travel-disabled chat exposes every authorised read-only tool');
   assert.equal(result.includeMaterials, false, 'knowledge-only answers should not receive unrelated materials');
   assert.equal(result.fallbackAll, false);
 
   const howTo = route({ text: '怎么开发票？', travelEnabled: false });
   assert.deepEqual(howTo.intents, ['knowledge']);
-  assert.deepEqual(howTo.toolNames, ['search_knowledge']);
+  assert.deepEqual(howTo.toolNames, BASE_READ_TOOL_NAMES);
 
   const greetingHowTo = route({ text: '你好，怎么开发票？', travelEnabled: false });
   assert.deepEqual(greetingHowTo.intents, ['knowledge']);
 
   const writing = route({ text: '如何写一封酒店邮件？', travelEnabled: false });
   assert.deepEqual(writing.intents, ['general']);
-  assert.deepEqual(writing.toolNames, []);
+  assert.deepEqual(writing.toolNames, BASE_READ_TOOL_NAMES);
 }
 
 {
   const result = route({ text: '收到客户款1000', travelEnabled: false });
   assert.deepEqual(result.intents, ['accounting']);
   assert.ok(result.toolNames.includes('draft_accounting'));
-  assertNoTools(result, ['get_active_draft', 'update_active_draft', 'discard_active_draft'], 'accounting without an active draft must not expose active-draft tools');
-  assertNoTools(result, ['summarize_business', 'draft_data_change', 'search_knowledge', 'draft_memory']);
+  assertNoTools(result, ['update_active_draft', 'discard_active_draft'], 'accounting without an active draft must not expose active-draft mutation tools');
+  assert.ok(result.toolNames.includes('get_active_draft'), 'reading the draft is a read-only capability');
+  assertNoTools(result, ['draft_data_change', 'draft_memory']);
 }
 
 {
@@ -115,7 +129,7 @@ function assertNoTools(result, names, message) {
   assert.deepEqual(orderIntake.intents, ['accounting'], 'a partial order fact sheet must route to draft creation');
   assert.equal(orderIntake.orderIntake, true);
   assert.ok(orderIntake.toolNames.includes('draft_accounting'));
-  assertNoTools(orderIntake, ['summarize_business', 'draft_data_change', 'search_knowledge']);
+  assertNoTools(orderIntake, ['draft_data_change']);
 
   const orderQuery = route({ text: '广州瑰丽酒店的入住日期、确认号和成本是多少？', travelEnabled: false });
   assert.deepEqual(orderQuery.intents, ['business_query']);
@@ -136,7 +150,10 @@ function assertNoTools(result, names, message) {
     activeDraft,
   });
   assert.deepEqual(supplement.intents, ['draft_edit'], 'an active-draft field supplement must not become a new query or draft');
-  assert.deepEqual(supplement.toolNames, ['get_active_draft', 'update_active_draft', 'discard_active_draft']);
+  assert.ok(supplement.toolNames.includes('get_active_draft'));
+  assert.ok(supplement.toolNames.includes('update_active_draft'));
+  assert.ok(supplement.toolNames.includes('discard_active_draft'));
+  assertNoTools(supplement, ['draft_accounting', 'draft_data_change']);
   assert.equal(supplement.includeActiveDraft, true);
 }
 
@@ -159,14 +176,17 @@ function assertNoTools(result, names, message) {
 {
   const result = route({ text: '把万豪酒店的渠道统一改成OTA', travelEnabled: false });
   assert.deepEqual(result.intents, ['data_change']);
-  assert.deepEqual(result.toolNames, ['draft_data_change', 'get_order_detail']);
+  assert.ok(result.toolNames.includes('draft_data_change'));
+  assertNoTools(result, ['draft_accounting', 'draft_memory'], 'batch data change needs only its write capability and read tools');
 }
 
 {
   const activeDraft = { normalized_payload: { intent: 'order', order: {}, material_order: true } };
   const result = route({ text: '把入住日期改成12月8日', hasMaterials: true, travelEnabled: false, activeDraft });
   assert.deepEqual(result.intents, ['draft_edit']);
-  assert.deepEqual(result.toolNames, ['get_active_draft', 'update_active_draft', 'discard_active_draft']);
+  assert.ok(result.toolNames.includes('get_active_draft'));
+  assert.ok(result.toolNames.includes('update_active_draft'));
+  assert.ok(result.toolNames.includes('discard_active_draft'));
   assert.equal(result.includeMaterials, true);
   assert.equal(result.includeActiveDraft, true);
   assertNoTools(result, ['draft_accounting', 'draft_data_change'], 'editing an active draft must use draft tools, not new-draft or order-write tools');
@@ -177,21 +197,25 @@ function assertNoTools(result, names, message) {
   const result = route({ text: '把万豪酒店的渠道统一改成OTA', hasMaterials: true, travelEnabled: false, activeDraft });
   assert.deepEqual(result.intents, ['data_change']);
   assert.equal(result.includeActiveDraft, false, 'a clear batch order update must not be routed to the active draft');
-  assertNoTools(result, ['get_active_draft', 'update_active_draft', 'discard_active_draft'], 'active draft tools must not be exposed for a clear batch order update');
+  assert.ok(result.toolNames.includes('get_active_draft'), 'reading the draft remains a read-only capability');
+  assertNoTools(result, ['update_active_draft', 'discard_active_draft'], 'draft mutation tools must not be exposed for a clear batch order update');
 
   const query = route({ text: '本月利润是多少？', hasMaterials: true, travelEnabled: false, activeDraft });
   assert.equal(query.includeActiveDraft, false, 'unrelated queries must not receive the active draft');
-  assertNoTools(query, ['get_active_draft', 'update_active_draft', 'discard_active_draft']);
+  assertNoTools(query, ['update_active_draft', 'discard_active_draft']);
+  assert.ok(query.toolNames.includes('get_active_draft'), 'the tool is visible but active draft data is not injected');
 
   const fallback = route({ text: '帮我看看这个东西', hasMaterials: true, travelEnabled: false, activeDraft });
   assert.equal(fallback.fallbackAll, true);
-  assert.equal(fallback.includeActiveDraft, true, 'the safe fallback must preserve active draft state');
+  assert.equal(fallback.includeActiveDraft, false, 'unrelated text must not receive active draft data merely because the tool is visible');
+  assert.equal(fallback.includeMaterials, false, 'unrelated text must not receive materials merely because the tool is visible');
 }
 
 {
   const result = route({ text: '记住，以后默认按下单日期统计', travelEnabled: false });
   assert.deepEqual(result.intents, ['memory']);
-  assert.deepEqual(result.toolNames, ['draft_memory']);
+  assert.ok(result.toolNames.includes('draft_memory'));
+  for (const name of BASE_READ_TOOL_NAMES) assert.ok(result.toolNames.includes(name));
 }
 
 {
@@ -203,8 +227,8 @@ function assertNoTools(result, names, message) {
 
 {
   const enabled = route({ text: '厦门W酒店今天多少钱？', travelEnabled: true });
-  assert.deepEqual(enabled.intents, ['travel']);
-  assert.deepEqual(enabled.toolNames.sort(), ['get_travel_hotel_rates', 'get_travel_hotel_tags', 'get_travel_hotel_info', 'search_travel_hotels', 'compare_travel_hotels'].sort());
+  for (const name of [...BASE_READ_TOOL_NAMES, ...TRAVEL_READ_TOOL_NAMES]) assert.ok(enabled.toolNames.includes(name), `authorised read tool ${name} must be discoverable`);
+  assertNoTools(enabled, ['draft_accounting', 'draft_order_from_visible_quote', 'draft_data_change'], 'travel questions must not expose write tools');
   assert.equal(enabled.includeMaterials, false);
 
   const disabled = route({ text: '厦门W酒店今天多少钱？', travelEnabled: false, availableToolNames: ALL_TOOLS });
@@ -216,38 +240,34 @@ function assertNoTools(result, names, message) {
 
 {
   const nearby = route({ text: '杭州西溪湿地附近酒店', travelEnabled: true });
-  assert.deepEqual(nearby.intents, ['travel']);
   const facilities = route({ text: '北京王府井希尔顿酒店有停车场吗？', travelEnabled: true });
-  assert.deepEqual(facilities.intents, ['travel']);
   assert.ok(facilities.toolNames.includes('get_travel_hotel_info'));
   const nextBatch = route({ text: '换一批', travelEnabled: true });
-  assert.deepEqual(nextBatch.intents, ['travel']);
   assert.ok(nextBatch.toolNames.includes('search_travel_hotels'));
+  for (const result of [nearby, facilities, nextBatch]) {
+    for (const name of TRAVEL_READ_TOOL_NAMES) assert.ok(result.toolNames.includes(name), 'travel wording must not hide any authorised read-only travel tool');
+  }
 }
 
 {
   const result = route({ text: '你好', travelEnabled: true });
   assert.deepEqual(result.intents, ['general']);
-  // Round 9: an authorised travel session always exposes one concise hotel
-  // read-only entry. Seeing the tool never sends a supplier request.
-  assert.deepEqual(result.toolNames, ['compare_travel_hotels']);
+  // Round 9 rework: every authorised read-only capability is discoverable.
+  for (const name of [...BASE_READ_TOOL_NAMES, ...TRAVEL_READ_TOOL_NAMES]) assert.ok(result.toolNames.includes(name));
   assert.equal(result.fallbackAll, false);
 
   const weather = route({ text: '今天天气怎么样？', travelEnabled: true });
   assert.deepEqual(weather.intents, ['general']);
-  assert.deepEqual(weather.toolNames, ['compare_travel_hotels']);
+  for (const name of TRAVEL_READ_TOOL_NAMES) assert.ok(weather.toolNames.includes(name));
 }
 
 {
   const result = route({ text: '帮我看看这个东西', hasMaterials: true, travelEnabled: false });
   assert.equal(result.fallbackAll, true);
   assert.deepEqual(result.intents, []);
-  assert.equal(result.includeMaterials, true, 'the safe fallback must preserve material context');
+  assert.equal(result.includeMaterials, false, 'unrelated text must not receive materials because read tools are visible');
   assert.ok(result.toolNames.includes('summarize_business'));
-  assert.equal(result.toolNames.includes('search_travel_hotels'), false);
-  // Round 9 replaces the old "all tools" fallback: an unrecognised request
-  // gets a safe read-only set, never an accounting/data-change write surface.
-  assertNoTools(result, ['draft_accounting', 'draft_data_change', 'draft_memory', 'update_active_draft', 'discard_active_draft'], 'unknown intent must not expose write tools');
+  assertNoTools(result, ['draft_accounting', 'draft_order_from_visible_quote', 'draft_data_change', 'draft_memory', 'update_active_draft', 'discard_active_draft'], 'unknown intent must not expose write tools');
 }
 
 {
@@ -260,8 +280,8 @@ function assertNoTools(result, names, message) {
   const shuttle = route({ text: '这家酒店含往返接送吗', travelEnabled: true });
   assert.ok(shuttle.toolNames.includes('compare_travel_hotels'));
   assert.ok(shuttle.toolNames.includes('get_travel_hotel_info'), 'hotel shuttle details may need the static hotel-info tool');
-  assert.equal(shuttle.toolNames.includes('search_travel_flights'), false, '"往返" in a hotel shuttle question is not a flight request');
-  assert.equal(shuttle.toolNames.includes('search_travel_activities'), false);
+  assert.ok(shuttle.toolNames.includes('search_travel_flights'), 'flight capability stays discoverable; the model decides not to call it for a hotel question');
+  assert.ok(shuttle.toolNames.includes('search_travel_activities'));
 
   const roomChange = route({ text: '换成双床呢', travelEnabled: true });
   assert.ok(roomChange.toolNames.includes('compare_travel_hotels'), 'follow-up edits still expose the hotel tool');
@@ -279,20 +299,19 @@ function assertNoTools(result, names, message) {
   assertNoTools(orderAmount, ['draft_accounting', 'draft_data_change'], 'order lookup must not expose write tools');
 
   const noQuery = route({ text: '不要查了，只总结刚才的', travelEnabled: true });
-  assert.equal(noQuery.travelQueryBlocked, true);
-  assert.equal(noQuery.toolNames.some(name => ['compare_travel_hotels', 'search_travel_hotels', 'get_travel_hotel_info', 'get_travel_hotel_rates'].includes(name)), false, 'an explicit no-query turn must not expose hotel supplier tools');
-  assert.equal(noQuery.toolNames.includes('search_travel_flights'), false);
+  for (const name of TRAVEL_READ_TOOL_NAMES) assert.ok(noQuery.toolNames.includes(name), 'query decision belongs to the model, not to keyword-based tool hiding');
+  assertNoTools(noQuery, ['draft_accounting', 'draft_data_change', 'draft_memory']);
 
   const readOnlyPrice = route({ text: '只查价不要保存', travelEnabled: true });
   assert.equal(readOnlyPrice.writeBlocked, true);
-  assert.equal(readOnlyPrice.travelQueryBlocked, false);
   assert.ok(readOnlyPrice.toolNames.includes('compare_travel_hotels'), 'do-not-save still permits a read-only price lookup');
   assertNoTools(readOnlyPrice, ['draft_accounting', 'draft_data_change', 'update_active_draft'], 'do-not-save must still block writes');
+  assert.ok(readOnlyPrice.toolNames.includes('get_active_draft'), 'do-not-save must not hide a read-only draft view');
 
   const flight = route({ text: '帮我查下周三广州到上海的往返机票', travelEnabled: true });
   assert.ok(flight.toolNames.includes('search_travel_flights'));
   assert.ok(flight.toolNames.includes('compare_travel_hotels'), 'hotel discovery stays available but is not required to be called');
-  assert.equal(flight.toolNames.includes('search_travel_activities'), false);
+  assert.ok(flight.toolNames.includes('search_travel_activities'), 'all authorised travel capabilities stay visible');
 }
 
 {
@@ -306,11 +325,12 @@ function assertNoTools(result, names, message) {
 
   const batch = route({ text: '把本月所有订单的渠道统一改成OTA', hasMaterials: true, activeDraft: { normalized_payload: { material_order: true } }, travelEnabled: false });
   assert.deepEqual(batch.intents, ['data_change'], 'a clear batch command must not also open query tools because it mentions this month');
-  assertNoTools(batch, ['summarize_business'], 'a batch command must not carry unrelated query tools');
+  assertNoTools(batch, ['draft_accounting', 'draft_order_from_visible_quote', 'draft_memory'], 'a batch command must not carry write tools for other tasks');
+  assert.ok(batch.toolNames.includes('summarize_business'), 'all read-only query capabilities remain discoverable');
 
   const policyQuestion = route({ text: '酒店入住需要提供哪些证件？', travelEnabled: false });
   assert.deepEqual(policyQuestion.intents, ['knowledge']);
-  assert.deepEqual(policyQuestion.toolNames, ['search_knowledge']);
+  assert.deepEqual(policyQuestion.toolNames, BASE_READ_TOOL_NAMES);
 }
 
 {
@@ -333,7 +353,7 @@ GMV / 售价：24300
   assert.deepEqual(raw.intents, ['accounting'], 'a pasted field sheet must route to draft creation');
   assert.equal(raw.orderIntake, true);
   assert.ok(raw.toolNames.includes('draft_accounting'));
-  assertNoTools(raw, ['summarize_business', 'draft_data_change', 'search_knowledge'], 'order fields must not look like query/edit/knowledge commands');
+  assertNoTools(raw, ['draft_data_change'], 'order fields must not become a batch edit command');
 
   const withoutGmv = route({ text: pastedOrder.replace('GMV / 售价：24300\n', ''), travelEnabled: false });
   const explicitNew = route({ text: `新增订单。\n${pastedOrder}`, travelEnabled: false });
@@ -357,7 +377,7 @@ GMV / 售价：24300
         assert.ok(result.intents.includes('business_query'), `${query} (travel=${travelEnabled}) must route to business query`);
         assert.ok(result.toolNames.includes('find_duplicate_orders'), `${query} must expose find_duplicate_orders`);
         assert.equal(result.orderIntake, false, `${query} must not create an order draft`);
-        assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft', 'search_travel_hotels', 'get_travel_hotel_rates'], `${query} must not expose draft or travel tools`);
+        assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft'], `${query} must not expose draft-write tools`);
       }
     }
   }
@@ -372,7 +392,7 @@ GMV / 售价：24300
           assert.ok(result.toolNames.includes('find_duplicate_orders'), `${placement} "${query}" must expose find_duplicate_orders`);
           assert.equal(result.orderIntake, false, `${placement} "${query}" must not become a new order`);
           assert.equal(result.draftIntakeAmbiguous, false, `${placement} "${query}" must not ask to replace a draft before checking duplicates`);
-          assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft', 'search_travel_hotels', 'get_travel_hotel_rates', 'get_travel_hotel_info'], `${placement} "${query}" must not expose draft or travel tools`);
+          assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft'], `${placement} "${query}" must not expose draft-write tools`);
         }
       }
     }
@@ -387,7 +407,7 @@ GMV / 售价：24300
           assert.ok(result.intents.includes('business_query'), `${placement} "${query}" must route to business query`);
           assert.ok(result.toolNames.includes('find_duplicate_orders'), `${placement} "${query}" must expose find_duplicate_orders`);
           assert.equal(result.orderIntake, false, `${placement} "${query}" must not create an order`);
-          assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft', 'search_travel_hotels', 'get_travel_hotel_rates'], `${placement} "${query}" must not expose write or travel tools`);
+          assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft'], `${placement} "${query}" must not expose draft-write tools`);
         }
       }
     }
@@ -403,7 +423,7 @@ GMV / 售价：24300
         assert.ok(result.intents.includes('business_query'), `${placement} duplicate-first/no-intake must remain a query`);
         assert.ok(result.toolNames.includes('find_duplicate_orders'), `${placement} duplicate-first/no-intake must expose find_duplicate_orders`);
         assert.equal(result.intents.includes('accounting'), false, `${placement} duplicate-first/no-intake must not expose intake`);
-        assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft', 'search_travel_hotels', 'get_travel_hotel_rates'], `${placement} duplicate-first/no-intake must expose only read query tools`);
+        assertNoTools(result, ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft'], `${placement} duplicate-first/no-intake must only expose read tools`);
       }
     }
   }
@@ -443,7 +463,9 @@ GMV / 售价：24300
   const activeDraft = { normalized_payload: { intent: 'order', order: { supplier: '旧草稿酒店' } } };
   const ambiguous = route({ text: pastedOrder, activeDraft, travelEnabled: false });
   assert.equal(ambiguous.draftIntakeAmbiguous, true, 'a full new sheet paste with an active draft must ask before replacing it');
-  assert.deepEqual(ambiguous.toolNames, ['get_active_draft'], 'ambiguous replacement must not expose any mutation tool');
+  assert.ok(ambiguous.toolNames.includes('get_active_draft'));
+  assert.ok(ambiguous.toolNames.includes('search_knowledge'), 'read-only tools stay visible');
+  assertNoTools(ambiguous, ['draft_accounting', 'draft_order_from_visible_quote', 'draft_data_change', 'update_active_draft', 'discard_active_draft'], 'ambiguous replacement must not expose any mutation tool');
   assert.equal(ambiguous.includeActiveDraft, true);
   const explicitReplacement = route({ text: `新建订单。\n${pastedOrder}`, activeDraft, travelEnabled: false });
   assert.ok(explicitReplacement.toolNames.includes('draft_accounting'), 'an explicit new-order command may replace the active draft');

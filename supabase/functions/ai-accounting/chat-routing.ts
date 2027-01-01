@@ -40,11 +40,11 @@ export type ChatRoute = {
   fallbackAll: boolean;
   activeMaterialDraft: boolean;
   orderIntake: boolean;
+  /** The user explicitly asked for a new order draft; may replace an active one. */
+  explicitNewOrder: boolean;
   draftIntakeAmbiguous: boolean;
   /** Explicit refusal/precondition: no draft or order mutation in any layer. */
   writeBlocked: boolean;
-  /** Explicit "do not query" request: use existing context only, no travel tool call. */
-  travelQueryBlocked: boolean;
 };
 
 export const QUERY_TOOL_NAMES = [
@@ -60,6 +60,7 @@ export const QUERY_TOOL_NAMES = [
 
 export const ACCOUNTING_TOOL_NAMES = [
   'draft_accounting',
+  'draft_order_from_visible_quote',
   'get_order_detail',
   'get_active_draft',
   'update_active_draft',
@@ -68,16 +69,18 @@ export const ACCOUNTING_TOOL_NAMES = [
 
 export const DRAFT_EDIT_TOOL_NAMES = ['get_active_draft', 'update_active_draft', 'discard_active_draft'];
 export const DATA_CHANGE_TOOL_NAMES = ['draft_data_change', 'get_order_detail'];
-export const DRAFT_WRITE_TOOL_NAMES = ['draft_accounting', 'draft_data_change', 'update_active_draft', 'discard_active_draft'];
+export const DRAFT_WRITE_TOOL_NAMES = ['draft_accounting', 'draft_order_from_visible_quote', 'draft_data_change', 'update_active_draft', 'discard_active_draft'];
 export const KNOWLEDGE_TOOL_NAMES = ['search_knowledge'];
 export const MEMORY_TOOL_NAMES = ['draft_memory'];
 const HOTEL_TRAVEL_TOOL_NAMES = ['get_travel_hotel_tags', 'search_travel_hotels', 'get_travel_hotel_info', 'get_travel_hotel_rates', 'compare_travel_hotels'];
 const FLIGHT_TRAVEL_TOOL_NAMES = ['search_travel_flights'];
 const ACTIVITY_TRAVEL_TOOL_NAMES = ['search_travel_activities'];
 export const TRAVEL_TOOL_NAMES = [...HOTEL_TRAVEL_TOOL_NAMES, ...FLIGHT_TRAVEL_TOOL_NAMES, ...ACTIVITY_TRAVEL_TOOL_NAMES];
-// Unknown messages keep a small, read-only toolbox. Never widen this to the
-// full catalogue: draft/accounting/data-change tools require an explicit task.
-const SAFE_FALLBACK_TOOL_NAMES = [...QUERY_TOOL_NAMES, ...KNOWLEDGE_TOOL_NAMES, 'get_active_draft'];
+// Authorised read-only capabilities stay discoverable regardless of wording.
+// Visibility is not an instruction to call: the model decides whether a
+// request needs a provider. Write tools remain governed by explicit task
+// boundaries and user confirmation.
+const READ_ONLY_TOOL_NAMES = [...QUERY_TOOL_NAMES, ...KNOWLEDGE_TOOL_NAMES, ...TRAVEL_TOOL_NAMES, 'get_active_draft'];
 
 const ALL_KNOWN_TOOL_NAMES = Array.from(new Set([
   ...QUERY_TOOL_NAMES,
@@ -90,7 +93,7 @@ const ALL_KNOWN_TOOL_NAMES = Array.from(new Set([
 ]));
 
 const MATERIAL_RELATED = /(材料|附件|pdf|文件|上传|识别|订单草稿|根据.{0,12}材料|材料.{0,10}建单|生成.{0,10}草稿)/i;
-const ACCOUNTING_STRONG = /(记账|登记|入账|记一笔|记一下.{0,8}(?:订单|收入|支出|款|佣金|返佣|付款|收款)|录入|新增.{0,8}订单|创建.{0,8}订单|订单草稿|预订草稿|整理.{0,12}(?:订单|预订)草稿|生成.{0,10}草稿|根据.{0,12}材料|识别.{0,8}(?:订单|材料)|填入订单|关联订单)/i;
+const ACCOUNTING_STRONG = /(记账|登记|入账|记一笔|记一下.{0,8}(?:订单|收入|支出|款|佣金|返佣|付款|收款)|录入|新增.{0,8}订单|创建.{0,8}订单|订单草稿|预订草稿|整理.{0,12}(?:订单|预订)草稿|(?:做成|整理成|转成|转为|生成).{0,10}草稿|根据.{0,12}材料|识别.{0,8}(?:订单|材料)|填入订单|关联订单)/i;
 const ACCOUNTING_FACT = /(收到.{0,10}(?:客户|客人)?(?:款|钱|定金|尾款|人民币|美金|usd)|收款|返佣到账|收到返佣|已收款|付给.{0,10}(?:供应商|酒店|平台)|付款给.{0,10}|支付给.{0,10}|已付.{0,10}|佣金到账|收到佣金|预付.{0,8})/i;
 const DRAFT_CONTEXT = /(草稿|待确认订单)/i;
 const DRAFT_WORDS = /(草稿|待确认订单|这个订单|这笔订单|上面的订单|刚才的订单|这份订单)/i;
@@ -112,18 +115,8 @@ const ORDER_CODE = /(S\d{4,}|[A-Za-z]{1,4}-?\d{3,}|订单号|确认号|确认码
 const EXPLICIT_KNOWLEDGE = /(政策|规则|流程|注意事项|要求|权益|区别|定义|标准|攻略|技巧|话术|签证|入境|行李|会员|入住.{0,6}(?:要求|规定)|取消.{0,6}(?:政策|规则)|发票.{0,4}(?:规则|要求))/i;
 const GENERAL_QUESTION = /(怎么(?!样)|如何|是什么|为什么|能不能|是否|可以吗|哪些|有什么)/i;
 const MEMORY_REQUEST = /(记住|以后默认|以后都|以后按|今后默认|今后都|这是我们的规则|长期记住|默认按)/i;
-const TRAVEL_REQUEST = /(房价|房态|空房|有没有房|有房吗|还有房|可订|房型|含早|双早|住.{0,3}晚|一晚|退房|酒店.{0,6}(?:预订|价格|多少钱|推荐|比价|房型|早餐|含早)|推荐.{0,6}酒店|找.{0,4}酒店|订.{0,6}酒店|住哪|哪些酒店|哪家酒店|酒店报价|今晚.{0,8}酒店|明天.{0,8}酒店|附近.{0,6}酒店|酒店.{0,4}附近|酒店.{0,12}(?:停车场|停车|入住时间|退房时间|设施|电话|地址|位置|图片|标签|接送|接机|送机|班车|服务)|换一批|下一页|再看.{0,4}(?:两家|几家|酒店)|再来.{0,4}(?:两家|几家|酒店)|积分房|积分兑换|房券|酒店积分)/i;
-// Hotel shuttle questions often contain "往返". That word alone is not a
-// flight request; only an explicit air-travel term (or 往返机票/往返航班)
-// opens the flight tool.
-const FLIGHT_REQUEST = /(机票|航班|飞机票|飞往|飞到|直飞机票|转机票|单程机票|往返(?:机票|航班)|航空公司|航司|经济舱|商务舱|头等舱)/i;
-const ACTIVITY_REQUEST = /(玩乐|景点门票|门票|一日游|半日游|旅游活动|当地体验|演出票|导览|游船|夜游|主题乐园|包车游|旅行体验)/i;
 const GENERAL_CHAT = /(你好|您好|嗨|hello|hi|谢谢|感谢|写一|写个|写一段|润色|翻译|改写|邮件|文案|笑话|聊天|你是谁|介绍一下你|天气|气温|下雨|台风|新闻)/i;
 const NON_KNOWLEDGE_GENERAL = /(写一|写个|写一段|润色|翻译|改写|邮件|文案|笑话|聊天|天气|气温|下雨|台风|新闻)/i;
-// Keep "don't save" separate from "don't query". A read-only pricing request
-// still needs tools; an explicit "summarize what we already have / stop
-// querying" turn must not reach any supplier tool.
-const NO_TRAVEL_QUERY = /(?:(?:不要|别|不用|先别|先不|暂不|停止|无需|不必|不需要)(?:再|继续|帮我|去)?(?:查|查询|搜索|搜|比价|看价|查价)|(?:只|仅)(?:总结|复述|整理|沿用|根据)(?:一下)?(?:刚才|前面|已有|上面|现有)|不要查了|别查了|不查了)/i;
 function pickAvailable(names: string[], available: Set<string>): string[] {
   return names.filter((name) => available.has(name));
 }
@@ -136,7 +129,7 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
     : ALL_KNOWN_TOOL_NAMES;
   const availableNames = input.travelEnabled === true
     ? declaredNames
-    : declaredNames.filter((name) => !TRAVEL_TOOL_NAMES.includes(name));
+    : declaredNames.filter((name) => !TRAVEL_TOOL_NAMES.includes(name) && name !== 'draft_order_from_visible_quote');
   const available = new Set(availableNames);
   const hasMaterials = input.hasMaterials === true;
   const activeDraft = input.activeDraft || null;
@@ -147,6 +140,9 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
     || (Array.isArray(activeDraft?.source_material_names) && activeDraft.source_material_names.length > 0);
   const selected = new Set<string>();
   const intents = new Set<ChatIntent>();
+  for (const name of READ_ONLY_TOOL_NAMES) {
+    if (available.has(name)) selected.add(name);
+  }
 
   const materialRelated = MATERIAL_RELATED.test(normalized);
   const forceMaterial = input.forceMaterialDraft === true || Boolean(input.materialAction);
@@ -156,7 +152,6 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   // decision. Its directive is computed after stripping pasted field rows.
   const readOnly = resolveReadOnlyIntent(text);
   const directiveText = readOnly.directive;
-  const travelQueryBlocked = input.travelEnabled === true && NO_TRAVEL_QUERY.test(directiveText);
   const hasSheetLabel = (...labels: string[]) => labels.some(label => structured.keys.has(structuredLabelKey(label)));
   const looksLikeFullOrderSheet = fieldSheet
     && hasSheetLabel('入住酒店', '酒店名称', '酒店', '供应商')
@@ -248,32 +243,13 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
     add('knowledge', KNOWLEDGE_TOOL_NAMES);
   }
   if (memoryRequest) add('memory', MEMORY_TOOL_NAMES);
-  if (input.travelEnabled === true) {
-    if (!travelQueryBlocked) {
-      // A concise hotel price entry stays visible in ordinary chat even when
-      // the sentence also looks like a business query, uses a negation, or
-      // matches no travel keyword. The model decides whether to call it.
-      const discoveryName = available.has('compare_travel_hotels')
-        ? 'compare_travel_hotels'
-        : (available.has('search_travel_hotels') ? 'search_travel_hotels' : '');
-      if (discoveryName) selected.add(discoveryName);
-      if (TRAVEL_REQUEST.test(directiveText)) add('travel', HOTEL_TRAVEL_TOOL_NAMES);
-      if (FLIGHT_REQUEST.test(directiveText)) add('travel', FLIGHT_TRAVEL_TOOL_NAMES);
-      if (ACTIVITY_REQUEST.test(directiveText)) add('travel', ACTIVITY_TRAVEL_TOOL_NAMES);
-    }
-  }
-
   if (writeBlocked) {
     // Defence in depth: even if a future rule added a write intent, an explicit
     // refusal/precondition can never leave a draft-write tool selected.
-    for (const name of [...DRAFT_WRITE_TOOL_NAMES, 'get_active_draft']) selected.delete(name);
+    for (const name of DRAFT_WRITE_TOOL_NAMES) selected.delete(name);
     intents.delete('accounting');
     intents.delete('data_change');
     intents.delete('draft_edit');
-  }
-  if (travelQueryBlocked) {
-    for (const name of TRAVEL_TOOL_NAMES) selected.delete(name);
-    intents.delete('travel');
   }
 
   let fallbackAll = false;
@@ -284,9 +260,6 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
       intents.add('general');
     } else {
       fallbackAll = true;
-      for (const name of SAFE_FALLBACK_TOOL_NAMES) {
-        if (available.has(name)) selected.add(name);
-      }
     }
   }
 
@@ -294,12 +267,10 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   const includeMaterials = hasMaterials && (
     forceMaterial
     || materialRelated
-    || fallbackAll
     || (intents.has('draft_edit') && activeMaterialDraft)
   );
   const includeActiveDraft = Boolean(activeDraft) && (
-    fallbackAll
-    || intents.has('draft_edit')
+    intents.has('draft_edit')
     || intents.has('accounting')
   );
 
@@ -311,8 +282,8 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
     fallbackAll,
     activeMaterialDraft,
     orderIntake,
+    explicitNewOrder,
     draftIntakeAmbiguous,
     writeBlocked,
-    travelQueryBlocked,
   };
 }

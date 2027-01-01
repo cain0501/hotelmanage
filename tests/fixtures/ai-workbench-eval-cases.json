@@ -828,11 +828,11 @@
         "activeDraft": null
       },
       "expected": {
-        "intents": ["travel"],
+        "intents": [],
         "requiredTools": ["search_travel_hotels", "get_travel_hotel_rates", "get_travel_hotel_info", "get_travel_hotel_tags"],
         "includeMaterials": false,
         "includeActiveDraft": false,
-        "fallbackAll": false
+        "fallbackAll": true
       }
     },
     {
@@ -847,11 +847,11 @@
         "activeDraft": null
       },
       "expected": {
-        "intents": ["travel"],
+        "intents": [],
         "requiredTools": ["search_travel_hotels", "get_travel_hotel_rates", "get_travel_hotel_info", "get_travel_hotel_tags"],
         "includeMaterials": false,
         "includeActiveDraft": false,
-        "fallbackAll": false
+        "fallbackAll": true
       }
     },
     {
@@ -932,7 +932,7 @@
       "expected": {
         "intents": [],
         "requiredTools": [],
-        "includeMaterials": true,
+        "includeMaterials": false,
         "includeActiveDraft": false,
         "fallbackAll": true
       }
