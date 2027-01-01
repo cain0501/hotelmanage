@@ -62,9 +62,12 @@
   };
   const breakfastLabel = offer => {
     const count = offer?.breakfast_count;
-    if (count === null || count === undefined) return '餐食未返回';
+    const mealPlan = text(offer?.meal_plan);
+    // A supplier can confirm breakfast without stating how many guests it
+    // covers. That is "含早餐", not "餐食未返回"; keep the count unknown.
+    if (count === null || count === undefined) return mealPlan || '餐食未返回';
     const n = Number(count);
-    if (!Number.isFinite(n) || n < 0) return '餐食未返回';
+    if (!Number.isFinite(n) || n < 0) return mealPlan || '餐食未返回';
     if (n === 0) return '无早';
     if (n === 1) return '单早';
     if (n === 2) return '双早';

@@ -810,6 +810,11 @@ function flyBestAdvisorPlan(planName: string, blockText: string): boolean {
   return /\b(VIRTUOSO|STARS|PRIV[EÉ]|PEN\s*CLUB|PENCLUB|DESTINED|ELITE)\b/i.test(planName);
 }
 
+// FlyBest prints a placeholder such as "room —" when Sabre has no room code.
+// The room type after the first separator is still real and must not fall back
+// to the rate-plan name. Require only a non-empty identifier token.
+const FLYBEST_ROOM_LINE = /^room\s+[^·]+\s*·\s*/;
+
 export function flyBestOffersFromText(
   text: string,
   nights: number,
@@ -859,12 +864,12 @@ export function flyBestOffersFromText(
         if (amount) taxAmounts.push(amount);
       }
     }
-    const roomLine = block.lines.find(line => /^room\s+[A-Za-z0-9]+\s*·\s*/.test(line));
+    const roomLine = block.lines.find(line => FLYBEST_ROOM_LINE.test(line));
     let roomName = '';
     let bedRaw = '';
     let mealRaw = '';
     if (roomLine) {
-      const parts = roomLine.replace(/^room\s+[A-Za-z0-9]+\s*·\s*/, '').split(/\s*·\s*/);
+      const parts = roomLine.replace(FLYBEST_ROOM_LINE, '').split(/\s*·\s*/);
       roomName = cleanSupplierText(parts[0], 180) || '';
       for (const part of parts.slice(1)) {
         const bedMatch = part.match(/^bed\s+(.+)$/i);
