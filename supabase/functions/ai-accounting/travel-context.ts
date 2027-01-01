@@ -80,6 +80,8 @@ const CUSTOMER_OFFER_FIELDS: Array<[string, 'text' | 'number' | 'boolean']> = [
   ['cancel_policy', 'text'], ['refundable', 'boolean'], ['cancellation_class', 'text'],
   ['cancel_deadline', 'text'], ['inventory_status', 'text'], ['inventory_remaining', 'number'],
   ['is_on_request', 'boolean'], ['price_note', 'text'], ['reference_text', 'text'],
+  ['exchange_rate_to_cny', 'number'], ['price_per_night_cny', 'number'], ['total_price_cny', 'number'],
+  ['price_per_room_per_night_cny', 'number'], ['price_all_rooms_per_night_cny', 'number'],
 ];
 
 const INTERNAL_OFFER_EXTRA_FIELDS: Array<[string, 'text' | 'number' | 'boolean']> = [
@@ -89,6 +91,8 @@ const INTERNAL_OFFER_EXTRA_FIELDS: Array<[string, 'text' | 'number' | 'boolean']
   ['commission_pretax_total', 'number'], ['commission_estimate', 'number'],
   ['commission_estimate_currency', 'text'], ['commission_estimate_note', 'text'],
   ['commission_amount', 'number'], ['commission_currency', 'text'],
+  ['commission_amount_cny', 'number'], ['commission_estimate_cny', 'number'],
+  ['commission_pretax_total_cny', 'number'],
   ['commission_rate_percent', 'number'], ['commission_basis', 'text'],
   ['net_total', 'number'], ['net_known', 'boolean'],
   ['points_per_night', 'number'], ['points_total', 'number'], ['cash_copay', 'number'],

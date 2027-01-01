@@ -949,6 +949,14 @@ export function flyBestOffersFromText(
       mealAmount = breakfastCount;
     } else if (/BREAKFAST|早餐/i.test(searchText)) {
       mealPlan = '含早餐';
+    } else if (/public rate/i.test(priceLine)) {
+      // FlyBest's public rows on the official rate page say "Public rate · no
+      // benefits" and the tool text has no breakfast word. Treat that explicit
+      // public, no-breakfast wording as room-only instead of "meal missing".
+      // A public row that does mention breakfast still takes the branches
+      // above (for example the Dali REGULAR RATE with meal Breakfast).
+      mealPlan = '无早';
+      mealAmount = 0;
     }
     const cancel = flyBestCancellation(block);
     const pretax = flyBestPretaxBase(total, currency, taxAmounts, feesIncluded);

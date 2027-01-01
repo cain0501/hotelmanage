@@ -22,7 +22,8 @@ const [permissionSql, orderSql, importSql, appSource, auditSql, permissionAuditS
 const migrationNames = (await readdir(resolve(root, 'supabase/migrations'))).filter(name => name.endsWith('.sql')).sort();
 const pendingNames = (await readdir(resolve(root, 'supabase/pending'))).filter(name => name.endsWith('.sql')).sort();
 
-assert.equal(migrationNames.length, 19, 'the circular local migration set must include the new travel-context protection migration');
+assert.equal(migrationNames.length, 20, 'the circular local migration set must include the travel-context protection and currency exchange-rate migrations');
+assert.equal(migrationNames.includes('20270101133000_currency_exchange_rates.sql'), true, 'the system exchange-rate migration must stay in the applied migration set');
 assert.deepEqual(pendingNames, [
   '20261230100000_round2_permission_and_order_guards.sql',
   '20261230110000_round2_order_atomic_save.sql',

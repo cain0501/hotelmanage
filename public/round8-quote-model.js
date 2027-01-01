@@ -256,6 +256,8 @@
       'cancel_policy', 'refundable', 'cancellation_class', 'inventory_status',
       'inventory_remaining', 'is_on_request', 'perks', 'price_note', 'hotel_name',
       'is_customer_price', 'reference_text',
+      'exchange_rate_to_cny', 'price_per_night_cny', 'total_price_cny',
+      'price_per_room_per_night_cny', 'price_all_rooms_per_night_cny',
     ];
     for (const field of fields) {
       if (offer[field] !== undefined) safe[field] = field === 'perks' && Array.isArray(offer[field])
@@ -326,6 +328,8 @@
       reference_groups: (Array.isArray(result.reference_groups) ? result.reference_groups : []).map(sanitizeCustomerGroup).filter(Boolean),
       customer_pricing: true, customer_sanitized: true, read_only: result.read_only !== false,
       notes: Array.isArray(result.notes) ? result.notes.map(item => text(item)).filter(Boolean) : [],
+      ...(result.currency_conversion && typeof result.currency_conversion === 'object'
+        ? { currency_conversion: JSON.parse(JSON.stringify(result.currency_conversion)) } : {}),
     };
     return copy;
   }
@@ -335,6 +339,8 @@
     const currency = text(offer?.currency || query.currency).toUpperCase();
     const perRoomNight = number(offer?.price_per_room_per_night ?? offer?.price_per_night);
     const total = number(offer?.total_price);
+    const perRoomNightCny = number(offer?.price_per_room_per_night_cny ?? offer?.price_per_night_cny);
+    const totalCny = number(offer?.total_price_cny);
     const points = number(offer?.points_total);
     const pointsPerNight = number(offer?.points_per_night);
     const isPoints = offer?.price_kind === 'points';
@@ -357,6 +363,9 @@
       currency,
       perRoomNight, total, points, pointsPerNight,
       priceAllRoomsPerNight: number(offer?.price_all_rooms_per_night),
+      perRoomNightCny, totalCny,
+      priceAllRoomsPerNightCny: number(offer?.price_all_rooms_per_night_cny),
+      exchangeRateToCny: number(offer?.exchange_rate_to_cny),
       totalIsEstimate: offer?.total_is_estimate === true,
       roomName: text(offer?.room_name) || '房型未返回',
       ratePlanName: internal ? text(offer?.rate_plan_name) : '',
@@ -387,9 +396,12 @@
         commissionEstimateCurrency: text(offer?.commission_estimate_currency || currency),
         commissionEstimatePercent: number(offer?.commission_estimate_percent),
         commissionPretaxTotal: number(offer?.commission_pretax_total),
+        commissionPretaxTotalCny: number(offer?.commission_pretax_total_cny),
         commissionEstimateNote: text(offer?.commission_estimate_note),
         commissionKnown: offer?.commission_known === true,
         commissionAmount: number(offer?.commission_amount),
+        commissionEstimateCny: number(offer?.commission_estimate_cny),
+        commissionAmountCny: number(offer?.commission_amount_cny),
         commissionRatePercent: number(offer?.commission_rate_percent),
         pointsCashTotal: number(offer?.points_cash_total ?? offer?.lowest_cash),
         pointsCashCurrency: text(offer?.points_cash_currency || offer?.lowest_cash_currency || currency),
@@ -619,6 +631,8 @@
       'price_per_room_per_night', 'price_all_rooms_per_night', 'total_is_estimate', 'tax_included',
       'room_name', 'meal_plan', 'breakfast_count', 'cancel_policy', 'refundable', 'cancellation_class',
       'cancel_deadline', 'inventory_status', 'inventory_remaining', 'is_on_request', 'price_note', 'reference_text',
+      'exchange_rate_to_cny', 'price_per_night_cny', 'total_price_cny',
+      'price_per_room_per_night_cny', 'price_all_rooms_per_night_cny',
     ];
     const internalExtras = [
       'rate_plan_name', 'bed_type', 'bed_class', 'price_basis', 'is_sandbox', 'commission_known',
@@ -628,6 +642,7 @@
       'cents_per_point', 'lowest_cash', 'lowest_cash_currency', 'points_value_per_10k', 'points_value_currency',
       'points_benchmark_per_10k', 'points_benchmark_currency', 'points_advantage', 'points_cash_total',
       'points_cash_currency', 'points_copay', 'points_fees', 'points_program', 'points_value_basis',
+      'commission_amount_cny', 'commission_estimate_cny', 'commission_pretax_total_cny',
     ];
     const fields = customer ? offerFields : [...offerFields, ...internalExtras];
     const offers = rows => (Array.isArray(rows) ? rows : []).map(offer => {

@@ -376,6 +376,20 @@
     </div>`;
   }
 
+  function cnyAmountText(value) {
+    const amount = M.number(value);
+    return amount === null ? '' : `≈ ${M.formatMoney(amount, 'CNY')}`;
+  }
+  function cnyAmountHtml(value) {
+    const text = cnyAmountText(value);
+    return text ? esc(text) : '';
+  }
+  function exchangeRateText(value) {
+    const amount = M.number(value);
+    if (amount === null || !(amount > 0)) return '';
+    return String(Number(amount.toFixed(8)));
+  }
+
   function renderPrices(view, viewState) {
     if (view.isReferenceText) {
       return `<div class="r8-price r8-price-night is-primary"><span class="r8-price-label">均价 / 晚</span><strong class="r8-price-value">见摘要</strong></div>
@@ -384,14 +398,17 @@
     const nightPrimary = viewState.unit === 'night';
     const nightText = view.perRoomNight !== null ? M.formatMoney(view.perRoomNight, view.currency) : '待核';
     const totalText = view.total !== null ? M.formatMoney(view.total, view.currency) : '待核';
+    const showCny = view.currency && view.currency !== 'CNY';
+    const nightCny = showCny ? cnyAmountHtml(view.perRoomNightCny) : '';
+    const totalCny = showCny ? cnyAmountHtml(view.totalCny) : '';
     const currencyNote = view.currency ? '' : '<span class="r8-currency-note">币种待确认</span>';
     return `<div class="r8-price r8-price-night${nightPrimary ? ' is-primary' : ''}">
         <span class="r8-price-label">每间每晚</span>
-        <strong class="r8-price-value">${esc(nightText)}${currencyNote}</strong>
+        <strong class="r8-price-value">${esc(nightText)}${currencyNote}</strong>${nightCny ? `<span class="r8-price-cny">${nightCny}</span>` : ''}
       </div>
       <div class="r8-price r8-price-total${nightPrimary ? '' : ' is-primary'}">
         <span class="r8-price-label">全部房间全程${view.totalIsEstimate ? '<em class="r8-estimate">估算</em>' : ''}</span>
-        <strong class="r8-price-value">${esc(totalText)}${currencyNote}</strong>
+        <strong class="r8-price-value">${esc(totalText)}${currencyNote}</strong>${totalCny ? `<span class="r8-price-cny">${totalCny}</span>` : ''}
       </div>`;
   }
 
@@ -925,6 +942,8 @@
       : '';
     let priceBlock = '';
     let compareBlock = '';
+    const showCny = Boolean(view.currency && view.currency !== 'CNY');
+    const commission = !customer ? commissionSummary(view) : null;
     if (isPoints) {
       const points = renderRatePointsDetail(view, query, view.currency);
       priceBlock = points.price;
@@ -934,13 +953,40 @@
     } else {
       const total = view.total !== null ? `${view.totalIsEstimate ? '<span class="r8-rate-approx">约</span>' : ''}${esc(M.formatMoney(view.total, view.currency))}` : '待核';
       const night = view.perRoomNight !== null ? esc(M.formatMoney(view.perRoomNight, view.currency)) : '待核';
+      const totalCny = showCny ? cnyAmountHtml(view.totalCny) : '';
+      const nightCny = showCny ? cnyAmountHtml(view.perRoomNightCny) : '';
+      const pretaxCny = showCny && info.commissionPretaxTotalCny !== null && info.commissionPretaxTotalCny !== undefined
+        ? `<span class="r8-cny-line">${cnyAmountHtml(info.commissionPretaxTotalCny)}</span>` : '';
       priceBlock = `<div class="r8-rate-detail-block">
         <div class="r8-rate-detail-label">价格与费用</div>
-        ${rateKv('全程总价', total)}
-        ${rateKv('每间每晚', night)}
-        ${!customer && info.commissionPretaxTotal !== null && info.commissionPretaxTotal !== undefined ? rateKv('税前基础房费', esc(M.formatMoney(info.commissionPretaxTotal, view.currency))) : ''}
+        ${rateKv('全程总价', `${total}${totalCny ? `<span class="r8-cny-line">${totalCny}</span>` : ''}`)}
+        ${rateKv('每间每晚', `${night}${nightCny ? `<span class="r8-cny-line">${nightCny}</span>` : ''}`)}
+        ${!customer && info.commissionPretaxTotal !== null && info.commissionPretaxTotal !== undefined ? rateKv('税前基础房费', `${esc(M.formatMoney(info.commissionPretaxTotal, view.currency))}${pretaxCny}`) : ''}
         ${rateKv('税费', esc(view.taxLabel))}
+        ${showCny && view.exchangeRateToCny !== null ? rateKv('系统汇率', `1 ${esc(view.currency)} = ${esc(exchangeRateText(view.exchangeRateToCny))} CNY`) : ''}
       </div>`;
+    }
+    let commissionBlock = '';
+    if (commission) {
+      const commissionValue = info.commissionKnown === true && info.commissionAmount !== null
+        ? info.commissionAmount
+        : info.commissionEstimate;
+      const commissionCnyValue = info.commissionKnown === true && info.commissionAmount !== null
+        ? info.commissionAmountCny
+        : info.commissionEstimateCny;
+      const commissionMain = commissionValue !== null && commissionValue !== undefined
+        ? esc(M.formatMoney(commissionValue, commission.currency))
+        : '待核';
+      const commissionCny = commission.currency !== 'CNY' ? cnyAmountHtml(commissionCnyValue) : '';
+      commissionBlock = `<div class="r8-rate-commission">
+        ${rateKv('预计佣金', `${commissionMain}${commissionCny ? `<span class="r8-cny-line">${commissionCny}</span>` : ''}`)}
+        <div class="r8-rate-detail-text">${esc(commission.detail)}</div>
+        ${!/不是平台承诺或已到账/.test(commission.detail) ? '<div class="r8-rate-detail-text">仅为预估，不是平台承诺或已到账。</div>' : ''}
+      </div>`;
+      const closeAt = priceBlock.lastIndexOf('</div>');
+      priceBlock = closeAt >= 0
+        ? `${priceBlock.slice(0, closeAt)}${commissionBlock}</div>`
+        : `${priceBlock}${commissionBlock}`;
     }
     const cancelPolicy = view.cancelPolicy && view.cancelPolicy !== view.cancellationLabel
       ? `<div class="r8-rate-detail-text">${esc(view.cancelPolicy)}</div>` : '';
@@ -952,26 +998,22 @@
       ${rateKv('确认状态', esc(view.onRequestLabel))}
     </div>`;
     let internalBlock = '';
+    let internalFoot = '';
     if (!customer) {
-      const summary = commissionSummary(view);
       let internalBody = '';
-      if (summary) {
-        internalBody += rateKv('预计佣金', esc(summary.amountLine.replace(/^预计佣金\s*/, '')));
-        internalBody += `<div class="r8-rate-detail-text">${esc(summary.detail)}</div>`;
-        if (!/不是平台承诺或已到账/.test(summary.detail)) {
-          internalBody += '<div class="r8-rate-detail-text">仅为预估，不是平台承诺或已到账。</div>';
-        }
-      }
       if (view.priceBasisLabel && isPoints) internalBody += rateKv('价格口径', esc(view.priceBasisLabel));
       if (isPoints) internalBody += '<div class="r8-rate-detail-text">积分房仅内部参考；不进入客户报价，也不参与现金最低价。</div>';
       if (view.rowStale) internalBody += `<div class="r8-rate-detail-text">本次刷新未成功，保留上次成功结果；取价时间 ${esc(M.formatDateTime(view.rowRetrievedAt) || '待核')}。${esc(view.rowStaleNotice || '')}</div>`;
-      if (!internalBody) internalBody = '<div class="r8-rate-detail-text">内部参考，不进入客户报价。</div>';
-      internalBlock = `<div class="r8-rate-detail-block r8-rate-internal">
-        <div class="r8-rate-detail-label">内部口径</div>
-        ${internalBody}
-        ${view.channelId ? `<button type="button" class="r8-text-button r8-rate-refresh" data-r8-retry-channel="${esc(view.channelId)}" data-r8-retry-label="${esc(view.channelLabel)}" data-r8-focus="retry-channel:${esc(view.channelId)}">${icon('clock', 'r8-icon r8-inline-icon')}刷新此渠道</button>` : ''}
-        <div class="r8-rate-private-line">内部信息，不进入客户报价。</div>
-      </div>`;
+      if (internalBody) {
+        internalBlock = `<div class="r8-rate-detail-block r8-rate-internal">
+          <div class="r8-rate-detail-label">内部口径</div>
+          ${internalBody}
+        </div>`;
+      }
+      const refresh = view.channelId
+        ? `<button type="button" class="r8-text-button r8-rate-refresh" data-r8-retry-channel="${esc(view.channelId)}" data-r8-retry-label="${esc(view.channelLabel)}" data-r8-focus="retry-channel:${esc(view.channelId)}">${icon('clock', 'r8-icon r8-inline-icon')}刷新此渠道</button>`
+        : '';
+      internalFoot = `<div class="r8-rate-detail-internal-foot">${refresh}<div class="r8-rate-private-line">内部信息，不进入客户报价。</div></div>`;
     }
     const footnotes = [];
     if (view.priceNote) footnotes.push(view.priceNote);
@@ -990,6 +1032,7 @@
       </div>
       <div class="r8-rate-panel-badges">${badgeHtml}</div>
       <div class="r8-rate-detail-grid">${perksBlock}${priceBlock}${compareBlock}${cancelBlock}${internalBlock}</div>
+      ${internalFoot}
       ${footnoteHtml}
     </div>`;
   }
@@ -1026,6 +1069,9 @@
         ? `${view.totalIsEstimate ? '<span class="r8-rate-approx">约</span>' : ''}${esc(M.formatMoney(view.total, view.currency))}`
         : '待核';
     }
+    const showCny = Boolean(view.currency && view.currency !== 'CNY');
+    const nightCny = showCny ? cnyAmountHtml(view.perRoomNightCny) : '';
+    const totalCny = showCny ? cnyAmountHtml(view.totalCny) : '';
     const selection = isSelected ? `${icon('check', 'r8-icon r8-button-icon')}<span>已选</span>` : '<span>选择</span>';
     const actions = customer ? '' : `<td class="r8-rate-actions">
       <button type="button" class="r8-rate-detail-button" data-r8-rate-details="${esc(view.id)}" data-r8-focus="rate-details:${esc(view.id)}" aria-expanded="${open ? 'true' : 'false'}">${open ? '收起' : '详情'}</button>
@@ -1044,8 +1090,8 @@
           ${strictIds.has(view.id) ? '<span class="r8-badge r8-badge-strict r8-rate-strict">组内最低</span>' : ''}
         </td>
         <td class="r8-rate-meal">${esc(view.breakfastLabel)}</td>
-        <td class="r8-rate-num r8-rate-avg${nightPrimary ? ' is-primary' : ''}">${nightText}${currencyNote}</td>
-        <td class="r8-rate-num r8-rate-total${nightPrimary ? '' : ' is-primary'}">${totalText}${currencyNote}</td>
+        <td class="r8-rate-num r8-rate-avg${nightPrimary ? ' is-primary' : ''}">${nightText}${currencyNote}${nightCny ? `<span class="r8-rate-cny">${nightCny}</span>` : ''}</td>
+        <td class="r8-rate-num r8-rate-total${nightPrimary ? '' : ' is-primary'}">${totalText}${currencyNote}${totalCny ? `<span class="r8-rate-cny">${totalCny}</span>` : ''}</td>
         <td class="r8-rate-cancel ${rateCancelTone(view)}">${esc(rateCancelText(view))}</td>
         ${actions}
       </tr>${detailRow}`;

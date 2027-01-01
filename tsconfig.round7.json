@@ -10,6 +10,9 @@
     "skipLibCheck": true
   },
   "files": [
+    "supabase/functions/_shared/currency.ts",
+    "supabase/functions/exchange-rates/handler.ts",
+    "supabase/functions/ai-accounting/exchange-rates.ts",
     "supabase/functions/admin-travel-channels/handler.ts",
     "supabase/functions/ai-accounting/travel-channels.ts",
     "supabase/functions/ai-accounting/travel-channel-settings.ts",

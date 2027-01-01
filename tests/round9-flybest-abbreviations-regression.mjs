@@ -75,7 +75,8 @@ assert.equal(accessible.perks.includes('$100 SPA额度'), false, 'SPACIOUS must 
 
 const publicRate = parsed.offers.find(offer => offer.priceKind === 'cash');
 assert.ok(publicRate);
-assert.equal(publicRate.mealPlan, undefined);
+assert.equal(publicRate.mealPlan, '无早', 'a public rate with no breakfast wording is room-only');
+assert.equal(publicRate.mealAmount, 0);
 assert.equal(publicRate.refundable, null, 'a relative cancel line must not invent free cancellation');
 assert.match(publicRate.cancellationPolicy, /1 day before arrival/);
 
@@ -86,5 +87,5 @@ assert.match(uiSource, /const meal = \/\^\(\?:双早\|单早\|含早餐\|\\d\+\\
 const priceCss = readFileSync(new URL('../public/round8-price-table.css', import.meta.url), 'utf8');
 assert.match(priceCss, /\.r8-rate-table \.r8-rate-bed \{/, 'the bed tag needs a stable inline style');
 const indexHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-assert.match(indexHtml, /round8-quote-ui\.js\?v=20270101-2056/);
-assert.match(indexHtml, /round8-price-table\.css\?v=20270101-2056/);
+assert.match(indexHtml, /round8-quote-ui\.js\?v=20270101-2110/);
+assert.match(indexHtml, /round8-price-table\.css\?v=20270101-2110/);

@@ -84,11 +84,16 @@ import type {
   DirectRateAwardInput,
   FlyBestHotelInput,
 } from './travel-keyed-providers.ts';
+import { convertCurrencyToCny, exchangeRateToCny } from '../_shared/currency.ts';
+import type { ExchangeRateBook } from '../_shared/currency.ts';
+import { loadCurrencyExchangeRates } from './exchange-rates.ts';
 
 export type TravelComparisonContext = {
   env?: EnvReader;
   /** Service-role query result; safe preference metadata only. */
   rows?: TravelChannelSettingRow[];
+  /** Admin-managed CNY exchange-rate snapshot loaded once per request. */
+  currencyRates?: ExchangeRateBook;
   /** OAuth grant loaded from the server-only token store. */
   flybestToken?: Pick<StoredOAuthToken, 'accessToken' | 'expiresAt'> | null;
   fetchImpl?: typeof fetch;
@@ -345,6 +350,12 @@ export type ComparisonOffer = {
   is_sandbox?: boolean;
   price_note?: string;
   reference_text?: string;
+  /** Supplier-currency amount and admin-rate CNY reference; both are source facts. */
+  exchange_rate_to_cny?: number;
+  price_per_night_cny?: number;
+  total_price_cny?: number;
+  price_per_room_per_night_cny?: number;
+  price_all_rooms_per_night_cny?: number;
   commission_known?: boolean;
   commission_estimate_percent?: number;
   commission_pretax_total?: number;
@@ -353,6 +364,9 @@ export type ComparisonOffer = {
   commission_estimate_note?: string;
   commission_amount?: number;
   commission_currency?: string;
+  commission_amount_cny?: number;
+  commission_estimate_cny?: number;
+  commission_pretax_total_cny?: number;
   commission_rate_percent?: number;
   commission_basis?: string;
   net_total?: number;
@@ -415,6 +429,10 @@ export type CustomerQuotePlan = {
   average_price: number;
   customer_total_price: number;
   customer_average_price: number;
+  average_price_cny?: number;
+  customer_total_price_cny?: number;
+  customer_average_price_cny?: number;
+  exchange_rate_to_cny?: number;
   meal_plan: string;
   cancel_policy: string;
   perks?: string[];
@@ -517,6 +535,12 @@ export type HotelComparisonResult = {
   customer_pricing: boolean;
   customer_sanitized?: boolean;
   customer_quotes?: CustomerQuotePlan[];
+  currency_conversion?: {
+    base_currency: 'CNY';
+    rates: Record<string, number>;
+    source_updated_at: string | null;
+    note: string;
+  };
   read_only: true;
   notes: string[];
 };
@@ -1649,6 +1673,52 @@ export function customerRowMessage(status: ComparisonRowStatus, hadOffers = fals
   return '该渠道当前不可用或未返回对客报价。';
 }
 
+/**
+ * Add a CNY reference without changing the supplier-currency quote. The
+ * conversion is computed from the system rate table, never from a hard-coded
+ * or supplier-proposed exchange rate.
+ */
+export function attachCnyReferenceToOffer(offer: ComparisonOffer, book: ExchangeRateBook | undefined): ComparisonOffer {
+  if (!book?.schemaReady || !offer.currency || offer.currency === 'CNY') return offer;
+  const rate = exchangeRateToCny(offer.currency, book.rates);
+  if (rate === null) return offer;
+  const cny = (amount: number | undefined, currency = offer.currency) => convertCurrencyToCny(amount, currency, book.rates);
+  const pricePerNightCny = cny(offer.price_per_night);
+  const totalPriceCny = cny(offer.total_price);
+  const roomNightCny = cny(offer.price_per_room_per_night);
+  const allRoomsNightCny = cny(offer.price_all_rooms_per_night);
+  const commissionEstimateCny = cny(offer.commission_estimate, offer.commission_estimate_currency || offer.currency);
+  const commissionPretaxCny = cny(offer.commission_pretax_total, offer.commission_estimate_currency || offer.currency);
+  const commissionAmountCny = cny(offer.commission_amount, offer.commission_currency || offer.currency);
+  return {
+    ...offer,
+    exchange_rate_to_cny: rate,
+    ...(pricePerNightCny !== null ? { price_per_night_cny: pricePerNightCny } : {}),
+    ...(totalPriceCny !== null ? { total_price_cny: totalPriceCny } : {}),
+    ...(roomNightCny !== null ? { price_per_room_per_night_cny: roomNightCny } : {}),
+    ...(allRoomsNightCny !== null ? { price_all_rooms_per_night_cny: allRoomsNightCny } : {}),
+    ...(commissionEstimateCny !== null ? { commission_estimate_cny: commissionEstimateCny } : {}),
+    ...(commissionPretaxCny !== null ? { commission_pretax_total_cny: commissionPretaxCny } : {}),
+    ...(commissionAmountCny !== null ? { commission_amount_cny: commissionAmountCny } : {}),
+  };
+}
+
+export function attachCnyReferenceToCustomerQuote(quote: CustomerQuotePlan, book: ExchangeRateBook | undefined): CustomerQuotePlan {
+  if (!book?.schemaReady || !quote.currency || quote.currency === 'CNY') return quote;
+  const rate = exchangeRateToCny(quote.currency, book.rates);
+  if (rate === null) return quote;
+  const averagePriceCny = convertCurrencyToCny(quote.average_price, quote.currency, book.rates);
+  const customerTotalCny = convertCurrencyToCny(quote.customer_total_price, quote.currency, book.rates);
+  const customerAverageCny = convertCurrencyToCny(quote.customer_average_price, quote.currency, book.rates);
+  return {
+    ...quote,
+    exchange_rate_to_cny: rate,
+    ...(averagePriceCny !== null ? { average_price_cny: averagePriceCny } : {}),
+    ...(customerTotalCny !== null ? { customer_total_price_cny: customerTotalCny } : {}),
+    ...(customerAverageCny !== null ? { customer_average_price_cny: customerAverageCny } : {}),
+  };
+}
+
 function selectedViewResultMessage(view: TravelChannelAdminView, kind: 'hotel' | 'flight' | 'activity'): string {
   if (!activePriceCapability(view, kind)) return '该渠道不提供本服务，未查询。';
   if (!isViewCallable(view)) return desiredAvailabilityMessage(view);
@@ -2428,6 +2498,17 @@ export async function runTravelHotelComparison(
     const right = order.get((b.row_id && rowChannelIds.get(b.row_id)) || b.channel_id || '') ?? 999;
     return left - right;
   });
+  if (context.currencyRates?.schemaReady) {
+    for (const row of rows) {
+      row.offers = row.offers.map(offer => attachCnyReferenceToOffer(offer, context.currencyRates));
+    }
+    for (const [rowId, offers] of fullOffersByRowId) {
+      fullOffersByRowId.set(rowId, offers.map(offer => attachCnyReferenceToOffer(offer, context.currencyRates)));
+    }
+    for (let index = 0; index < customerQuotes.length; index += 1) {
+      customerQuotes[index] = attachCnyReferenceToCustomerQuote(customerQuotes[index], context.currencyRates);
+    }
+  }
 
   // Strict/reference comparisons must see every matched condition class, not
   // only the 12 offers shown on the first screen. Group entries that fall
@@ -2495,6 +2576,14 @@ export async function runTravelHotelComparison(
     reference_groups: referenceGroups,
     ...(planning ? { planning } : {}),
     customer_pricing: customerView,
+    ...(context.currencyRates?.schemaReady ? {
+      currency_conversion: {
+        base_currency: 'CNY' as const,
+        rates: context.currencyRates.rates,
+        source_updated_at: context.currencyRates.sourceUpdatedAt ?? null,
+        note: '人民币金额按系统设置汇率折算，仅供参考；原币金额来自供应商。',
+      },
+    } : {}),
     read_only: true,
     notes: customerView ? customerNotes : internalNotes,
     ...(customerView ? { customer_sanitized: true } : { customer_quotes: customerQuotes }),
@@ -3206,7 +3295,7 @@ export async function loadTravelComparisonRuntime(
   adminClient: any,
   env: EnvReader = runtimeEnv,
   options: { userId?: string } = {},
-): Promise<Pick<TravelComparisonContext, 'rows' | 'flybestToken' | 'settingsReady' | 'settingsError' | 'confirmedHotelProfiles'>> {
+): Promise<Pick<TravelComparisonContext, 'rows' | 'flybestToken' | 'settingsReady' | 'settingsError' | 'confirmedHotelProfiles' | 'currencyRates'>> {
   const settings = await loadTravelChannelSettings(adminClient);
   if (!adminClient?.from) {
     return {
@@ -3215,9 +3304,11 @@ export async function loadTravelComparisonRuntime(
       settingsReady: false,
       settingsError: settings.error || '数据库客户端不可用',
       confirmedHotelProfiles: [],
+      currencyRates: await loadCurrencyExchangeRates(adminClient),
     };
   }
   const stored = await loadStoredOAuthToken(adminClient, 'flybest');
+  const currencyRates = await loadCurrencyExchangeRates(adminClient);
   let confirmedHotelProfiles: ConfirmedHotelProfile[] = [];
   if (options.userId) {
     try {
@@ -3261,5 +3352,6 @@ export async function loadTravelComparisonRuntime(
     settingsReady: settings.schemaReady,
     ...(settings.error ? { settingsError: settings.error } : {}),
     confirmedHotelProfiles,
+    currencyRates,
   };
 }

@@ -181,6 +181,17 @@
   color: #3C5144;
   white-space: nowrap;
 }
+.r8-rate-table .r8-rate-cny {
+  display: block;
+  margin-top: 2px;
+  color: var(--r8-muted);
+  font-family: var(--r8-sans);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
 
 .r8-rate-table .r8-rate-num {
   text-align: right;
@@ -403,6 +414,16 @@
   text-align: right;
   overflow-wrap: anywhere;
 }
+.r8-cny-line {
+  display: block;
+  margin-top: 1px;
+  color: var(--r8-muted);
+  font-family: var(--r8-sans);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.35;
+  white-space: nowrap;
+}
 .r8-rate-detail-text {
   margin-top: 4px;
   color: #4E5F54;
@@ -418,6 +439,21 @@
 }
 .r8-rate-detail-block .r8-perks { margin-top: 0; }
 .r8-rate-detail-block .r8-perk { font-size: 10px; padding: 3px 8px; }
+.r8-rate-commission {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed #D9DED6;
+}
+.r8-rate-commission .r8-rate-kv { margin: 0 0 4px; }
+.r8-rate-detail-internal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 8px;
+}
+.r8-rate-detail-internal-foot .r8-rate-refresh { margin-top: 0; }
 .r8-rate-internal {
   padding: 11px 13px;
   border: 1px solid #E6D3B1;

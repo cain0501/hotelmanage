@@ -11,6 +11,7 @@
     "typecheck:server": "tsc -p tsconfig.round6.json",
     "typecheck:round7": "tsc -p tsconfig.round7.json",
     "test:round7": "node scripts/check-round7-channel-sql.mjs",
+    "test:currency-sql": "node scripts/check-currency-rates-sql.mjs",
     "test:browser:round7": "node scripts/check-round7-browser.mjs",
     "bench:dashboard": "node scripts/benchmark-round3-dashboard.mjs",
     "bench:round6": "node scripts/benchmark-round6.mjs",

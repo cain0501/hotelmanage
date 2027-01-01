@@ -358,8 +358,9 @@
     <link rel="stylesheet" href="data-pages.css?v=20261230-117" />
     <link rel="stylesheet" href="journal.css?v=125" />
     <link rel="stylesheet" href="travel-channels.css?v=20261231-105" />
-    <link rel="stylesheet" href="round8-quote-ui.css?v=20270101-0315" />
-    <link rel="stylesheet" href="round8-price-table.css?v=20270101-2056" />
+    <link rel="stylesheet" href="exchange-rates.css?v=20270101-2110" />
+    <link rel="stylesheet" href="round8-quote-ui.css?v=20270101-2110" />
+    <link rel="stylesheet" href="round8-price-table.css?v=20270101-2110" />
     <link rel="stylesheet" href="ui-polish.css?v=20270101-1840" />
 </head>
   <body>
@@ -846,6 +847,26 @@
                <div class="ai-entry-actions"><span id="changePasswordMessage" class="ai-status" role="status"></span><button class="button primary" type="submit">修改密码</button></div>
              </form>
            </section>
+           <section class="panel admin-only exchange-rate-panel" id="exchangeRatePanel" hidden>
+             <div class="ai-channel-head">
+               <div>
+                 <p class="eyebrow">CURRENCY · CNY REFERENCE</p>
+                 <h2>汇率设置</h2>
+                 <p>为旅行报价统一设置外币兑人民币汇率。原始报价仍保留供应商币种，人民币金额只作为参考，按这里的汇率自动计算；不会改写供应商原价、佣金规则或历史结果。</p>
+               </div>
+               <div class="ai-channel-head-actions">
+                 <button class="button quiet" id="refreshExchangeRates" type="button">一键更新在线汇率</button>
+               </div>
+             </div>
+             <div id="exchangeRateSummary" class="exchange-rate-summary" aria-live="polite"></div>
+             <div id="exchangeRateStatus" class="ai-status exchange-rate-status" role="status">正在读取汇率…</div>
+             <div id="exchangeRateList" class="exchange-rate-grid" aria-live="polite"></div>
+             <div class="exchange-rate-savebar">
+               <span id="exchangeRateDirty" class="exchange-rate-dirty">正在读取汇率…</span>
+               <button class="button primary" id="saveExchangeRates" type="button" disabled>保存手动汇率</button>
+             </div>
+             <p class="exchange-rate-foot">填写方式：1 单位外币等于多少人民币。点击“一键更新在线汇率”会联网获取最新值并覆盖手工汇率；手工修改后请点“保存手动汇率”。保存后新查询立即生效，尚未刷新报价的历史结果不会回改。</p>
+           </section>
            <section class="panel admin-only ai-channel-panel" id="aiChannelPanel" hidden>
              <div class="ai-channel-head">
                <div>
@@ -1125,9 +1146,10 @@
 <script src="journal.js?v=122"></script>
 <script src="app.js?v=20270101-1840"></script>
 <script src="travel-channels.js?v=20261231-106"></script>
-    <script src="round8-quote-model.js?v=20270101-2025"></script>
+<script src="exchange-rates.js?v=20270101-2110"></script>
+    <script src="round8-quote-model.js?v=20270101-2110"></script>
     <script src="round8-quote-stream.js?v=20261231-140"></script>
-    <script src="round8-quote-ui.js?v=20270101-2056"></script>
+    <script src="round8-quote-ui.js?v=20270101-2110"></script>
     <script src="dusk-motion.js?v=20261230-117"></script>
   </body>
 </html>

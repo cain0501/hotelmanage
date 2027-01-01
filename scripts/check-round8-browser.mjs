@@ -528,7 +528,9 @@ async function scenarioInternalDesktop() {
     assert.match(benefitsText, /8%/);
     assert.match(benefitsText, /不是平台承诺或已到账/);
     assert.equal(benefitsText.includes('9%'), false, 'FlyBest must only ever show the backend 8% estimate');
-    await scrollPanelTo(page, '.r8-rate-panel:has(.r8-rate-internal)', 'center');
+    const commissionPriceBlock = benefitsPanel.locator('.r8-rate-detail-block').filter({ has: page.locator('.r8-rate-commission') });
+    assert.match(normalize(await commissionPriceBlock.innerText()), /全程总价/, 'commission must sit inside the price block below its price rows');
+    await scrollPanelTo(page, '.r8-rate-panel:has(.r8-rate-commission)', 'center');
     await shot(page, '03-desktop-benefits-expanded.png');
 
     // Reference groups stay visibly non-strict and never receive a lowest badge.
@@ -639,6 +641,7 @@ async function scenarioCustomerAndLegacy() {
     assert.equal(await page.locator('.r8-points-panel').count(), 0);
     assert.equal(await page.locator('.r8-internal-block').count(), 0);
     assert.equal(await page.locator('.r8-rate-internal').count(), 0, 'customer rows never render the internal block');
+    assert.equal(await page.locator('.r8-rate-commission').count(), 0, 'customer rows never render the internal commission block');
     assert.equal(await page.locator('.r8-controls').count(), 1, 'customer can still filter local offers');
     assert.match(await textOf(page, '.r8-customer-note'), /参考价，不锁价、不预订/);
     const customerBoard = normalize(await page.locator('.r8-quote-board').innerText());
@@ -1264,7 +1267,7 @@ async function scenarioSyntheticEdges() {
         referenceGroups: host.querySelectorAll('.r8-reference').length,
         referenceStrictBadges: host.querySelectorAll('.r8-reference .r8-badge-strict').length,
         referenceBadges: host.querySelectorAll('.r8-reference .r8-badge-reference').length,
-        internalBlock: host.querySelector('.r8-rate-internal')?.textContent?.trim() || '',
+        commissionBlock: host.querySelector('.r8-rate-commission')?.textContent?.trim() || '',
         firstDetailText: openedPanel?.innerText || '',
         firstOfferText: firstOffer?.innerText || '',
         firstPerksBlock: openedPanel?.querySelectorAll('.r8-perk').length ?? 0,
@@ -1295,12 +1298,39 @@ async function scenarioSyntheticEdges() {
     assert.match(strictInfo.text, /不是严格最低价/);
 
     const noPretaxInfo = await inspect(noPretax, 'no-pretax-host', { openOfferId: 'offer_c3be4e96702cd4cc' });
-    assert.match(noPretaxInfo.internalBlock, /预计佣金\s*待核/);
-    assert.match(noPretaxInfo.internalBlock, /按税前房费 × 8% 预估，待核税前房费/);
-    assert.equal(/3,900|312/.test(noPretaxInfo.internalBlock), false, 'tax-inclusive total must not be multiplied as pretax basis');
+    assert.match(noPretaxInfo.commissionBlock, /预计佣金\s*待核/);
+    assert.match(noPretaxInfo.commissionBlock, /按税前房费 × 8% 预估，待核税前房费/);
+    assert.equal(/3,900|312/.test(noPretaxInfo.commissionBlock), false, 'tax-inclusive total must not be multiplied as pretax basis');
     const zeroInfo = await inspect(explicitZero, 'zero-commission-host', { openOfferId: 'offer_c3be4e96702cd4cc' });
-    assert.match(zeroInfo.internalBlock, /预计佣金\s*¥0/, 'an explicit zero commission stays zero instead of being hidden or guessed');
-    assert.equal(zeroInfo.internalBlock.includes('待核税前房费'), true);
+    assert.match(zeroInfo.commissionBlock, /预计佣金\s*¥0/, 'an explicit zero commission stays zero instead of being hidden or guessed');
+    assert.equal(zeroInfo.commissionBlock.includes('待核税前房费'), true);
+
+    const usdSingle = JSON.parse(JSON.stringify(single));
+    for (const row of usdSingle.rows) {
+      for (const offer of row.offers || []) {
+        offer.currency = 'USD';
+        offer.price_per_night = 100;
+        offer.price_per_room_per_night = 100;
+        offer.price_all_rooms_per_night = 100;
+        offer.total_price = 200;
+        offer.exchange_rate_to_cny = 6.6763;
+        offer.price_per_night_cny = 667.63;
+        offer.total_price_cny = 1335.26;
+        offer.price_per_room_per_night_cny = 667.63;
+        offer.price_all_rooms_per_night_cny = 667.63;
+      }
+    }
+    usdSingle.currency_conversion = {
+      base_currency: 'CNY', rates: { CNY: 1, USD: 6.6763 },
+      source_updated_at: '2027-01-01T00:00:00.000Z',
+      note: '人民币金额按系统设置汇率折算，仅供参考。',
+    };
+    const usdInfo = await inspect(usdSingle, 'usd-cny-host');
+    assert.match(usdInfo.text, /US\$100/, 'supplier currency stays visible');
+    assert.match(usdInfo.text, /US\$200/, 'supplier total stays visible');
+    assert.match(usdInfo.text, /≈ ¥667\.63/, 'nightly CNY reference is rendered');
+    assert.match(usdInfo.text, /≈ ¥1,335\.26/, 'total CNY reference is rendered');
+    assert.match(usdInfo.text, /系统汇率/, 'the applied exchange rate is visible in the plan detail');
 
     const failureInfo = await inspect(failure, 'failure-host');
     assert.equal(failureInfo.offers, 0);
