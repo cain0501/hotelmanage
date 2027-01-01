@@ -22,7 +22,7 @@ const [permissionSql, orderSql, importSql, appSource, auditSql, permissionAuditS
 const migrationNames = (await readdir(resolve(root, 'supabase/migrations'))).filter(name => name.endsWith('.sql')).sort();
 const pendingNames = (await readdir(resolve(root, 'supabase/pending'))).filter(name => name.endsWith('.sql')).sort();
 
-assert.equal(migrationNames.length, 18, 'the circular local migration set must remain intact');
+assert.equal(migrationNames.length, 19, 'the circular local migration set must include the new travel-context protection migration');
 assert.deepEqual(pendingNames, [
   '20261230100000_round2_permission_and_order_guards.sql',
   '20261230110000_round2_order_atomic_save.sql',

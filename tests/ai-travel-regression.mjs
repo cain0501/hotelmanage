@@ -28,7 +28,7 @@ assert.match(source, /loadRecentTravelSearch\(userClient, \{ conversationId, use
 assert.match(source, /recent_travel_search: recentTravelSearch/, 'the recovered travel state must be given to the model');
 assert.match(source, /next_page_token: \{ type: 'string', description: '继续上一页结果时传入上一页返回的 next_page_token/, 'the search tool contract must explain how to reuse the travel cursor');
 assert.match(source, /const travelResults: Record<string, unknown>\[\] = \[\]/, 'the chat loop must collect travel reference results');
-assert.match(source, /if \(toolResult\.travel_reference\) travelResults\.push/, 'travel tool results must be exposed to the client');
+assert.match(source, /if \(toolResult\.travel_reference\) \{[\s\S]{0,160}travelResults\.push\(toolResult\.travel_reference as Record<string, unknown>\)/, 'travel tool results must be exposed to the client');
 assert.match(source, /travel_results: travelResults/, 'the final chat payload must include structured travel cards');
 assert.match(source, /if \(!result\.ok\) throw new Error/, 'failed supplier queries must not be passed off as real results');
 assert.match(source, /'以上为当前账号可见的奢隐实时搜索参考价/, 'search results must carry a reference-price disclaimer');

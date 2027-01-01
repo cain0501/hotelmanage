@@ -310,6 +310,7 @@ assert.deepEqual(
     '20261229130000_travel_raw_price_permission.sql',
     '20261231100000_travel_channel_management.sql',
     '20261231120000_round8_hotel_intelligence.sql',
+    '20270102100000_travel_context_protection.sql',
   ],
   'the unregistered local migration versions must remain explicit',
 );

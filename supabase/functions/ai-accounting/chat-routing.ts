@@ -75,11 +75,15 @@ const HOTEL_TRAVEL_TOOL_NAMES = ['get_travel_hotel_tags', 'search_travel_hotels'
 const FLIGHT_TRAVEL_TOOL_NAMES = ['search_travel_flights'];
 const ACTIVITY_TRAVEL_TOOL_NAMES = ['search_travel_activities'];
 export const TRAVEL_TOOL_NAMES = [...HOTEL_TRAVEL_TOOL_NAMES, ...FLIGHT_TRAVEL_TOOL_NAMES, ...ACTIVITY_TRAVEL_TOOL_NAMES];
+export const TRAVEL_CONTROL_TOOL_NAMES = ['set_travel_scope'];
 // Authorised read-only capabilities stay discoverable regardless of wording.
 // Visibility is not an instruction to call: the model decides whether a
 // request needs a provider. Write tools remain governed by explicit task
 // boundaries and user confirmation.
-const READ_ONLY_TOOL_NAMES = [...QUERY_TOOL_NAMES, ...KNOWLEDGE_TOOL_NAMES, ...TRAVEL_TOOL_NAMES, 'get_active_draft'];
+const READ_ONLY_TOOL_NAMES = [
+  ...QUERY_TOOL_NAMES, ...KNOWLEDGE_TOOL_NAMES, ...TRAVEL_TOOL_NAMES,
+  ...TRAVEL_CONTROL_TOOL_NAMES, 'get_active_draft',
+];
 
 const ALL_KNOWN_TOOL_NAMES = Array.from(new Set([
   ...QUERY_TOOL_NAMES,
@@ -89,6 +93,7 @@ const ALL_KNOWN_TOOL_NAMES = Array.from(new Set([
   ...KNOWLEDGE_TOOL_NAMES,
   ...MEMORY_TOOL_NAMES,
   ...TRAVEL_TOOL_NAMES,
+  ...TRAVEL_CONTROL_TOOL_NAMES,
 ]));
 
 const MATERIAL_RELATED = /(材料|附件|pdf|文件|上传|识别|订单草稿|根据.{0,12}材料|材料.{0,10}建单|生成.{0,10}草稿)/i;
@@ -128,7 +133,9 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
     : ALL_KNOWN_TOOL_NAMES;
   const availableNames = input.travelEnabled === true
     ? declaredNames
-    : declaredNames.filter((name) => !TRAVEL_TOOL_NAMES.includes(name) && name !== 'draft_order_from_visible_quote');
+    : declaredNames.filter((name) => !TRAVEL_TOOL_NAMES.includes(name)
+      && name !== 'draft_order_from_visible_quote'
+      && !TRAVEL_CONTROL_TOOL_NAMES.includes(name));
   const available = new Set(availableNames);
   const hasMaterials = input.hasMaterials === true;
   const activeDraft = input.activeDraft || null;

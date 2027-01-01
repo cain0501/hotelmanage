@@ -650,6 +650,12 @@ const CHANNEL_ALIASES: Record<string, string> = {
   '活动渠道': 'viator',
 };
 
+/** Resolve a user/model channel name to the internal channel id. */
+export function resolveTravelChannelId(value: unknown): string | null {
+  const raw = String(value ?? '').trim().toLowerCase();
+  return CHANNEL_ALIASES[raw] || null;
+}
+
 // Legacy supplier names are neutralized in stored/streamed text; they are no
 // longer registered channels or callable adapters.
 const BRAND_PATTERNS: Array<[RegExp, string]> = [
@@ -2077,10 +2083,16 @@ export async function runTravelHotelComparison(
   const observations: TravelChannelObservation[] = [];
   const tasks: Array<Promise<void>> = [];
   const viewById = new Map(views.map(view => [view.id, view]));
+  const excludedHotelChannelIds = new Set(
+    (Array.isArray(input.excludeChannels) ? input.excludeChannels : [])
+      .map(item => CHANNEL_ALIASES[String(item || '').trim().toLowerCase()] || String(item || '').trim().toLowerCase())
+      .filter(Boolean),
+  );
   const helperContext: TravelComparisonContext = {
     ...context,
     hotelProfile,
     mytourHelperAvailable: (() => {
+      if (excludedHotelChannelIds.has('mytour')) return false;
       const helper = viewById.get('mytour');
       return Boolean(helper && helper.enabled && helper.state === 'available');
     })(),

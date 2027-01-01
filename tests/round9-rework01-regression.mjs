@@ -15,7 +15,7 @@ const READ_TOOLS = [
   'find_commission_outstanding', 'find_invoice_issues', 'find_duplicate_orders', 'search_other_income',
   'search_knowledge', 'get_travel_hotel_tags', 'search_travel_hotels', 'get_travel_hotel_info',
   'get_travel_hotel_rates', 'compare_travel_hotels', 'search_travel_flights', 'search_travel_activities',
-  'get_active_draft',
+  'set_travel_scope', 'get_active_draft',
 ];
 const WRITE_TOOLS = ['draft_accounting', 'draft_order_from_visible_quote', 'draft_data_change', 'draft_memory', 'update_active_draft', 'discard_active_draft'];
 const ALL_TOOLS = [...READ_TOOLS, ...WRITE_TOOLS];

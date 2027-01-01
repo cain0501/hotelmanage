@@ -20,6 +20,8 @@
     "supabase/functions/ai-accounting/travel-keyless-providers.ts",
     "supabase/functions/ai-accounting/travel-keyed-providers.ts",
     "supabase/functions/ai-accounting/travel-comparison.ts",
+    "supabase/functions/ai-accounting/travel-facts.ts",
+    "supabase/functions/ai-accounting/travel-scope.ts",
     "supabase/functions/ai-accounting/travel-room-match.ts",
     "supabase/functions/ai-accounting/travel-identity.ts",
     "supabase/functions/ai-accounting/travel-query-cache.ts",

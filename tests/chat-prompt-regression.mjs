@@ -35,6 +35,7 @@ const ALL_TOOLS = [
   'draft_accounting', 'draft_order_from_visible_quote',
   'get_travel_hotel_tags', 'search_travel_hotels', 'get_travel_hotel_info', 'get_travel_hotel_rates',
   'compare_travel_hotels', 'search_travel_flights', 'search_travel_activities',
+  'set_travel_scope',
   'get_active_draft', 'update_active_draft', 'discard_active_draft',
 ];
 const promptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequest({ availableToolNames: ALL_TOOLS, ...input }));
@@ -49,6 +50,20 @@ const customerPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequ
   assert.match(prompt, /旅行报价是只读参考/, 'travel prompts state read-only reference semantics');
   assert.doesNotMatch(prompt, /draft_accounting/, 'a read-only query does not receive draft-creation rules');
   assert.doesNotMatch(prompt, /材料建单时/, 'a read-only query does not receive material rules');
+}
+
+{
+  const prompt = promptFor({ text: '只查 FlyBest 的瑰丽房价', travelEnabled: true });
+  assert.match(prompt, /set_travel_scope/, 'travel-enabled prompts expose the structured scope declaration tool');
+  assert.match(prompt, /不要因为你自己临时先查某个渠道/, 'scope declarations must not turn exploratory choices into user prohibitions');
+  assert.match(prompt, /travel_refs/, 'travel prompts require fact citations');
+  assert.match(prompt, /fact_ref/, 'travel prompts explain the stable fact reference');
+}
+
+{
+  const prompt = promptFor({ text: '本月利润是多少？', travelEnabled: false });
+  assert.doesNotMatch(prompt, /set_travel_scope/, 'travel-disabled prompts do not mention the scope control tool');
+  assert.doesNotMatch(prompt, /travel_refs/, 'travel-disabled prompts do not require travel citations');
 }
 
 {

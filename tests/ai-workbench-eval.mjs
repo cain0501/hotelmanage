@@ -9,6 +9,7 @@ import {
   KNOWLEDGE_TOOL_NAMES,
   MEMORY_TOOL_NAMES,
   QUERY_TOOL_NAMES,
+  TRAVEL_CONTROL_TOOL_NAMES,
   TRAVEL_TOOL_NAMES,
   routeChatRequest,
 } from '../supabase/functions/ai-accounting/chat-routing.ts';
@@ -25,6 +26,7 @@ const ALL_TOOLS = Array.from(new Set([
   ...KNOWLEDGE_TOOL_NAMES,
   ...MEMORY_TOOL_NAMES,
   ...TRAVEL_TOOL_NAMES,
+  ...TRAVEL_CONTROL_TOOL_NAMES,
 ]));
 const INTENT_TOOLS = {
   accounting: ACCOUNTING_TOOL_NAMES,
@@ -70,7 +72,7 @@ for (const item of cases) {
   // intent may additionally open its matching write tools.
   const readOnlyTools = [
     ...QUERY_TOOL_NAMES, ...KNOWLEDGE_TOOL_NAMES, 'get_active_draft',
-    ...(input.travelEnabled === true ? TRAVEL_TOOL_NAMES : []),
+    ...(input.travelEnabled === true ? [...TRAVEL_TOOL_NAMES, ...TRAVEL_CONTROL_TOOL_NAMES] : []),
   ];
   const writeIntentTools = expected.fallbackAll
     ? []

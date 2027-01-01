@@ -29,6 +29,7 @@ const ALL_TOOLS = [
   'compare_travel_hotels',
   'search_travel_flights',
   'search_travel_activities',
+  'set_travel_scope',
   'get_active_draft',
   'update_active_draft',
   'discard_active_draft',
@@ -40,7 +41,7 @@ const BASE_READ_TOOL_NAMES = [
 ];
 const TRAVEL_READ_TOOL_NAMES = [
   'get_travel_hotel_tags', 'search_travel_hotels', 'get_travel_hotel_info', 'get_travel_hotel_rates',
-  'compare_travel_hotels', 'search_travel_flights', 'search_travel_activities',
+  'compare_travel_hotels', 'search_travel_flights', 'search_travel_activities', 'set_travel_scope',
 ];
 
 function route(input) {
