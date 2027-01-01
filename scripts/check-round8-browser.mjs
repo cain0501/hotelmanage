@@ -162,7 +162,7 @@ function installFakeBackend(config) {
 // Only /functions/v1/ai-accounting is intercepted. The UI itself uses the
 // real fetch, ReadableStream reader and TextDecoder path.
 function installQuoteTestNetwork() {
-  const state = window.__r8Net = { calls: [], chatCalls: [], nextId: 0, travelBehavior: 'stream', chatAnswer: '已切换为对话查价（测试桩）。', chatTravelResults: null };
+  const state = window.__r8Net = { calls: [], chatCalls: [], nextId: 0, travelBehavior: 'stream', chatAnswer: '已切换为对话查价（测试桩）。', chatTravelResults: null, chatTravelContextProtected: false };
   const encoder = new TextEncoder();
   const json = (body, status) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const originalFetch = window.fetch.bind(window);
@@ -201,7 +201,14 @@ function installQuoteTestNetwork() {
     }
     if (body.mode === 'chat') {
       state.chatCalls.push({ ...body, at: performance.now() });
-      return json({ data: { answer: state.chatAnswer, ...(state.chatTravelResults ? { travel_results: state.chatTravelResults } : {}) }, tool_calls: [] }, 200);
+      return json({
+        data: {
+          answer: state.chatAnswer,
+          ...(state.chatTravelResults ? { travel_results: state.chatTravelResults } : {}),
+          ...(state.chatTravelContextProtected ? { travel_context_protected: true } : {}),
+        },
+        tool_calls: [],
+      }, 200);
     }
     return json({ error: 'Unsupported mode' }, 400);
   };
@@ -548,6 +555,23 @@ async function scenarioInternalDesktop() {
     assert.equal(await page.locator('#travelQuotePrice').isDisabled(), true, 'server-priced quote must be locked');
     for (const forbidden of ['佣金', '内部', '积分', '税前', 'Directrate', 'Trivago', 'RollingGo', '渠道参考价']) {
       assert.equal(dialogText.includes(forbidden), false, `customer quote preview must not contain ${forbidden}`);
+    }
+    const quoteCopy = await page.evaluate(async () => {
+      window.__r9QuoteCopy = '';
+      const original = copyAssistantText;
+      copyAssistantText = async text => {
+        window.__r9QuoteCopy = String(text);
+        return true;
+      };
+      document.querySelector('[data-copy-travel-quote]')?.click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      copyAssistantText = original;
+      return window.__r9QuoteCopy;
+    });
+    assert.match(quoteCopy, /Rosewood Guangzhou/);
+    assert.match(quoteCopy, /对客总价：¥4,387/, 'the copied quote must use the server-priced customer total');
+    for (const forbidden of ['佣金', '内部', '积分', '税前', 'Directrate', 'Trivago', 'RollingGo']) {
+      assert.equal(quoteCopy.includes(forbidden), false, `copied customer quote must not contain ${forbidden}`);
     }
     await shot(page, '04-desktop-customer-quote-preview.png');
     await page.locator('#travelQuoteDialog [data-close="travelQuoteDialog"]').click();
@@ -1927,6 +1951,120 @@ async function scenarioVisibleTravelContext() {
   assertNoPageErrors(app, 'visible travel offer context');
 }
 
+async function scenarioProtectedTravelHistory() {
+  const convId = 'conv-r9-protected';
+  const conversationRow = conversation(convId, '受保护上下文', 30);
+  conversationRow.summary = '旧摘要：内部积分 56000 分';
+  const app = await openApp({
+    viewport: { width: 1280, height: 900 },
+    features: INTERNAL_FEATURES,
+    conversations: [conversationRow],
+    messages: [
+      message('protected-question', convId, 'user', '不要重查，刚刚要多少积分', {}, 10),
+      message(
+        'protected-answer',
+        convId,
+        'assistant',
+        '刚刚的积分是 56000 分，佣金 300 元。',
+        { travel_context_protected: true, travel_results: [], intent: 'general_assistance' },
+        20,
+      ),
+    ],
+    aiSettings: AI_SETTINGS,
+  });
+  const { page } = app;
+  try {
+    await page.waitForFunction(() => document.getElementById('assistantConversation')?.innerText.includes('56000'));
+    assert.equal(
+      await page.evaluate(() => assistantMessageHiddenFromTravelPricing({ role: 'assistant', metadata: { travel_context_protected: true, travel_results: [] } })),
+      false,
+      'internal raw-price account may view its own protected reply on the current page',
+    );
+    const contextBefore = await page.evaluate(() => assistantModelContext());
+    assert.equal(contextBefore.conversation_summary, '', 'a protected reply suppresses the reusable summary');
+    assert.equal(
+      contextBefore.history.some(entry => String(entry.content || '').includes('56000')),
+      false,
+      'a protected no-tool reply must not enter ordinary model history',
+    );
+    assert.equal(contextBefore.history.some(entry => String(entry.content || '').includes('佣金 300')), false);
+    const copied = await page.evaluate(async () => {
+      window.__r9Copied = '';
+      const original = copyAssistantText;
+      copyAssistantText = async text => {
+        window.__r9Copied = String(text);
+        return true;
+      };
+      document.querySelector('.assistant-message.assistant [data-copy-assistant-message]')?.click();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      copyAssistantText = original;
+      return window.__r9Copied;
+    });
+    assert.match(copied, /56000/, 'copy uses the validated assistant reply content');
+    // Round-trip a protected no-tool server reply through the real chat
+    // handler and verify the payload the client actually persists. The next
+    // request must also carry neither the protected history nor a reusable
+    // summary, even though the browser still holds both in memory.
+    await page.evaluate(async () => {
+      window.__r8Net.chatAnswer = '再确认一次：56000 分。';
+      window.__r8Net.chatTravelContextProtected = true;
+      await runAssistantChat('再确认一次', '');
+    });
+    const protectedSave = await page.evaluate(() => {
+      const request = window.__r8Net.chatCalls[window.__r8Net.chatCalls.length - 1];
+      const saved = window.__bench.messages.filter(item => item.role === 'assistant').at(-1);
+      return {
+        requestSummary: request?.conversation_summary,
+        requestHistory: request?.history || [],
+        savedContent: saved?.content,
+        savedMetadata: saved?.metadata || null,
+        localSummary: assistantConversations.find(item => item.id === 'conv-r9-protected')?.summary,
+      };
+    });
+    assert.equal(protectedSave.requestSummary, '', 'the follow-up model request must not receive a reusable summary');
+    assert.equal(
+      protectedSave.requestHistory.some(entry => String(entry.content || '').includes('56000')),
+      false,
+      'the follow-up model request must not receive protected history',
+    );
+    assert.equal(protectedSave.savedContent, '再确认一次：56000 分。');
+    assert.equal(protectedSave.savedMetadata?.travel_context_protected, true, 'the protected server marker must be persisted in assistant_messages.metadata');
+    assert.equal('travel_results' in protectedSave.savedMetadata, false, 'a protected no-tool reply persists no empty travel_results key');
+    assert.equal(protectedSave.localSummary, '', 'the protected server response clears the client-side reusable summary');
+
+    // Same-page permission revocation must hide the protected reply and keep
+    // it out of history/summary even though the browser still holds the array.
+    await page.evaluate(() => {
+      currentFeatures.delete('travel.raw_price');
+      applyFeatureVisibility();
+      renderAssistantConversation();
+    });
+    await page.waitForFunction(() => !document.getElementById('assistantConversation')?.innerText.includes('56000'));
+    const contextAfter = await page.evaluate(() => assistantModelContext());
+    assert.equal(contextAfter.history.some(entry => String(entry.content || '').includes('56000')), false);
+    assert.equal(contextAfter.conversation_summary, '');
+    assert.equal(
+      await page.evaluate(() => assistantMessageHiddenFromTravelPricing({ role: 'assistant', metadata: { travel_context_protected: true, travel_results: [] } })),
+      true,
+      'a downgraded account must hide protected no-tool replies',
+    );
+
+    await page.evaluate(() => {
+      currentFeatures.add('travel.raw_price');
+      applyFeatureVisibility();
+      renderAssistantConversation();
+    });
+    await page.waitForFunction(() => document.getElementById('assistantConversation')?.innerText.includes('56000'));
+    await page.evaluate(() => clearSessionScopedState());
+    await page.waitForFunction(() => !document.getElementById('assistantConversation')?.innerText.includes('56000'));
+    assert.equal(await page.evaluate(() => assistantMessages.length), 0, 'session reset drops protected same-page messages');
+    assert.equal(await page.evaluate(() => assistantTravelContextCache.size), 0, 'session reset drops travel context cache');
+  } finally {
+    await app.context.close();
+  }
+  assertNoPageErrors(app, 'protected travel history');
+}
+
 async function runRound8BrowserSuite() {
   await scenarioInternalDesktop();
   console.log('[round8-ui] internal desktop scenario passed');
@@ -1954,6 +2092,8 @@ async function runRound8BrowserSuite() {
   console.log('[round8-ui] travel follow-up context stays scoped across conversation switches');
   await scenarioVisibleTravelContext();
   console.log('[round8-ui] model context follows actual filtered and expanded visible offers');
+  await scenarioProtectedTravelHistory();
+  console.log('[round8-ui] protected no-tool replies stay out of model history/summary and hide on downgrade');
   await scenarioConcurrencyAndFallback();
   console.log('[round8-ui] A/B concurrency, conversation switch, unsupported-mode fallback and server-error scenario passed');
 }

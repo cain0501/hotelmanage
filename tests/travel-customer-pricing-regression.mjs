@@ -108,7 +108,10 @@ assert.match(appSource, /plan\.price_nature!=='channel_cost_reference'\|\|plan\.
 assert.match(appSource, /plan\.inventory_status==='known'&&Number\.isInteger\(plan\.inventory_remaining\)/, 'inventory must require an explicit known count');
 assert.match(appSource, /item\?\.customer_pricing!==true/, 'legacy messages without the customer-pricing marker must be treated as raw history');
 assert.match(appSource, /assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)\);/, 'hidden travel history must not render, while loaded older messages remain reviewable');
-assert.match(appSource, /visibleHistory=assistantMessages\.filter\(message=>!assistantMessageHiddenFromTravelPricing\(message\)&&!assistantMessageMetadata\(message\)\.travel_results\)/, 'all travel-price history must be excluded from model input and rolling summaries');
+assert.match(appSource, /visibleHistory=assistantMessages\.filter\(message=>\{const metadata=assistantMessageMetadata\(message\);return !assistantMessageHiddenFromTravelPricing\(message\)&&!metadata\.travel_results&&metadata\.travel_context_protected!==true;\}\)/, 'all travel-price and protected-context history must be excluded from model input and rolling summaries');
+assert.match(appSource, /if\(metadata\.travel_context_protected===true\)return true;/, 'a protected no-tool reply must be hidden from accounts without raw-price permission');
+assert.match(appSource, /if\(data\.travel_context_protected===true\)assistantMessageMetadata\.travel_context_protected=true;/, 'the server protection marker must be persisted with the assistant message');
+assert.match(appSource, /if\(data\.travel_context_protected===true\)\{assistantConversations=assistantConversations\.map\(item=>item\.id===targetConversationId\?\{\.\.\.item,summary:''\}:item\)/, 'a protected reply must clear the local reusable summary');
 assert.match(appSource, /if\(previousFeatures!==\[\.\.\.currentFeatures\]\.sort\(\)\.join\('\|'\)\|\|quoteChanged\)renderAssistantConversation\(\)/, 'a permission change must re-render history visibility and quote permissions');
 assert.match(appSource, /function reconcileTravelQuotePermissions\(\)/, 'permission changes must reconcile selected travel plans');
 assert.match(appSource, /travelPlanRequiresRawPermission\(plan\)&&!canFeature\('travel\.raw_price'\)/, 'draft creation must re-check current raw-price permission');
@@ -135,6 +138,9 @@ assert.equal(customerHidden({ role: 'user', metadata: { travel_results: [{}] } }
 assert.equal(customerHidden({ role: 'assistant', metadata: {} }), false, 'ordinary assistant messages must stay visible');
 assert.equal(rawHidden(legacyRawMessage), false, 'accounts with raw-price permission keep legacy travel history');
 assert.equal(rawHidden(rawPricedMessage), false, 'accounts with raw-price permission keep raw travel messages');
+const protectedNoToolMessage = { role: 'assistant', metadata: { travel_context_protected: true } };
+assert.equal(customerHidden(protectedNoToolMessage), true, 'a no-tool reply that used internal travel context must be hidden without raw-price permission');
+assert.equal(rawHidden(protectedNoToolMessage), false, 'a raw-price account may still view its own protected reply on the current page; persistence is redacted by the database trigger');
 
 const indexHtml = await readFile(resolve(root, 'public/index.html'), 'utf8');
 assert.match(indexHtml, /app\.js\?v=20270101-1730/, 'the new customer UI must load a fresh client bundle');

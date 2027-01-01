@@ -515,7 +515,7 @@ function assistantModelContext(){
   // never fed back into the model as free-form history. They may be re-queried
   // under the current server permission instead; this also keeps a later
   // conversation summary from memorising internal prices across a downgrade.
-  const visibleHistory=assistantMessages.filter(message=>!assistantMessageHiddenFromTravelPricing(message)&&!assistantMessageMetadata(message).travel_results);
+  const visibleHistory=assistantMessages.filter(message=>{const metadata=assistantMessageMetadata(message);return !assistantMessageHiddenFromTravelPricing(message)&&!metadata.travel_results&&metadata.travel_context_protected!==true;});
   const hidLegacyTravel=visibleHistory.length!==assistantMessages.length;
   const recentTravel=assistantTravelContextForModel();
   return {context_state:assistantContext,business_context:currentBusinessContext(),conversation_summary:hidLegacyTravel?'':conversation?.summary||'',message_count:visibleHistory.length,history:visibleHistory.slice(-8).map(message=>({role:message.role,content:message.content})),...(recentTravel?{recent_travel_context:recentTravel}:{})};
@@ -2313,6 +2313,7 @@ function assistantMessageHiddenFromTravelPricing(message){
   if(message?.role!=='assistant')return false;
   if(canFeature('travel.raw_price'))return false;
   const metadata=assistantMessageMetadata(message);
+  if(metadata.travel_context_protected===true)return true;
   const travelResults=Array.isArray(metadata.travel_results)?metadata.travel_results:[];
   if(!travelResults.length)return false;
   return travelResults.some(item=>item?.customer_pricing!==true);
@@ -3275,7 +3276,8 @@ async function runAssistantChat(question,materialAction='',target={}){
         if(summaryCall?.arguments)await saveAssistantContext({date_field:summaryCall.arguments.date_field,period_start:summaryCall.arguments.start||null,period_end:summaryCall.arguments.end||null,order_type:summaryCall.arguments.type||'all',city:summaryCall.arguments.location||'',supplier:summaryCall.arguments.supplier||'',booker:summaryCall.arguments.booker||''});
       }
     }
-    if(data.conversation_summary){assistantConversations=assistantConversations.map(item=>item.id===targetConversationId?{...item,summary:data.conversation_summary}:item);if(active){renderMemoryList();updateAssistantConversationHeader();}}
+    if(data.travel_context_protected===true){assistantConversations=assistantConversations.map(item=>item.id===targetConversationId?{...item,summary:''}:item);if(active){renderMemoryList();updateAssistantConversationHeader();}}
+    else if(data.conversation_summary){assistantConversations=assistantConversations.map(item=>item.id===targetConversationId?{...item,summary:data.conversation_summary}:item);if(active){renderMemoryList();updateAssistantConversationHeader();}}
     const answer=data.analysis?.answer||data.answer||(data.pending_action?`已生成批量修改预览，请确认影响范围后执行。`:data.draft&&aiDraftIntents.has(data.draft.intent)?`已生成${aiIntentText(data.draft.intent)}草稿，请核对后点击填入表单，最终由你手动保存。`:Array.isArray(data.travel_results)&&data.travel_results.length?'已查询到酒店参考结果，请查看下方卡片。':'当前没有可回答的内容。');
     const draftArtifact=data.draft&&!data.draft_discarded?assistantDraftArtifact(data.draft,data.draft_id||''):null;
     const elapsedMs=Date.now()-startedAt;
@@ -3286,6 +3288,7 @@ async function runAssistantChat(question,materialAction='',target={}){
     // Never persist an empty travel_results key on ordinary answers. The
     // database migration/trigger must not rewrite or clear unrelated history.
     if(Array.isArray(data.travel_results)&&data.travel_results.length)assistantMessageMetadata.travel_results=data.travel_results;
+    if(data.travel_context_protected===true)assistantMessageMetadata.travel_context_protected=true;
     await saveAssistantMessage('assistant',answer,assistantMessageMetadata,targetConversationId,targetUserId,clearVersion);
     if(currentAssistantClearVersion(requestKey)!==clearVersion)return;
     await autoTitleAssistantConversation(question,data,targetConversationId,targetUserId);
