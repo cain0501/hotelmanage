@@ -517,8 +517,26 @@ function assistantModelContext(){
   // conversation summary from memorising internal prices across a downgrade.
   const visibleHistory=assistantMessages.filter(message=>!assistantMessageHiddenFromTravelPricing(message)&&!assistantMessageMetadata(message).travel_results);
   const hidLegacyTravel=visibleHistory.length!==assistantMessages.length;
-  const recentTravel=assistantRecentTravelContext(currentUser?.id,assistantConversationId);
+  const recentTravel=assistantTravelContextForModel();
   return {context_state:assistantContext,business_context:currentBusinessContext(),conversation_summary:hidLegacyTravel?'':conversation?.summary||'',message_count:visibleHistory.length,history:visibleHistory.slice(-8).map(message=>({role:message.role,content:message.content})),...(recentTravel?{recent_travel_context:recentTravel}:{})};
+}
+function assistantTravelContextForModel(){
+  const userId=currentUser?.id,conversationId=assistantConversationId;
+  if(!userId||!conversationId)return null;
+  const cached=assistantRecentTravelContext(userId,conversationId);
+  const uiView=globalThis.Round8QuoteUI?.currentVisibleTravelView?.();
+  if(uiView&&uiView.conversationId===conversationId&&uiView.result){
+    const fresh=assistantTravelContextFromResults([uiView.result]);
+    if(fresh){
+      const customerView=fresh.audience==='customer';
+      if(!customerView&&typeof canFeature==='function'&&!canFeature('travel.raw_price'))return null;
+      fresh.conversation_id=conversationId;
+      fresh.display_order=Array.isArray(uiView.order)?uiView.order:[];
+      fresh.ui_state={filters:uiView.filters||{},unit:uiView.unit||'night',expanded_groups:Array.isArray(uiView.expandedGroups)?uiView.expandedGroups:[],visible_offer_ids:fresh.display_order.map(item=>item.offer_id).filter(Boolean)};
+      return fresh;
+    }
+  }
+  return cached;
 }
 const assistantTravelContextCache=new Map();
 function assistantTravelContextFromResults(results){

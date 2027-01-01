@@ -612,7 +612,7 @@
           const benchLeft = Math.max(2, Math.min(98, (benchmark / max) * 100));
           return `<div class="r8-points-scale" aria-hidden="true">
             <div class="r8-points-track"><span class="r8-points-marker is-value" style="left:${valueLeft.toFixed(2)}%"></span><span class="r8-points-marker is-benchmark" style="left:${benchLeft.toFixed(2)}%"></span></div>
-            <div class="r8-points-scale-labels"><span>本单价值 ${esc(valueText)}</span><span>参考基准 ${esc(M.formatMoney(benchmark, info.pointsBenchmarkCurrency || view.currency))}</span></div>
+            <div class="r8-points-scale-labels"><span>本次兑换价值 ${esc(valueText)}</span><span>参考基准 ${esc(M.formatMoney(benchmark, info.pointsBenchmarkCurrency || view.currency))}</span></div>
           </div>`;
         })()
         : '';
@@ -842,70 +842,51 @@
     return `<div class="r8-rate-kv"><span>${esc(label)}</span><b>${valueHtml}</b></div>`;
   }
 
-  function ratePointsMetrics(view, query) {
+  function ratePointsMetrics(view) {
     const info = view.internal || {};
-    const benchmark = typeof info.pointsBenchmarkPer10k === 'number' && Number.isFinite(info.pointsBenchmarkPer10k)
-      ? info.pointsBenchmarkPer10k
-      : null;
-    const benchmarkCurrency = info.pointsBenchmarkCurrency || info.pointsValueCurrency || view.currency || 'CNY';
-    const pointsTotal = view.points !== null && view.points !== undefined
-      ? view.points
-      : (view.pointsPerNight !== null && view.pointsPerNight !== undefined && query
-        ? view.pointsPerNight * query.nights * query.rooms
-        : null);
-    const pointsValue = benchmark !== null && pointsTotal !== null
-      ? roundMoney((pointsTotal / 10000) * benchmark)
-      : null;
-    const copay = info.pointsCopay === null || info.pointsCopay === undefined ? null : info.pointsCopay;
-    const fees = info.pointsFees === null || info.pointsFees === undefined ? null : info.pointsFees;
-    const cash = info.pointsCashTotal === null || info.pointsCashTotal === undefined ? null : info.pointsCashTotal;
-    const componentsKnown = copay !== null && fees !== null;
-    const estimatedCost = pointsValue !== null
-      ? roundMoney(pointsValue + (componentsKnown ? copay + fees : 0))
-      : null;
-    const difference = estimatedCost !== null && componentsKnown && cash !== null
-      ? roundMoney(estimatedCost - cash)
-      : null;
-    const ratio = difference !== null && cash > 0 ? estimatedCost / cash : null;
+    const serverNumber = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
+    const actualValue = serverNumber(info.pointsValuePer10k);
+    const benchmark = serverNumber(info.pointsBenchmarkPer10k);
+    const copay = serverNumber(info.pointsCopay);
+    const fees = serverNumber(info.pointsFees);
+    const cash = serverNumber(info.pointsCashTotal);
     return {
-      benchmark, benchmarkCurrency, pointsTotal, pointsValue, copay, fees, cash,
-      componentsKnown, estimatedCost, difference, ratio,
-      actualValuePer10k: info.pointsValuePer10k, actualValueCurrency: info.pointsValueCurrency || view.currency,
+      pointsTotal: view.points,
+      pointsPerNight: view.pointsPerNight,
+      benchmark,
+      benchmarkCurrency: info.pointsBenchmarkCurrency || info.pointsValueCurrency || view.currency || 'CNY',
+      actualValue,
+      actualValueCurrency: info.pointsValueCurrency || view.currency || 'CNY',
+      copay, fees, cash,
+      advantage: typeof info.pointsAdvantage === 'boolean' ? info.pointsAdvantage : null,
+      basis: info.pointsValueBasis || '',
     };
   }
 
   function renderRatePointsDetail(view, query, currency) {
-    const p = ratePointsMetrics(view, query);
+    const p = ratePointsMetrics(view);
     const info = view.internal || {};
     const program = info.pointsProgram ? M.programLabel(info.pointsProgram) : '积分计划未返回';
     const price = `<div class="r8-rate-detail-block">
-      <div class="r8-rate-detail-label">积分测算</div>
+      <div class="r8-rate-detail-label">积分参考</div>
       ${rateKv('每晚积分', esc(view.pointsPerNight !== null ? `${M.formatNumber(view.pointsPerNight)} 分/晚` : '待核'))}
       ${rateKv('全程积分', esc(p.pointsTotal !== null ? `${M.formatNumber(p.pointsTotal)} 分` : '待核'))}
       ${rateKv('积分计划', esc(program))}
-      ${rateKv('积分估值', p.benchmark !== null ? `每万分 ${esc(M.formatMoney(p.benchmark, p.benchmarkCurrency))}` : '未返回')}
-      ${rateKv('测算价格', p.estimatedCost !== null ? `${esc(M.formatMoney(p.estimatedCost, p.benchmarkCurrency))} / 全程` : '暂无法测算')}
-      ${p.estimatedCost !== null && !p.componentsKnown ? '<div class="r8-rate-detail-text">现金补款或额外费用未返回，测算价格暂仅含积分估值。</div>' : ''}
+      ${rateKv('本次兑换价值', p.actualValue !== null ? `${esc(M.formatMoney(p.actualValue, p.actualValueCurrency))} / 万分` : '未返回（缺同条件现金或费用字段）')}
+      ${rateKv('参考基准', p.benchmark !== null ? `${esc(M.formatMoney(p.benchmark, p.benchmarkCurrency))} / 万分` : '未返回')}
+      ${p.advantage === true
+        ? '<div class="r8-rate-detail-text r8-rate-conclusion">本次兑换价值高于服务端参考基准。</div>'
+        : p.advantage === false
+          ? '<div class="r8-rate-detail-text r8-rate-conclusion">本次兑换价值低于服务端参考基准。</div>'
+          : '<div class="r8-rate-detail-text r8-rate-conclusion">缺同条件现金或基准，服务端未给出本次兑换价值判断。</div>'}
     </div>`;
     let compareBody = '';
     compareBody += rateKv('同条件现金', p.cash !== null ? `${esc(M.formatMoney(p.cash, currency))} / 全程` : '未返回');
     compareBody += rateKv('现金补款', p.copay !== null ? esc(M.formatMoney(p.copay, currency)) : '未返回');
     compareBody += rateKv('额外费用', p.fees !== null ? esc(M.formatMoney(p.fees, currency)) : '未返回');
-    if (p.difference !== null) {
-      const direction = p.difference > 0 ? `积分高 ${M.formatMoney(Math.abs(p.difference), currency)}` : p.difference < 0 ? `现金高 ${M.formatMoney(Math.abs(p.difference), currency)}` : '持平';
-      const finalWord = p.difference > 0 ? '同条件现金更划算' : p.difference < 0 ? '积分更划算' : '两者接近';
-      const ratioText = p.ratio !== null ? `积分测算约为同条件现金的 ${p.ratio.toFixed(2)} 倍；` : '';
-      compareBody += rateKv('差额', esc(direction));
-      compareBody += `<div class="r8-rate-detail-text r8-rate-conclusion">${esc(`${ratioText}按该估值，${finalWord}。`)}</div>`;
-    } else {
-      let reason = '同条件现金未返回，暂无法对比。';
-      if (p.cash !== null && !p.componentsKnown) reason = '现金补款或额外费用未返回，暂不判断是否划算。';
-      else if (p.cash !== null && p.pointsValue === null) reason = '该积分计划或币种缺少估值基准，暂无法对比。';
-      compareBody += `<div class="r8-rate-detail-text">${esc(reason)}</div>`;
-    }
-    if (p.actualValuePer10k !== null && p.actualValuePer10k !== undefined) {
-      compareBody += `<div class="r8-rate-detail-text">按同条件现金折算：每万分 ${esc(M.formatMoney(p.actualValuePer10k, p.actualValueCurrency))}。</div>`;
-    }
+    compareBody += p.actualValue !== null
+      ? `<div class="r8-rate-detail-text">服务端按同条件现金扣除补款和额外费用后折算：每万分 ${esc(M.formatMoney(p.actualValue, p.actualValueCurrency))}。</div>`
+      : '<div class="r8-rate-detail-text">同条件现金、补款或额外费用缺失，服务端未折算实际兑换价值。</div>';
     const compare = `<div class="r8-rate-detail-block r8-rate-cash-compare">
       <div class="r8-rate-detail-label">同条件现金对比</div>
       ${compareBody}
@@ -1306,6 +1287,61 @@
     const key = focusKey || captureFocus(board);
     replaceDynamicFromHtml(board, html);
     restoreFocus(board, key);
+  }
+
+  /**
+   * Snapshot the actually rendered offer order for the last completed board.
+   * The chat model must see the same filter/expanded state the user sees, not
+   * a default all-rooms order. Live partial boards are skipped.
+   */
+  function currentVisibleTravelView() {
+    const boards = Array.from(document.querySelectorAll('[data-r8-board]')).reverse();
+    for (const board of boards) {
+      const scope = board.dataset.r8Board || '';
+      const entry = ui.registry.get(scope);
+      if (!entry || !entry.result || entry.live || entry.liveView) continue;
+      const viewState = boardState(scope);
+      const groups = buildRateChannelGroups(entry.result, viewState.filters);
+      const order = [];
+      const expandedGroups = [];
+      let globalIndex = 0;
+      for (const group of groups) {
+        const expanded = viewState.extrasOpen.has(group.key);
+        if (expanded) expandedGroups.push(group.key);
+        const rooms = expanded ? group.rooms : group.rooms.slice(0, RATE_TABLE_DEFAULT_ROOMS);
+        let channelVisibleIndex = 0;
+        rooms.forEach((room, roomIndex) => {
+          for (const item of room.items) {
+            globalIndex += 1;
+            channelVisibleIndex += 1;
+            order.push({
+              offer_id: item.view.id,
+              channel_label: item.view.channelLabel,
+              room_name: item.view.roomName,
+              ...(entry.result.customer_pricing === true ? {} : { bed_type: item.view.bedType }),
+              room_index: roomIndex,
+              display_index: globalIndex,
+              channel_visible_index: channelVisibleIndex,
+              current_visible: true,
+            });
+          }
+        });
+      }
+      return {
+        conversationId: currentConversationValue(),
+        scope,
+        result: entry.result,
+        order,
+        filters: {
+          meal: viewState.filters.meal,
+          freeCancel: viewState.filters.freeCancel === true,
+          bed: viewState.filters.bed,
+        },
+        unit: viewState.unit,
+        expandedGroups,
+      };
+    }
+    return null;
   }
 
   function openImageDialog(button) {
@@ -2529,7 +2565,7 @@
 
   window.Round8QuoteUI = {
     renderHotelResults, renderBoard, renderProgress, openQuoteForm, closeQuoteForm,
-    startDirectQuote, cancelAllLive,
+    startDirectQuote, cancelAllLive, currentVisibleTravelView,
   };
   window.Round8QuoteEntry = {
     openForm: openQuoteForm, closeForm: closeQuoteForm, startDirectQuote,

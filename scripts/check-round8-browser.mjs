@@ -791,21 +791,19 @@ async function scenarioMobilePoints() {
     await shot(page, '08-mobile-points-top.png');
 
     await pointsRow.locator('[data-r8-rate-details]').click();
-    const pointsPanel = page.locator('.r8-rate-panel').filter({ hasText: '积分测算' }).first();
+    const pointsPanel = page.locator('.r8-rate-panel').filter({ hasText: '积分参考' }).first();
     await pointsPanel.waitFor();
     const pointsText = normalize(await pointsPanel.innerText());
-    assert.match(pointsText, /积分测算/);
+    assert.match(pointsText, /积分参考/);
     assert.match(pointsText, /53,500 分/);
     assert.match(pointsText, /26,750 分\/晚/);
     assert.match(pointsText, /¥332/);
     assert.match(pointsText, /¥410/);
     assert.match(pointsText, /万豪/);
-    assert.match(pointsText, /¥2,193.5/);
     assert.match(pointsText, /同条件现金对比/);
     assert.match(pointsText, /¥1,776.2/);
-    assert.match(pointsText, /¥417.3/);
-    assert.match(pointsText, /1\.23 倍/);
-    assert.match(pointsText, /同条件现金更划算/);
+    assert.match(pointsText, /本次兑换价值低于服务端参考基准/);
+    assert.doesNotMatch(pointsText, /¥2,193.5|¥417.3|1\.23 倍|同条件现金更划算/, 'the browser must not re-derive a benchmark-based estimate or verdict');
     assert.match(pointsText, /积分计划/);
     assert.match(pointsText, /现金补款/);
     assert.match(pointsText, /额外费用/);
@@ -1845,6 +1843,90 @@ async function scenarioConversationTravelContext() {
   assertNoPageErrors(app, 'conversation travel context isolation');
 }
 
+async function scenarioVisibleTravelContext() {
+  const result = JSON.parse(JSON.stringify(fixtures['guangzhou-rosewood-internal'].result));
+  const section = result.rows.find(row => row.channel_id === 'rollinggo');
+  const base = section.offers[0];
+  const makeOffer = (id, roomName, breakfast, amount) => ({
+    ...base,
+    offer_id: `offer_visible_${id}`,
+    room_name: roomName,
+    bed_class: 'king',
+    bed_type: '1 King Bed',
+    price_per_room_per_night: amount,
+    price_per_night: amount,
+    total_price: amount * 2,
+    price_all_rooms_per_night: amount,
+    breakfast_count: breakfast,
+    meal_plan: breakfast ? 'Breakfast for 2' : 'Room only',
+    cancellation_class: breakfast ? 'free_cancel' : 'non_refundable',
+    cancel_policy: breakfast ? 'Free cancellation until 2027-03-13 18:00' : 'Non-refundable',
+    refundable: Boolean(breakfast),
+    perks: [],
+  });
+  section.offers = [
+    makeOffer('a', 'Breakfast Room One', 2, 2100),
+    makeOffer('b', 'Breakfast Room Two', 2, 2200),
+    makeOffer('c', 'Breakfast Room Three', 2, 2300),
+    makeOffer('d', 'Breakfast Room Four', 2, 2400),
+    makeOffer('e', 'Room Only One', 0, 2000),
+    makeOffer('f', 'Room Only Two', 0, 2050),
+  ];
+  section.match_summary = {
+    ...(section.match_summary || {}),
+    total_offers: section.offers.length, matched_offers: section.offers.length,
+    returned_offers: section.offers.length, room_type_count: 6, matched_room_type_count: 6,
+    returned_room_count: 6, truncated: false,
+  };
+  result.rows = [section];
+  result.comparable_groups = [];
+  result.reference_groups = [];
+  result.notes = [];
+  const convId = 'conv-r9-visible-offers';
+  const app = await openApp({
+    viewport: { width: 1440, height: 1000 },
+    features: INTERNAL_FEATURES,
+    conversations: [conversation(convId, '可见方案顺序', 30)],
+    messages: [
+      message('visible-user', convId, 'user', '查广州瑰丽 2027-03-15 至 2027-03-17 的报价', {}, 10),
+      message('visible-quote', convId, 'assistant', '酒店查价结果', { travel_results: [result] }, 20),
+    ],
+    aiSettings: AI_SETTINGS,
+  });
+  const { page } = app;
+  const visibleIds = () => page.$$eval('.r8-rate-row[data-r8-offer-id]', rows => rows.map(row => row.getAttribute('data-r8-offer-id')));
+  try {
+    await page.waitForSelector('.r8-quote-board');
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 3);
+    await page.locator('[data-r8-meal="double"]').click();
+    await page.waitForFunction(() => document.querySelector('.r8-chip[data-r8-meal="double"]')?.classList.contains('is-active') === true);
+    const filteredIds = await visibleIds();
+    assert.equal(filteredIds.length, 3, 'only the first three filtered rooms are rendered before expansion');
+    await page.evaluate(async () => { await runAssistantChat('把刚才第二个方案做成草稿', ''); });
+    await page.waitForFunction(() => window.__r8Net.chatCalls.length === 1);
+    const firstContext = await page.evaluate(() => window.__r8Net.chatCalls[0].recent_travel_context);
+    assert.deepEqual(firstContext.display_order.map(item => item.offer_id), filteredIds, 'the model receives the actual filtered and rendered offer order');
+    assert.equal(firstContext.ui_state.filters.meal, 'double');
+    assert.equal(firstContext.display_order.length, 3, 'filtered-out and unexpanded rooms are absent from the visible order');
+    assert.deepEqual(firstContext.ui_state.visible_offer_ids, filteredIds);
+    assert.equal(firstContext.display_order[1].current_visible, true);
+
+    await page.locator('.r8-rate-more').first().click();
+    await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length === 4);
+    const expandedIds = await visibleIds();
+    assert.equal(expandedIds.length, 4, 'expanding the room pager reveals the fourth double-breakfast room');
+    await page.evaluate(async () => { await runAssistantChat('第二个方案', ''); });
+    await page.waitForFunction(() => window.__r8Net.chatCalls.length === 2);
+    const expandedContext = await page.evaluate(() => window.__r8Net.chatCalls[1].recent_travel_context);
+    assert.deepEqual(expandedContext.display_order.map(item => item.offer_id), expandedIds, 'the model sees the expanded visible order after the user expands');
+    assert.equal(expandedContext.ui_state.filters.meal, 'double');
+    assert.equal(expandedContext.ui_state.visible_offer_ids.length, 4);
+  } finally {
+    await app.context.close();
+  }
+  assertNoPageErrors(app, 'visible travel offer context');
+}
+
 async function runRound8BrowserSuite() {
   await scenarioInternalDesktop();
   console.log('[round8-ui] internal desktop scenario passed');
@@ -1870,6 +1952,8 @@ async function runRound8BrowserSuite() {
   console.log('[round8-ui] single-channel refresh updates only the target and keeps stale results on failure');
   await scenarioConversationTravelContext();
   console.log('[round8-ui] travel follow-up context stays scoped across conversation switches');
+  await scenarioVisibleTravelContext();
+  console.log('[round8-ui] model context follows actual filtered and expanded visible offers');
   await scenarioConcurrencyAndFallback();
   console.log('[round8-ui] A/B concurrency, conversation switch, unsupported-mode fallback and server-error scenario passed');
 }

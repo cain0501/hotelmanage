@@ -275,12 +275,38 @@ export function normaliseRecentTravelContext(
       }
       const roomIndex = safeInteger(rawItem.room_index);
       if (roomIndex !== undefined && roomIndex >= 0) item.room_index = roomIndex;
+      const displayIndex = safeInteger(rawItem.display_index);
+      if (displayIndex !== undefined && displayIndex >= 0) item.display_index = displayIndex;
+      const channelIndex = safeInteger(rawItem.channel_visible_index);
+      if (channelIndex !== undefined && channelIndex >= 0) item.channel_visible_index = channelIndex;
       const visible = safeBoolean(rawItem.visible_without_expand);
       if (visible !== undefined) item.visible_without_expand = visible;
+      const currentVisible = safeBoolean(rawItem.current_visible);
+      if (currentVisible !== undefined) item.current_visible = currentVisible;
       if (Object.keys(item).length) order.push(item);
     }
     if (order.length) output.display_order = order;
     if (Array.isArray(raw.display_order) && raw.display_order.length > 120) truncated = true;
+  }
+  if (isRecord(raw.ui_state)) {
+    const uiState: UnknownRecord = {};
+    if (isRecord(raw.ui_state.filters)) {
+      const filters: UnknownRecord = {};
+      const meal = cleanText(raw.ui_state.filters.meal, 20);
+      if (['all', 'none', 'double'].includes(meal)) filters.meal = meal;
+      const bed = cleanText(raw.ui_state.filters.bed, 40);
+      if (bed) filters.bed = bed;
+      const freeCancel = safeBoolean(raw.ui_state.filters.freeCancel);
+      if (freeCancel !== undefined) filters.freeCancel = freeCancel;
+      if (Object.keys(filters).length) uiState.filters = filters;
+    }
+    const unit = cleanText(raw.ui_state.unit, 20);
+    if (['night', 'stay'].includes(unit)) uiState.unit = unit;
+    const expanded = safeStringArray(raw.ui_state.expanded_groups, 40, 160);
+    if (expanded) uiState.expanded_groups = expanded;
+    const visibleIds = safeStringArray(raw.ui_state.visible_offer_ids, 120, 120);
+    if (visibleIds) uiState.visible_offer_ids = visibleIds;
+    if (Object.keys(uiState).length) output.ui_state = uiState;
   }
   if (truncated) output.truncated = true;
   if (!output.query && !rows.length) return null;
