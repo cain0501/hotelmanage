@@ -189,6 +189,8 @@ const mapSearchHotel = (item: Rec, capturedAt: string): TravelHotel | null => {
     name: name || '未命名酒店',
     nameEn: asString(item.nameEn),
     brand: asString(item.brand),
+    city: asString(item.city) ?? asString(item.cityName),
+    country: asString(item.country),
     countryCode: asString(item.areaCode),
     address: asString(item.address),
     starRating: asNumber(item.starRating),

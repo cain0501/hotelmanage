@@ -22,6 +22,7 @@ import {
   decideHotelMatch,
   cityNamesCompatible,
   failureResult,
+  hotelNameCandidates,
   hotelNameMatchScore,
   isRecord,
   needsInputResult,
@@ -29,6 +30,7 @@ import {
   notFoundResult,
   nowMs,
   okResult,
+  pickSupplierHotelName,
 } from './travel-adapter-common.ts';
 import type {
   ActivityOffer,
@@ -1179,7 +1181,7 @@ function mapRollingGoRate(rate: TravelRate, hotel: TravelHotel, nights: number, 
 
 async function queryRollingGoHotel(
   input: HotelComparisonRequest,
-  options: { apiKey: string; env: EnvReader; fetchImpl?: typeof fetch; now?: () => Date; nights: number; rooms: number },
+  options: { apiKey: string; env: EnvReader; fetchImpl?: typeof fetch; now?: () => Date; nights: number; rooms: number; hotelNameAliases?: string[] },
 ): Promise<AdapterResult<TravelOffer>> {
   const startedAt = nowMs();
   if (!options.apiKey) return failureResult('rollinggo', startedAt, '缺少服务端 ROLLINGGO_API_KEY');
@@ -1206,8 +1208,14 @@ async function queryRollingGoHotel(
       fetchImpl: options.fetchImpl,
       now: options.now,
     });
-    const searchRequest: TravelSearchRequest = {
-      destination: input.hotelName,
+    const aliases = hotelNameCandidates(input.hotelName, [
+      input.hotelNameEn || '',
+      ...(options.hotelNameAliases || []),
+    ].filter(Boolean));
+    const preferredSearchName = pickSupplierHotelName(input.hotelName, aliases);
+    const searchNames = hotelNameCandidates(preferredSearchName, aliases);
+    const baseSearchRequest: TravelSearchRequest = {
+      destination: preferredSearchName,
       checkIn: input.checkIn,
       checkOut: input.checkOut,
       guests: input.adults,
@@ -1218,23 +1226,61 @@ async function queryRollingGoHotel(
       placeType: '酒店',
       limit: 5,
     };
-    const search = await provider.searchHotels(searchRequest);
-    if (!search.ok) return failureResult('rollinggo', startedAt, search.warning || '主渠道酒店搜索失败');
-    const hotels = search.data || [];
-    const identity = decideHotelMatch(hotels, input.hotelName, {
-      nameOf: item => item.name,
-      minimumScore: 0.9,
+    let matched: { hotel: TravelHotel; score: number; searchName: string } | null = null;
+    let lastWarning = '';
+    let searched = false;
+    let ambiguousHotels: TravelHotel[] = [];
+    let unmatchedHotels: TravelHotel[] = [];
+    // Use the effective Latin alias first when the model supplied one. Only
+    // fall back to a second alias after an actual miss; never issue an extra
+    // supplier request merely because a bilingual name was present.
+    for (const searchName of searchNames) {
+      const searchRequest: TravelSearchRequest = { ...baseSearchRequest, destination: searchName };
+      const search = await provider.searchHotels(searchRequest);
+      if (!search.ok) {
+        lastWarning = search.warning || '主渠道酒店搜索失败';
+        continue;
+      }
+      searched = true;
+      const hotels = search.data || [];
+      const identity = decideHotelMatch(hotels, input.hotelName, {
+        city: input.city,
+        nameOf: item => {
+          const names = [item.name, item.nameEn].filter((name): name is string => Boolean(name));
+          return names.find(name =>
+            hotelNameMatchScore(input.hotelName, name) >= 0.9
+            || aliases.some(alias => hotelNameMatchScore(alias, name) >= 0.9)
+          ) || names[0] || '';
+        },
+        cityOf: item => item.city,
+        minimumScore: 0.9,
+        alternateQueries: aliases,
+      });
+      if (identity.status === 'matched') {
+        matched = { hotel: identity.item, score: identity.score, searchName };
+        break;
+      }
+      if (identity.status === 'ambiguous') {
+        ambiguousHotels = identity.candidates;
+        continue;
+      }
+      if (hotels.length) unmatchedHotels = hotels;
+    }
+    if (!matched) {
+      if (!searched && lastWarning) return failureResult('rollinggo', startedAt, lastWarning);
+      if (ambiguousHotels.length) {
+        return needsInputResult('rollinggo', startedAt, '主渠道返回多家相近酒店，需人工确认具体酒店后再查询。');
+      }
+      const candidates = (ambiguousHotels.length ? ambiguousHotels : unmatchedHotels).slice(0, 5).map(item => item.name);
+      return notFoundResult('rollinggo', startedAt, candidates.length
+        ? `主渠道返回 ${candidates.length} 家候选酒店，但未匹配到目标酒店`
+        : '主渠道未返回目标酒店', { candidates });
+    }
+    const hotel = matched.hotel;
+    const rates = await provider.checkAvailability(hotel.providerHotelId, {
+      ...baseSearchRequest,
+      destination: matched.searchName,
     });
-    if (identity.status === 'ambiguous') {
-      return needsInputResult('rollinggo', startedAt, '主渠道返回多家相近酒店，需人工确认具体酒店后再查询。');
-    }
-    if (identity.status !== 'matched') {
-      return notFoundResult('rollinggo', startedAt, hotels.length
-        ? `主渠道返回 ${hotels.length} 家候选酒店，但未匹配到目标酒店`
-        : '主渠道未返回目标酒店', { candidates: hotels.slice(0, 5).map(item => item.name) });
-    }
-    const hotel = identity.item;
-    const rates = await provider.checkAvailability(hotel.providerHotelId, searchRequest);
     if (!rates.ok) return failureResult('rollinggo', startedAt, rates.warning || '主渠道房型查询失败');
     const offers = (rates.data || [])
       .filter(rate => rate.amount > 0)
@@ -1243,7 +1289,8 @@ async function queryRollingGoHotel(
     return okResult('rollinggo', startedAt, offers, {
       selected_hotel_name: hotel.name,
       provider_hotel_id: hotel.providerHotelId,
-      match_score: identity.score,
+      match_score: matched.score,
+      search_name: matched.searchName,
     });
   } catch (error) {
     return failureResult('rollinggo', startedAt, safeTravelHint('主渠道', error), undefined, safeTravelDiagnostic(error));
@@ -1724,13 +1771,17 @@ async function runHotelAdapter(
       .map(name => String(name || '').trim()).filter(name => name && name !== input.hotelName)));
   switch (view.id) {
     case 'rollinggo':
-      return queryRollingGoHotel(input, {
+      return queryRollingGoHotel({
+        ...input,
+        city: input.city || context.hotelProfile?.city,
+      }, {
         apiKey: String(env('ROLLINGGO_API_KEY') || '').trim(),
         env,
         fetchImpl,
         now,
         nights,
         rooms,
+        hotelNameAliases,
       });
     case 'trivago':
       return queryTrivagoHotel({

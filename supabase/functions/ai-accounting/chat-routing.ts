@@ -25,6 +25,8 @@ export type ChatRouteInput = {
   materialAction?: string;
   forceMaterialDraft?: boolean;
   travelEnabled?: boolean;
+  /** A travel tool result with current visible offer ids is available in this conversation. */
+  hasVisibleTravelQuote?: boolean;
   activeDraft?: {
     normalized_payload?: Record<string, unknown> | null;
     source_material_names?: unknown;
@@ -180,6 +182,12 @@ export function routeChatRequest(input: ChatRouteInput): ChatRoute {
   const explicitNewOrder = readOnly.explicitNewOrder;
   const explicitNewAllowed = readOnly.explicitNewAllowed;
   const writeBlocked = readOnly.writeBlocked;
+  // The capability to prefill a quote is offered from the current visible
+  // context, not from a verb list. Calling it still requires an explicit user
+  // draft request; consultation, translation and refusal turns stay zero-write.
+  if (!writeBlocked && input.hasVisibleTravelQuote === true && available.has('draft_order_from_visible_quote')) {
+    selected.add('draft_order_from_visible_quote');
+  }
   const queryExpression = QUERY_EXPRESSION.test(directiveText);
   const orderReference = ORDER_CODE.test(directiveText);
   const queryContext = questionLike || strongQuery || /(订单|列表|明细|统计|汇总|报表)/.test(directiveText) || explicitKnowledge;
