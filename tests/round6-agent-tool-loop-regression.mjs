@@ -346,8 +346,37 @@ const trivagoMcp = makeMcpServer({
     },
   },
 });
-const travelFixtureFetch = routerFetch([flybestMcp, mytourMcp, directrateMcp, trivagoMcp]);
-const supplierToolCalls = () => [flybestMcp, mytourMcp, directrateMcp, trivagoMcp]
+const kiwiMcp = makeMcpServer({
+  url: 'https://mcp.kiwi.com',
+  sse: true,
+  handlers: {
+    'search-flight': (args) => {
+      assert.equal(args.flyFrom, 'PVG');
+      assert.equal(args.flyTo, 'NRT');
+      assert.equal(args.departureDate, '16/03/2027');
+      assert.equal(args.adults, 1);
+      assert.equal(args.children, 0);
+      assert.equal(args.currency, 'CNY');
+      assert.equal(args.locale, 'en');
+      return {
+        currency: 'CNY', resultsCount: 1, searchTimeMs: 10, error: null,
+        itineraries: [{
+          id: 'flight-1', tripType: 'oneway', price: 2680, priceFormatted: '2,680 CNY',
+          totalDurationSeconds: 11400, bookingUrl: 'https://www.kiwi.com/booking/flight-1',
+          baggage: { personalItem: 0, cabinBag: 1, checkedBag: 1 },
+          outbound: {
+            from: 'PVG', to: 'NRT', departureTime: '2027-03-16T09:00:00', arrivalTime: '2027-03-16T12:10:00',
+            stops: 0, route: ['PVG', 'NRT'], cabinClass: 'Economy',
+            segments: [{ from: 'PVG', to: 'NRT', carrier: 'MU', carrierName: 'China Eastern', flightNumber: 'MU523', cabinClass: 'Economy' }],
+          },
+          inbound: null,
+        }],
+      };
+    },
+  },
+});
+const travelFixtureFetch = routerFetch([flybestMcp, mytourMcp, directrateMcp, trivagoMcp, kiwiMcp]);
+const supplierToolCalls = () => [flybestMcp, mytourMcp, directrateMcp, trivagoMcp, kiwiMcp]
   .flatMap(server => server.calls)
   .filter(call => call.method === 'tools/call').length;
 const recentTravelContext = (result, conversationId = 'conv-round6') => {
@@ -415,7 +444,7 @@ globalThis.fetch = async (input, options = {}) => {
     }
     throw new Error(`Unexpected MCP method: ${payload.method}`);
   }
-  if (url === flybestMcp.url || url === mytourMcp.url || url === directrateMcp.url || url === trivagoMcp.url) {
+  if (url === flybestMcp.url || url === mytourMcp.url || url === directrateMcp.url || url === trivagoMcp.url || url === kiwiMcp.url) {
     return travelFixtureFetch(input, options);
   }
   throw new Error(`Unexpected network call in round-6 handler regression: ${url}`);
@@ -2109,6 +2138,39 @@ const visibleQuoteContext = () => {
   assert.deepEqual(finalResult.rows.map(row => row.channel_id), ['flybest']);
   assert.equal(finalResult.rows[0].status, 'ok');
   assert.ok(finalResult.rows[0].offers.length > 0);
+}
+
+// Rework 01: the flight capability is not hidden when the user phrases the
+// request conversationally. The model resolves the city pair to IATA codes,
+// calls the flight tool, and receives the airline itinerary from the mock
+// provider without querying any hotel or activity channel.
+{
+  const state = round9State({ userId: 'user-r9-flight' });
+  const hotelCallsBefore = [flybestMcp, trivagoMcp, directrateMcp].reduce((count, server) => count + server.calls.length, 0);
+  const result = await runScenario({
+    state,
+    body: baseBody('从上海直飞东京明天多少钱', null),
+    toolCalls: [{ name: 'search_travel_flights', arguments: {
+      origin: 'PVG', destination: 'NRT', departure_date: '2027-03-16', adults: 1, channels: ['kiwi'],
+    } }],
+    finalFromTools: tools => {
+      const reference = toolPayloads(tools)[0].travel_reference;
+      assert.equal(reference.kind, 'flight_channel_comparison');
+      assert.equal(reference.rows[0].itineraries[0].flight_numbers[0], 'MU523');
+      return '已查到上海直飞东京的参考机票价。';
+    },
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.deepEqual(result.body.tool_calls.map(call => [call.name, call.status]), [['search_travel_flights', 'completed']]);
+  assert.ok(toolNames(state.modelRequests[0]).includes('search_travel_flights'), 'flight capability is discoverable from the sentence');
+  const flightResult = result.body.data.travel_results[0];
+  assert.equal(flightResult.kind, 'flight_channel_comparison');
+  assert.equal(flightResult.rows[0].channel_id, 'kiwi');
+  assert.equal(flightResult.rows[0].status, 'ok');
+  assert.equal(flightResult.rows[0].itineraries[0].price, 2680);
+  assert.deepEqual(flightResult.rows[0].itineraries[0].flight_numbers, ['MU523']);
+  assert.equal(kiwiMcp.calls.filter(call => call.name === 'search-flight').length, 1, 'the flight request reaches the mock provider once');
+  assert.equal([flybestMcp, trivagoMcp, directrateMcp].reduce((count, server) => count + server.calls.length, 0), hotelCallsBefore, 'a flight-only turn does not call hotel channels');
 }
 
 assert.equal(cases.length, 6);

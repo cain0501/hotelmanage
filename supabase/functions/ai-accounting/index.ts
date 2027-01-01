@@ -583,14 +583,14 @@ if (travelChannelQueryEnabled) {
     type: 'function',
     function: {
       name: 'search_travel_flights',
-      description: '查询指定航线和日期的只读机票现金价。channels 可选择本次要查的机票渠道（kiwi 或 all）；省略时由服务端使用管理员默认组合。返回每个渠道一行（status、message、检索条件、offers/行程及是否截断）；不同航司、时刻、行李和退改条件不能只按最低价当同条件比较。查询可能消耗供应商配额或费用。本工具不占座、不出票、不支付。常见错误包括出发地/目的地或日期格式无效、渠道未知、授权不足、超时和该渠道不支持的条件。',
+      description: '查询指定航线和日期的只读机票现金价。origin/destination 使用 IATA 三字码（如 PVG、NRT、CAN）。channels 可选择本次要查的机票渠道（kiwi 或 all）；省略时由服务端使用管理员默认组合。返回每个渠道一行（status、message、检索条件、offers/行程及是否截断）；不同航司、时刻、行李和退改条件不能只按最低价当同条件比较。查询可能消耗供应商配额或费用。本工具不占座、不出票、不支付。常见错误包括出发地/目的地城市名未转换为有效 IATA 码、日期格式无效、渠道未知、授权不足、超时和该渠道不支持的条件。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         required: ['origin', 'destination', 'departure_date'],
         properties: {
-          origin: { type: 'string', description: '出发城市或机场三字码，优先 IATA 码，例如 CAN' },
-          destination: { type: 'string', description: '到达城市或机场三字码，优先 IATA 码，例如 BKK' },
+          origin: { type: 'string', description: '出发地 IATA 三字码（城市或机场，如 SHA、PVG、CAN）；请先把中文城市名转换为 IATA 码，不要直接传中文城市名。' },
+          destination: { type: 'string', description: '到达地 IATA 三字码（如 NRT、HND、BKK）；请先把中文城市名转换为 IATA 码。' },
           departure_date: { type: 'string', description: '出发日期 YYYY-MM-DD' },
           return_date: { type: 'string', description: '返程日期 YYYY-MM-DD；单程不要传' },
           adults: { type: 'integer', description: '成人数，默认 1' },
