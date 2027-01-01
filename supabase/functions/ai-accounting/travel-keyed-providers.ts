@@ -699,7 +699,14 @@ function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): 
     || /\bHOTEL\s+\d[\d,]*\s*CR\b/.test(text)
     || /\bUS\s*\d[\d,]*\s*CR\b/.test(text)
     || /FOOD & BEVERAGE CREDIT|SERVICES CREDIT|DINING CREDIT/.test(text)
-    || /(?:\$|£|€)\s*\d[\d,]*\s*(?:[A-Z &/]{0,30})CREDIT/.test(text);
+    || /(?:\$|£|€)\s*\d[\d,]*\s*(?:[A-Z &/]{0,30})CREDIT/.test(text)
+    // FlyBest also writes the currency as a code on either side of the
+    // amount, for example "A 100 USD CREDIT PER STAY" (Ritz-Carlton New York,
+    // NoMad) or "USD 100 CREDIT". The earlier branches only recognized a
+    // branded credit such as HOTEL CREDIT / AMENITY CREDIT or a currency
+    // symbol, so these real rows lost the USD 100 benefit entirely.
+    || /\b(?:USD|GBP|EUR|CNY|HKD|SGD|JPY|AUD|CAD|CHF|THB|KRW)\s*\d[\d,]*(?:\.\d+)?\b[^.\n]{0,80}?\bCREDIT\b/.test(text)
+    || /\b\d[\d,]*(?:\.\d+)?\s*(?:USD|GBP|EUR|CNY|HKD|SGD|JPY|AUD|CAD|CHF|THB|KRW)\b[^.\n]{0,80}?\bCREDIT\b/.test(text);
   if (credit) {
     const symbolMatch = normalizedRaw.match(/(?:\$|£|€)\s*(\d[\d,]*(?:\.\d+)?)/);
     const codeMatch = normalizedRaw.match(/\b(USD|GBP|EUR|CNY|HKD|SGD|JPY|AUD|CAD|CHF|THB|KRW)\s*(\d[\d,]*(?:\.\d+)?)/i);
@@ -725,8 +732,12 @@ function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): 
                 ? `${fallbackSymbol}${numberBeforeCredit[1]}`
                 : '';
     const kinds: string[] = [];
-    if (/FOOD|BEVERAGE|DINING/.test(text)) kinds.push('餐饮');
-    if (/\bSPA\b/.test(text)) kinds.push('SPA');
+    // Classify the credit type only when the credit itself is branded that
+    // way. A general hotel/resort credit commonly lists its eligible outlets
+    // ("...for incidentals at ... The Ritz-Carlton Spa"), and that mention
+    // must not turn the whole credit into a SPA-only credit.
+    if (/\bFOOD(?:\s*(?:&|AND)\s*BEVERAGE)?\s+CREDIT\b|\bDINING\s+CREDIT\b|\bF&B\s+CREDIT\b/.test(text)) kinds.push('餐饮');
+    if (/\bSPA\s+CREDIT\b/.test(text)) kinds.push('SPA');
     const kind = kinds.length ? kinds.join('/') : '消费';
     const perRoomStay = /PER ROOM/.test(text) && /PER STAY/.test(text) ? '（每间每次入住）' : '';
     add(amount ? `${amount} ${kind}额度${perRoomStay}` : '酒店消费额度（金额未列明）');
@@ -754,8 +765,19 @@ function flyBestBenefitLabels(items: string[], fullRaw: string, currency = ''): 
     if (/BREAKFAST|BFAST|BFST|BKFST|HOTEL CREDIT|\bCREDIT\b|\bUS\s*\d[\d,]*\s*CR\b|\bHOTEL\s+\d[\d,]*\s*CR\b|WIFI|WIRELESS INTERNET|HIGH SPEED INTERNET|INTERNET CONNECTION|UPGRADE|EARLY CHECK-IN|LATE CHECK-OUT|WELCOME|LUXURIOUS ACCOMMODATIONS|DOUBLE POINTS|3RD\s+(?:NT|NIGHT)\s+FREE|4TH\s+(?:NT|NIGHT)\s+FREE|STAYPAY/.test(upper)) continue;
     if (/^(?:VIRTUOSO|HYATT PRIVE|ELITE|STARS)\b/.test(upper)) continue;
     if (/^(?:\d+\s+)?(?:KING|QUEEN|TWIN|DOUBLE|SUITE|ROOM|BEDROOM|GARDEN|CITY|RIVER|DELUXE|PREMIER|EXECUTIVE)\b/.test(upper) && fullItem.length > 30) continue;
+    // A dash inside a supplier room/rate description can leave a long trailing
+    // paragraph that starts with words such as "UP TO 30 PERCENT OFF". It is
+    // not a guest benefit. Short real benefits that mention a room remain
+    // eligible.
+    if (fullItem.length > 60 && /\b(?:ROOM|SUITE|GUEST|BEDROOM|KING|DOUBLE|OCCUPANCY|SQFT|SQM|FLOOR)\b/.test(upper)) continue;
     const cleaned = cleanSupplierText(fullItem, 160);
     if (!cleaned) continue;
+    // These are payment/availability conditions, not guest benefits. They are
+    // produced when FlyBest separates the room description into dash-delimited
+    // fragments (for example "VIRTUOSO - PREPAY - SAVE - ..."). Keep the real
+    // conditions above (prepayment and cancellation stay in their own fields)
+    // rather than showing them as perk chips.
+    if (/^(?:PREPAY|PREPAYMENT|SAVE|PREPAID|SUBJECT TO AVAILABILITY|BASED UPON AVAILABILITY|IF AVAILABLE)[.!]?$/i.test(cleaned)) continue;
     add(cleaned);
   }
   return labels;
