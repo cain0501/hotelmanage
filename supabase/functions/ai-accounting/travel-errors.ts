@@ -35,13 +35,13 @@ export class TravelProviderError extends Error {
 }
 
 export function travelErrorCode(error: unknown): string {
-  if (error instanceof TravelProviderError) return String(error.code || 'UNKNOWN');
   const status = Number((error as { status?: unknown } | null)?.status);
   if (Number.isFinite(status)) {
     if (status === 401 || status === 403) return 'AUTH_UNAVAILABLE';
     if (status === 429) return 'RATE_LIMITED';
     if (status >= 500) return 'UPSTREAM_UNAVAILABLE';
   }
+  if (error instanceof TravelProviderError) return String(error.code || 'UNKNOWN');
   if (error instanceof Error && error.name === 'AbortError') return 'TIMEOUT';
   return 'UNKNOWN';
 }

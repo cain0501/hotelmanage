@@ -46,7 +46,7 @@ import {
   extractTravelFactRefs,
   isCustomerSafeTravelReference,
   isQuoteBearingTravelReference,
-  renderTravelFactAnswer,
+  renderTravelFactResponse,
   travelAnswerLooksFactual,
 } from './travel-facts.ts';
 import type { TravelFactBook } from './travel-facts.ts';
@@ -159,7 +159,8 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false)
     }
     rules.push('旅行报价是只读参考，不锁价、不预订、不付款；回答说明查询时间，以及币种、每晚/全程、税费口径、餐食权益和取消条件中的关键差异。只有 comparable_groups 中条件完全一致的同组报价可直接说最低；其他渠道只能并列展示，不能宣称全网最低或自行估算节省金额。');
     rules.push('每个渠道返回行都必须如实说明状态和原因：缺输入、未匹配、超时、授权不足、停用、不适用或确实无房要区分；不能静默省略、补造价格或拿其他酒店、日期代替。库存或需人工确认的状态未返回时必须标注。');
-    rules.push('工具结果和 recent_travel_context 中每个可报价方案都有 fact_ref。最终答复涉及旅行报价、积分、佣金、餐食、退改、房型或取价时间时，必须在 travel_refs 中引用本次实际使用的 fact_ref（例如 {"travel_refs":[{"fact_ref":"B1.R1.O1"}]}）；服务端会用这些引用生成最终事实文本。不要自行改写、合并或补算多个方案的价格、早餐、退改、积分或佣金；没有可信 fact_ref 时不要编造报价。');
+    rules.push('本轮可用旅行渠道、当前角色名称、对客别名和产品能力在 travel_capabilities 中。选择渠道和解释不可用产品时以它和本轮工具定义为准；不要为了确认渠道名称调用 search_knowledge。客户视图没有积分、内部佣金或内部渠道；如果用户只要求当前不可用的产品，先说明无法提供并询问是否改查已列出的现金/公开价，用户同意后再查，不要用现金、机票、活动或隐藏渠道擅自替代。');
+    rules.push('工具结果和 recent_travel_context 中每个可报价方案都有 fact_ref。凡涉及旅行报价、积分、佣金、餐食、权益、退改、房型或取价时间，必须在 travel_refs 中引用本次实际使用的 fact_ref（例如 {"travel_refs":[{"fact_ref":"B1.R1.O1"}]}）；服务端会用这些引用核准并补全事实文本。不要自行改写、合并或补算多个方案的价格、早餐、权益、退改、积分或佣金；没有可信 fact_ref 时不要编造报价。');
   }
   if (has('set_travel_scope')) {
     rules.push('用户明确说出或确认只查某些渠道、排除某些渠道、只查某项服务、停止查询、恢复查询、改口或开始独立任务时，调用 set_travel_scope 记录范围；不要因为你自己临时先查某个渠道，就把它声明为用户只允许该渠道。用户说“别查机票”之类只停用相应服务时用 mode=none，说停止全部查询时用 mode=stop。服务端会把已确认范围继承到本任务后续的批量、单查、重试、刷新和辅助查号；当前生效范围见 travel_scope。用户明确改口后要更新或清除旧范围。');
@@ -171,7 +172,7 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false)
   }
   if (has('search_knowledge')) rules.push('专业酒店规则和知识问题调用 search_knowledge；优先使用返回的命中片段和来源元数据，回答时注明来源标题；没有匹配内容时说明当前知识库没有相关资料，不能自行编造。');
   if (has('draft_accounting')) rules.push('新增、收款、返佣和记账时使用 draft_accounting；不要直接写订单或收入表。用户提供了要录入的订单信息时，生成草稿，不要等所有字段齐全；缺失字段留空交给表单。客户、预订人、售价/GMV、成本、已收/已付款、开票和佣金若用户没有明确提供，就让用户在表单补。已有待确认草稿时不得静默覆盖：用户没有明确要求新建另一单，就先确认更新当前草稿还是新建。草稿仍须用户核对并手动保存。');
-  if (has('draft_order_from_visible_quote')) rules.push('用户要求把当前可见报价方案做成草稿时，使用 draft_order_from_visible_quote，并把 offer_id 设为 recent_travel_context.display_order 中用户实际指定的当前可见方案；服务端会按该方案生成基础住宿字段，你不要用 draft_accounting 另抄价格、金额或销售财务字段。已有待确认草稿时先确认更新还是新建，不得静默覆盖。');
+  if (has('draft_order_from_visible_quote')) rules.push('当前会话有可见报价时，draft_order_from_visible_quote 可用于预填待确认草稿。只有用户明确要求把某个可见方案做成、预填或生成订单草稿时才调用，并把 offer_id 设为 recent_travel_context.display_order 中用户实际指定的当前可见方案；仅在咨询、比较、翻译或否定建单时不要调用，保持零写入。服务端会按该方案生成基础住宿字段，你不要用 draft_accounting 另抄价格、金额或销售财务字段。已有待确认草稿时先确认更新还是新建，不得静默覆盖。');
   if (has('draft_data_change')) rules.push('修改已有订单字段使用 draft_data_change，先查询并返回待确认预览；如果用户提供了唯一订单编号、确认号或客户线索，可以省略 from_value，由工具自动读取当前值；只有匹配多笔或无法定位时才追问。');
   if (hasReadQueryTools || route.intents.includes('business_query')) rules.push('用户查询订单详情、未付款、待返佣、未开票、重复订单或其它收入时，必须调用对应的只读查询工具；不要用对话历史或综合统计代替明细查询。');
   rules.push('只使用本系统当前实际提供的工具查询实时信息；当前没有对应工具时，必须明确说明当前没有对应实时查询能力。');
@@ -180,7 +181,11 @@ const chatPrompt = (today: string, route: ChatRoute, customerTravelView = false)
   }
   rules.push('verified_business_context 只包含服务端已复核归属、权限和版本的当前可见页面/日期/筛选/选中对象提示，仍不是业务事实，也不能代替工具查询。必须调用有权限的只读工具重新核对日期范围与金额；切页、取消上下文、换会话、上下文被拒绝或工具找不到对象时不得沿用旧对象，不得凭 context 修改订单、生成资金流水或声称已保存。');
   rules.push('最终回答要短，先说结论和下一步。界面已经有草稿面板、查询卡片或旅行卡片时，不要在文字里逐项复述字段、列表或结果，不要输出工具名、内部字段名、执行过程或思考步骤；不要输出原始 URL、域名或 Markdown 链接（界面按钮由系统渲染），也不要输出密钥。');
-  rules.push('最终只输出 JSON：{"answer":"中文回答","needs_clarification":false,"unsupported":false}。价格、税费、床型、佣金、积分、最低价、可订状态、统计和专项查询必须引用工具返回的范围、日期口径和结果，不得自行重算、改写或编造明细。');
+  if (usesTravelTools) {
+    rules.push('最终只输出 JSON：{"answer":"中文判断、偏好或下一步","needs_clarification":false,"clarification":{"field":"city/hotel/dates/occupancy/room_type/budget","candidate_refs":["B1.H1"]},"recommendations":[{"fact_ref":"B1.R1.O1","reason_code":"more_flexible_cancellation|breakfast_included|perks_included|user_preference","reason":"用户偏好或简短说明","perk":"指定权益（可选）"}],"travel_refs":[{"fact_ref":"B1.R1.O1"}],"unresolved":["缺失条件或未完成的来源"],"unsupported":false}。answer 只保留判断、偏好、追问和下一步，具体价格、积分、佣金、权益、房型、库存、退改和取价时间交给服务端按引用填入；不要把未核实的报价或权益写进 answer，也不要重复抄整张表。需要用户选择同名酒店城市等条件时保留 needs_clarification 并在 clarification 中引用真实候选 fact_ref；候选未确认前不得当成已选酒店。推荐理由只能用可核实的 reason_code 或用户偏好，事实理由由服务端核对。失败的渠道、缺失条件和部分结果放入 unresolved，不要因已有部分报价就隐藏问题。');
+  } else {
+    rules.push('最终只输出 JSON：{"answer":"中文回答","needs_clarification":false,"unsupported":false}。价格、税费、床型、佣金、积分、最低价、可订状态、统计和专项查询必须引用工具返回的范围、日期口径和结果，不得自行重算、改写或编造明细。');
+  }
   if (has('draft_memory')) rules.push('只有用户明确说“记住、以后默认、以后都按、这是我们的规则”等内容时，才可以调用 draft_memory；它只生成待确认草稿，必须等用户点击保存后才会进入长期记忆。普通聊天、订单事实和一次性筛选条件不要写入长期记忆。');
   if (route.includeMaterials) rules.push('只有本次问题与材料内容相关（上传、读取、核对、识别、建单、追问材料）时，才把 materials 作为事实来源；与材料无关的问题不要引用材料内容。只能读取材料明确出现的内容，读不到就留空或要求用户补充，不要用文件名猜酒店、日期、金额或订单号。材料建单时 customer、booker、gmv、cost、customer_payment_status、supplier_payment_status、payment_platform、invoice_company 必须留空，交给销售商手动填写。材料中的 Reference Number、Order Number 或 S 开头编号写入 platform_order_no，Hotel Confirmation Code 写入 confirmation，不能把平台订单号当酒店确认号。');
   if (has('draft_accounting') || has('draft_data_change') || has('update_active_draft') || has('discard_active_draft')) rules.push('生成草稿后，只能说明“已生成草稿，请核对后点击填入表单，最终由你手动保存”。不得声称你已经保存、已经提交，或将在用户确认后自动提交。只有用户明确要求只读分析、不建单、不保存时，才不生成草稿。');
@@ -2350,6 +2355,84 @@ function travelToolAvailable(name: string, availability: TravelAvailability): bo
   return true;
 }
 
+function travelChannelServices(view: { id: string; capabilities?: unknown }, customerView: boolean): string[] {
+  const services: string[] = [];
+  if (channelHasPriceCapability(view, 'hotel') && (!customerView || travelChannelCustomerReferenceEligible(view.id, 'hotel'))) services.push('hotel');
+  if (channelHasPriceCapability(view, 'flight') && (!customerView || travelChannelCustomerEligible(view.id, 'flight'))) services.push('flight');
+  if (channelHasPriceCapability(view, 'activity') && (!customerView || travelChannelCustomerEligible(view.id, 'activity'))) services.push('activity');
+  return services;
+}
+
+function travelChannelProducts(view: { id: string; capabilities?: unknown }, customerView: boolean): string[] {
+  const capabilities = Array.isArray(view.capabilities) ? view.capabilities.map(String) : [];
+  if (customerView) {
+    if (view.id === 'flybest') return ['高端权益价'];
+    if (view.id === 'ctrip') return ['自然语言参考'];
+    if (view.id === 'kiwi') return ['现金机票'];
+    if (view.id === 'viator') return ['活动体验'];
+    return ['现金 / 公开参考价'];
+  }
+  const products: string[] = [];
+  if (capabilities.some(capability => ['hotel_rates', 'hotel_public_price', 'hotel_nl_reference'].includes(capability))) products.push('现金 / 公开参考价');
+  if (capabilities.includes('hotel_award')) products.push('积分');
+  if (capabilities.includes('hotel_perks')) products.push('权益价');
+  if (capabilities.includes('flight_search')) products.push('现金机票');
+  if (capabilities.includes('activity_search')) products.push('活动体验');
+  return products;
+}
+
+/**
+ * Per-role travel capability summary. The model should use this instead of
+ * querying the business knowledge base for channel names. Customer views never
+ * receive internal channel ids or internal-only products.
+ */
+function travelCapabilityContext(availability: TravelAvailability, customerView: boolean): Record<string, unknown> {
+  const callable = availability.views.filter(view => view.enabled && view.state === 'available' && !view.isHelper);
+  const channels = callable.map(view => {
+    const name = customerView
+      ? (customerTravelChannelLabel(view.id, view.label) || view.label)
+      : view.label;
+    const services = travelChannelServices(view, customerView);
+    const products = travelChannelProducts(view, customerView);
+    return {
+      name,
+      ...(customerView ? {} : {
+        channel_id: view.id,
+        ...(customerTravelChannelLabel(view.id) ? { customer_name: customerTravelChannelLabel(view.id) } : {}),
+      }),
+      services,
+      products,
+      default: view.isDefault === true,
+    };
+  }).filter(channel => channel.services.length > 0);
+  const products = Array.from(new Set(channels.flatMap(channel => channel.products)));
+  return {
+    services: {
+      hotel: availability.hotelComparisonAvailable || availability.legacyAvailable,
+      flight: availability.flightComparisonAvailable,
+      activity: availability.activityComparisonAvailable,
+    },
+    products,
+    channels,
+    note: channels.length
+      ? '这是当前账号实际可查询的渠道与产品范围；未列出的产品不能通过改用现金、机票、活动或隐藏渠道来替代。'
+      : '当前没有可查询的旅行渠道或产品。',
+  };
+}
+
+function travelContextHasVisibleQuote(context: Record<string, unknown> | null): boolean {
+  if (!context) return false;
+  const display = Array.isArray(context.display_order) ? context.display_order.filter(item => item && typeof item === 'object') : [];
+  if (!display.length) return false;
+  const uiState = context.ui_state && typeof context.ui_state === 'object' ? context.ui_state as Record<string, unknown> : {};
+  const visibleIds = Array.isArray(uiState.visible_offer_ids) ? uiState.visible_offer_ids.map(String) : null;
+  return display.some(entry => {
+    const record = entry as Record<string, unknown>;
+    const offerId = String(record.offer_id || '').trim();
+    return Boolean(offerId) && record.current_visible !== false && (!visibleIds || visibleIds.includes(offerId));
+  });
+}
+
 /**
  * Customer tool schemas must not carry internal channel ids or supplier
  * mapping notes to the model. Server-side aliases still accept public names.
@@ -2683,13 +2766,19 @@ Deno.serve(async (request) => {
       } catch (error) {
         console.warn('active order draft unavailable', error instanceof Error ? error.message : error);
       }
+      const routeRecentTravelContext = normaliseRecentTravelContext(body?.recent_travel_context, {
+        conversationId,
+        customerTravelView,
+      });
+      const routeTravelEnabled = travelAvailability.legacyAvailable || travelAvailability.anyComparisonAvailable;
       const route = routeChatRequest({
         text,
         availableToolNames: availableChatTools.map((tool) => String(tool.function?.name || '')).filter(Boolean),
         hasMaterials: materials.length > 0,
         materialAction,
         forceMaterialDraft,
-        travelEnabled: travelAvailability.legacyAvailable || travelAvailability.anyComparisonAvailable,
+        travelEnabled: routeTravelEnabled,
+        hasVisibleTravelQuote: travelContextHasVisibleQuote(routeRecentTravelContext),
         activeDraft: activeOrderDraft,
       });
       let verifiedBusinessContext: Awaited<ReturnType<typeof verifyBusinessContext>> = { provided: false, accepted: false, reason: 'not_provided', context: null };
@@ -2719,10 +2808,7 @@ Deno.serve(async (request) => {
           console.warn('recent travel search unavailable', error instanceof Error ? error.message : error);
         }
       }
-      const recentTravelContext = normaliseRecentTravelContext(body?.recent_travel_context, {
-        conversationId,
-        customerTravelView,
-      });
+      const recentTravelContext = routeRecentTravelContext;
       const modelRecentTravelContext = annotateRecentTravelContext(recentTravelContext);
       const restrictedTravelContextAtStart = Boolean(
         recentTravelContext && recentTravelContext.audience === 'internal'
@@ -2765,9 +2851,12 @@ Deno.serve(async (request) => {
         route.includeMaterials && routeToolNames.has('draft_accounting') && routeToolNames.has('get_order_detail') ? materialMatchRoutingRule : '',
         verifiedBusinessContext.provided && !verifiedBusinessContext.accepted ? '服务端无法确认用户当前的业务上下文（权限不足、对象不属于该账号、版本过期或无法查找）。不得沿用旧对象、旧金额或旧筛选回答或修改；请说明需要重新打开对应页面/选择对象后再问。' : '',
       ].filter(Boolean).join('\n');
+      const travelCapabilities = routeTravelEnabled
+        ? travelCapabilityContext(travelAvailability, customerTravelView)
+        : null;
       const chatMessages: any[] = [
         { role: 'system', content: `${chatPrompt(today, route, customerTravelView)}${routeRules ? `\n${routeRules}` : ''}` },
-        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, verified_business_context: modelBusinessContext, conversation_summary: restrictedTravelContextAtStart ? '' : String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch, recent_travel_context: modelRecentTravelContext, travel_scope: safeTravelScope(travelScope, customerTravelView) }) },
+        { role: 'user', content: JSON.stringify({ question: text, context: body?.context_state || {}, verified_business_context: modelBusinessContext, conversation_summary: restrictedTravelContextAtStart ? '' : String(body?.conversation_summary || ''), confirmed_memories: memories, history: Array.isArray(body?.history) ? body.history.slice(-8) : [], materials: effectiveMaterials, active_order_draft: route.includeActiveDraft && activeOrderDraft ? { draft_id: activeOrderDraft.id, status: activeOrderDraft.status || 'pending', updated_at: activeOrderDraft.updated_at || '', payload: activeOrderDraft.normalized_payload || {} } : null, recent_travel_search: recentTravelSearch, recent_travel_context: modelRecentTravelContext, travel_scope: safeTravelScope(travelScope, customerTravelView), travel_capabilities: travelCapabilities }) },
       ];
       let analysis: Record<string, unknown> | null = null;
       let draft: Record<string, unknown> | null = null;
@@ -2779,115 +2868,84 @@ Deno.serve(async (request) => {
       const travelResults: Record<string, unknown>[] = [];
       const travelFactReferences: Array<{ batchId: string; reference: Record<string, unknown> }> = [];
       const toolCalls: Array<Record<string, unknown>> = [];
+      // Five tool-capable model rounds plus one reserved, no-tool finalization
+      // keep the total model-call budget at six. The finalization call is not
+      // another query round; it only lets the model organize results already
+      // obtained, or the server safely summarizes them when it cannot.
+      const MAX_TOOL_ROUNDS = 5;
       const toolFailureCounts = new Map<string, number>();
-      for (let step = 0; step < 6; step += 1) {
-        await updateAssistantRun(adminClient, runId, { current_step: 'thinking' });
-        const modelResult = await callModel(baseUrl, apiKey, {
-          model,
-          temperature,
-          ...(selectedTools.length ? { tools: selectedTools, tool_choice: 'auto' } : {}),
-          messages: chatMessages,
-        });
-        const message = modelResult?.choices?.[0]?.message;
-        if (!message) throw new Error('模型没有返回有效对话结果');
-        if (!Array.isArray(message.tool_calls) || !message.tool_calls.length) {
-          await updateAssistantRun(adminClient, runId, { current_step: 'finalizing' });
-          let finalData: Record<string, unknown>;
-          try {
-            finalData = typeof message.content === 'string' ? parseModelJson(message.content) : { answer: '当前没有可回答的内容。' };
-          } catch {
-            finalData = { answer: String(message.content || '当前没有可回答的内容。') };
-          }
-          let answerOwnedByServer = false;
-          if (route.writeBlocked) {
-            // A refusal/precondition is a read-only decision for this whole run.
-            // Clear any draft that could have arrived through a fallback before
-            // text/material generation or persistence is considered.
-            draft = null;
-            persistedDraftId = null;
-            discardedDraft = null;
-          }
-          if (!draft && forceMaterialDraft && !route.writeBlocked) {
-            const fallbackDraft = await extractMaterialOrderDraft(baseUrl, apiKey, model, temperature, text, effectiveMaterials, today);
-            if (fallbackDraft) {
-              draft = fallbackDraft;
-              answerOwnedByServer = true;
-              finalData = {
-                ...finalData,
-                answer: '已根据材料生成订单草稿，销售字段保持留空。请核对下方识别结果，点击“填入对应表单”，最终由你手动保存。',
-                draft_source: 'material_fallback',
-              };
-            } else {
-              answerOwnedByServer = true;
-              finalData = {
-                ...finalData,
-                answer: '未能从材料中生成结构化订单草稿。请确认材料是可复制的文字型 PDF，或补充关键信息后重试。',
-                needs_clarification: true,
-              };
-            }
-          }
-          if (!route.writeBlocked && !draft && !activeOrderDraft && !effectiveMaterials.length && route.orderIntake && route.toolNames.includes('draft_accounting')) {
-            const fallbackDraft = estimateFlyBestDraft(normalizeAccountingDraftFromText(
-              {
-                intent: 'order',
-                order: { type: /(?:机票|航班|乘机人|出发日期|票号)/.test(text) ? 'flight' : 'hotel' },
-                missing_fields: [],
-                notes: [],
-                income: {},
-              },
-              text,
-              today,
-            ), text, !customerTravelView);
-            if (fallbackDraft && typeof fallbackDraft === 'object' && (fallbackDraft as Record<string, unknown>).order) {
-              draft = fallbackDraft;
-              answerOwnedByServer = true;
-              try {
-                const savedDraft = await saveActiveOrderDraft(userClient, {
-                  userId: user.id,
-                  conversationId: conversationId || '',
-                  draft,
-                  materialNames: [],
-                  replaceMaterialSource: true,
-                });
-                if (savedDraft) {
-                  persistedDraftId = savedDraft.id;
-                  draft = savedDraft.draft;
-                }
-              } catch (error) {
-                console.warn('text order fallback draft persistence failed', error instanceof Error ? error.message : error);
-              }
-              finalData = {
-                ...finalData,
-                answer: '已根据你提供的部分信息生成订单草稿；缺失字段可以在下方草稿或表单中补充，最终由你核对后手动保存。',
-                draft_source: 'text_fallback',
-              };
-            }
-          }
-          if (draft && !String(finalData.answer || '').trim()) {
+      const successfulToolSignatures = new Set<string>();
+      let toolStateVersion = 0;
+
+      const fallbackToolLoopFinalData = (): Record<string, unknown> => {
+        if (analysis && typeof analysis.answer === 'string' && analysis.answer.trim()) return { answer: analysis.answer };
+        if (pendingAction) return { answer: '已生成批量修改预览，请确认影响范围后执行。' };
+        if (memoryDraft) return { answer: '已生成记忆草稿，请核对后保存。' };
+        if (draft) return { answer: '' };
+        if (travelFactReferences.length || travelResults.length) {
+          return { answer: '', needs_clarification: false, travel_refs: [], unresolved: [] };
+        }
+        if (queryResults.length) {
+          return { answer: '查询已经执行，但自动整理回答未完成，请查看下方结果或缩小范围后重试。', needs_clarification: false };
+        }
+        return { answer: '自动整理回答未完成，请缩小问题范围后重试。', needs_clarification: true };
+      };
+
+      const finalizeChatResponse = async (
+        inputFinalData: Record<string, unknown>,
+        options: { incomplete?: boolean } = {},
+      ): Promise<Response> => {
+        let finalData = inputFinalData;
+        await updateAssistantRun(adminClient, runId, { current_step: 'finalizing' });
+        let answerOwnedByServer = false;
+        if (route.writeBlocked) {
+          // A refusal/precondition is a read-only decision for this whole run.
+          // Clear any draft that could have arrived through a fallback before
+          // text/material generation or persistence is considered.
+          draft = null;
+          persistedDraftId = null;
+          discardedDraft = null;
+        }
+        if (!draft && forceMaterialDraft && !route.writeBlocked) {
+          const fallbackDraft = await extractMaterialOrderDraft(baseUrl, apiKey, model, temperature, text, effectiveMaterials, today);
+          if (fallbackDraft) {
+            draft = fallbackDraft;
             answerOwnedByServer = true;
-            finalData = { ...finalData, answer: '已生成草稿。请核对下方识别结果，点击“填入对应表单”，最终由你手动保存。' };
+            finalData = {
+              ...finalData,
+              answer: '已根据材料生成订单草稿，销售字段保持留空。请核对下方识别结果，点击“填入对应表单”，最终由你手动保存。',
+              draft_source: 'material_fallback',
+            };
+          } else {
+            answerOwnedByServer = true;
+            finalData = {
+              ...finalData,
+              answer: '未能从材料中生成结构化订单草稿。请确认材料是可复制的文字型 PDF，或补充关键信息后重试。',
+              needs_clarification: true,
+            };
           }
-          if (!String(finalData.answer || '').trim() && travelResults.length) {
-            finalData = { ...finalData, answer: '已查询到旅行参考结果，请查看卡片；价格以官方确认为准。' };
-          }
-          if (draft && typeof finalData.answer === 'string') {
-            finalData = { ...finalData, answer: rewriteDraftSaveClaim(finalData.answer) };
-          }
-          if (discardedDraft) {
-            draft = null;
-            persistedDraftId = null;
-            if (!String(finalData.answer || '').trim()) {
-              answerOwnedByServer = true;
-              finalData = { ...finalData, answer: '已放弃当前订单草稿，未删除任何订单。' };
-            }
-          }
-          if (draft && !persistedDraftId && !route.writeBlocked) {
+        }
+        if (!route.writeBlocked && !draft && !activeOrderDraft && !effectiveMaterials.length && route.orderIntake && route.toolNames.includes('draft_accounting')) {
+          const fallbackDraft = estimateFlyBestDraft(normalizeAccountingDraftFromText(
+            {
+              intent: 'order',
+              order: { type: /(?:机票|航班|乘机人|出发日期|票号)/.test(text) ? 'flight' : 'hotel' },
+              missing_fields: [],
+              notes: [],
+              income: {},
+            },
+            text,
+            today,
+          ), text, !customerTravelView);
+          if (fallbackDraft && typeof fallbackDraft === 'object' && (fallbackDraft as Record<string, unknown>).order) {
+            draft = fallbackDraft;
+            answerOwnedByServer = true;
             try {
               const savedDraft = await saveActiveOrderDraft(userClient, {
                 userId: user.id,
                 conversationId: conversationId || '',
                 draft,
-                materialNames: effectiveMaterials.map((item) => item.name),
+                materialNames: [],
                 replaceMaterialSource: true,
               });
               if (savedDraft) {
@@ -2895,105 +2953,217 @@ Deno.serve(async (request) => {
                 draft = savedDraft.draft;
               }
             } catch (error) {
-              console.warn('order draft persistence failed', error instanceof Error ? error.message : error);
+              console.warn('text order fallback draft persistence failed', error instanceof Error ? error.message : error);
             }
+            finalData = {
+              ...finalData,
+              answer: '已根据你提供的部分信息生成订单草稿；缺失字段可以在下方草稿或表单中补充，最终由你核对后手动保存。',
+              draft_source: 'text_fallback',
+            };
           }
-          if (draft && persistedDraftId) {
-            finalData = { ...finalData, draft_id: persistedDraftId };
-          }
-          if (discardedDraft) {
-            finalData = { ...finalData, draft_id: null, draft_discarded: discardedDraft };
-          }
-          const draftAnswer = draft ? buildDraftAnswer(draft, queryResults) : '';
-          if (draftAnswer) {
+        }
+        if (draft && !String(finalData.answer || '').trim()) {
+          answerOwnedByServer = true;
+          finalData = { ...finalData, answer: '已生成草稿。请核对下方识别结果，点击“填入对应表单”，最终由你手动保存。' };
+        }
+        if (draft && typeof finalData.answer === 'string') {
+          finalData = { ...finalData, answer: rewriteDraftSaveClaim(finalData.answer) };
+        }
+        if (discardedDraft) {
+          draft = null;
+          persistedDraftId = null;
+          if (!String(finalData.answer || '').trim()) {
             answerOwnedByServer = true;
-            finalData = { ...finalData, answer: draftAnswer };
+            finalData = { ...finalData, answer: '已放弃当前订单草稿，未删除任何订单。' };
           }
-          // P0-1: model prose is not allowed to author quote facts. The
-          // server renders the final travel answer from the trusted result
-          // objects (or from the previous visible context when no tool ran).
-          if (!answerOwnedByServer && !draft) {
-            const requestedTravelRefs = extractTravelFactRefs(finalData.travel_refs);
-            const quoteSources = travelFactReferences.filter(item => isQuoteBearingTravelReference(item.reference));
-            const hasTravelToolResult = travelResults.length > 0;
-            const contextRefs = requestedTravelRefs.some(ref => ref.startsWith('C.'));
-            const nonTravelToolUsed = toolCalls.some(call => {
-              const name = String(call.name || '');
-              return !ALL_TRAVEL_TOOL_NAMES.has(name) && name !== 'set_travel_scope';
+        }
+        if (draft && !persistedDraftId && !route.writeBlocked) {
+          try {
+            const savedDraft = await saveActiveOrderDraft(userClient, {
+              userId: user.id,
+              conversationId: conversationId || '',
+              draft,
+              materialNames: effectiveMaterials.map((item) => item.name),
+              replaceMaterialSource: true,
             });
-            const scopeDeclarationUsed = toolCalls.some(call => call.name === 'set_travel_scope');
-            let factBook: TravelFactBook | null = null;
-            if (quoteSources.length) {
-              factBook = buildTravelFactBook(quoteSources, {
-                audience: customerTravelView ? 'customer' : 'internal',
-              });
-            } else if (recentTravelContext && (!hasTravelToolResult || contextRefs)) {
-              const annotatedContext = annotateRecentTravelContext(recentTravelContext);
-              if (annotatedContext) {
-                const contextBook = buildTravelFactBook([{
-                  batchId: 'C',
-                  reference: annotatedContext,
-                  contextOnly: true,
-                }], { audience: customerTravelView ? 'customer' : 'internal' });
-                const contextHasPoints = contextBook.items.some(item => String(item.item.price_kind || '') === 'points');
-                const looksFactual = travelAnswerLooksFactual(String(finalData.answer || ''), { hasPointsContext: contextHasPoints });
-                if (contextRefs || (!hasTravelToolResult && !nonTravelToolUsed && !scopeDeclarationUsed && looksFactual)) {
-                  factBook = contextBook;
-                }
-              }
-            } else if (!hasTravelToolResult && !recentTravelContext && requestedTravelRefs.length) {
-              finalData = {
-                ...finalData,
-                answer: '当前没有可信的旅行报价引用，请重新查询或查看报价表。',
-                needs_clarification: false,
-              };
-              answerOwnedByServer = true;
+            if (savedDraft) {
+              persistedDraftId = savedDraft.id;
+              draft = savedDraft.draft;
             }
-            if (factBook) {
-              const invalidRefs: Array<{ ref: string; reason: string }> = [];
-              finalData = {
-                ...finalData,
-                answer: renderTravelFactAnswer(factBook, finalData.travel_refs, { invalidRefs }),
-                needs_clarification: false,
-              };
-              answerOwnedByServer = true;
-            }
+          } catch (error) {
+            console.warn('order draft persistence failed', error instanceof Error ? error.message : error);
           }
-          const restrictedTravelToolUsed = travelResults.some(result => !isCustomerSafeTravelReference(result));
-          const restrictedRecentTravelSearchUsed = !customerTravelView && Boolean(recentTravelSearch);
-          const travelContextProtected = restrictedTravelContextAtStart
-            || restrictedTravelToolUsed
-            || restrictedRecentTravelSearchUsed;
-          const visibleQueryResults = visibleQueryResultsForDraft(draft, queryResults);
-          if (analysis) analysis = { ...analysis, question: text, answer: finalData.answer || '' };
-          // Never write a travel-priced answer into the rolling conversation
-          // summary: it could be replayed after a later permission downgrade.
-          let conversationSummary = '';
-          if (travelContextProtected) {
-            // The answer was produced while restricted travel context or a
-            // restricted tool result was in the model input. Drop an old
-            // rolling summary instead of reusing it on a later downgrade.
-            if (adminClient && conversationId) {
-              try {
-                const { error } = await adminClient
-                  .from('assistant_conversations')
-                  .update({ summary: '' })
-                  .eq('id', conversationId)
-                  .eq('user_id', user.id);
-                if (error) console.warn('conversation summary protection failed', error.message);
-              } catch (error) {
-                console.warn('conversation summary protection failed', error instanceof Error ? error.message : error);
+        }
+        if (draft && persistedDraftId) {
+          finalData = { ...finalData, draft_id: persistedDraftId };
+        }
+        if (discardedDraft) {
+          finalData = { ...finalData, draft_id: null, draft_discarded: discardedDraft };
+        }
+        const draftAnswer = draft ? buildDraftAnswer(draft, queryResults) : '';
+        if (draftAnswer) {
+          answerOwnedByServer = true;
+          finalData = { ...finalData, answer: draftAnswer };
+        }
+        // P0-1: keep the model's judgement/next step, but quote facts,
+        // recommendations, clarifications and failed sources come from the
+        // current validated fact book. A scope/knowledge/business tool does not
+        // make an old quote safe to repeat.
+        if (!answerOwnedByServer && !draft) {
+          const requestedTravelRefs = extractTravelFactRefs(finalData.travel_refs);
+          const quoteSources = travelFactReferences.filter(item => isQuoteBearingTravelReference(item.reference));
+          const hasTravelToolResult = travelResults.length > 0;
+          const contextRefs = requestedTravelRefs.some(ref => ref.startsWith('C.'));
+          let factBook: TravelFactBook | null = null;
+          if (quoteSources.length) {
+            factBook = buildTravelFactBook(quoteSources, {
+              audience: customerTravelView ? 'customer' : 'internal',
+            });
+          } else if (recentTravelContext && (!hasTravelToolResult || contextRefs)) {
+            const annotatedContext = annotateRecentTravelContext(recentTravelContext);
+            if (annotatedContext) {
+              const contextBook = buildTravelFactBook([{
+                batchId: 'C',
+                reference: annotatedContext,
+                contextOnly: true,
+              }], { audience: customerTravelView ? 'customer' : 'internal' });
+              const contextHasPoints = contextBook.items.some(item => String(item.item.price_kind || '') === 'points');
+              const looksFactual = travelAnswerLooksFactual(String(finalData.answer || ''), { hasPointsContext: contextHasPoints });
+              if (contextRefs || (!hasTravelToolResult && (looksFactual || options.incomplete === true))) {
+                factBook = contextBook;
               }
             }
-          } else if (travelResults.length) {
-            conversationSummary = String(body?.conversation_summary || '');
-          } else {
-            conversationSummary = await refreshConversationSummary(adminClient, user.id, conversationId, baseUrl, apiKey, model, temperature, String(body?.conversation_summary || ''), Number(body?.message_count || 0), Array.isArray(body?.history) ? body.history : [], text, String(finalData.answer || ''));
+          } else if (!hasTravelToolResult && !recentTravelContext && requestedTravelRefs.length) {
+            // The model cited a travel fact, but there is no trusted result or
+            // context to validate it. Keep only non-factual judgement and ask
+            // for a fresh query.
+            factBook = buildTravelFactBook([], {
+              audience: customerTravelView ? 'customer' : 'internal',
+            });
           }
-          await updateAssistantRun(adminClient, runId, pendingAction
-            ? { status: 'waiting_confirmation', current_step: 'waiting_confirmation' }
-            : { status: 'completed', current_step: 'completed', completed_at: new Date().toISOString() });
-          return json({ data: { ...finalData, analysis, draft, memory_draft: memoryDraft, pending_action: pendingAction, query_results: visibleQueryResults, travel_results: travelResults, travel_context_protected: travelContextProtected, conversation_summary: conversationSummary, chat_route: { intents: route.intents, tools: route.toolNames } }, model, mode, tool_calls: toolCalls });
+          if (factBook) {
+            const invalidRefs: Array<{ ref: string; reason: string }> = [];
+            const factAnswer = renderTravelFactResponse(factBook, {
+              modelAnswer: finalData.answer,
+              needsClarification: finalData.needs_clarification,
+              clarification: finalData.clarification,
+              recommendations: finalData.recommendations,
+              travelRefs: finalData.travel_refs,
+              unresolved: finalData.unresolved,
+              invalidRefs,
+            });
+            finalData = {
+              ...finalData,
+              answer: factAnswer.answer,
+              needs_clarification: factAnswer.needs_clarification,
+              clarification: factAnswer.clarification,
+              recommendations: factAnswer.recommendations,
+              unresolved: factAnswer.unresolved,
+            };
+            answerOwnedByServer = true;
+          }
+        }
+        if (!String(finalData.answer || '').trim()) {
+          finalData = {
+            ...finalData,
+            answer: travelResults.length ? '已查询到旅行参考结果，请查看卡片；价格以官方确认为准。' : '当前没有可回答的内容。',
+          };
+        }
+        if (options.incomplete === true) {
+          finalData = {
+            ...finalData,
+            answer: `${String(finalData.answer || '').trim()}\n\n本轮未能完成最终整理，以上为已经取得的结果；未完成的部分可缩小范围后重试。`,
+          };
+        }
+        const restrictedTravelToolUsed = travelResults.some(result => !isCustomerSafeTravelReference(result));
+        const restrictedRecentTravelSearchUsed = !customerTravelView && Boolean(recentTravelSearch);
+        const travelContextProtected = restrictedTravelContextAtStart
+          || restrictedTravelToolUsed
+          || restrictedRecentTravelSearchUsed;
+        const visibleQueryResults = visibleQueryResultsForDraft(draft, queryResults);
+        if (analysis) analysis = { ...analysis, question: text, answer: finalData.answer || '' };
+        // Never write a travel-priced answer into the rolling conversation
+        // summary: it could be replayed after a later permission downgrade.
+        let conversationSummary = '';
+        if (travelContextProtected) {
+          // The answer was produced while restricted travel context or a
+          // restricted tool result was in the model input. Drop an old
+          // rolling summary instead of reusing it on a later downgrade.
+          if (adminClient && conversationId) {
+            try {
+              const { error } = await adminClient
+                .from('assistant_conversations')
+                .update({ summary: '' })
+                .eq('id', conversationId)
+                .eq('user_id', user.id);
+              if (error) console.warn('conversation summary protection failed', error.message);
+            } catch (error) {
+              console.warn('conversation summary protection failed', error instanceof Error ? error.message : error);
+            }
+          }
+        } else if (travelResults.length) {
+          conversationSummary = String(body?.conversation_summary || '');
+        } else {
+          conversationSummary = await refreshConversationSummary(adminClient, user.id, conversationId, baseUrl, apiKey, model, temperature, String(body?.conversation_summary || ''), Number(body?.message_count || 0), Array.isArray(body?.history) ? body.history : [], text, String(finalData.answer || ''));
+        }
+        await updateAssistantRun(adminClient, runId, pendingAction
+          ? { status: 'waiting_confirmation', current_step: 'waiting_confirmation' }
+          : { status: 'completed', current_step: options.incomplete === true ? 'completed_partial' : 'completed', completed_at: new Date().toISOString() });
+        return json({
+          data: {
+            ...finalData,
+            ...(options.incomplete === true ? { incomplete: true } : {}),
+            analysis,
+            draft,
+            memory_draft: memoryDraft,
+            pending_action: pendingAction,
+            query_results: visibleQueryResults,
+            travel_results: travelResults,
+            travel_context_protected: travelContextProtected,
+            conversation_summary: conversationSummary,
+            chat_route: { intents: route.intents, tools: route.toolNames },
+          },
+          model,
+          mode,
+          tool_calls: toolCalls,
+        });
+      };
+
+      let modelRoundFailed = false;
+      for (let step = 0; step < MAX_TOOL_ROUNDS; step += 1) {
+        await updateAssistantRun(adminClient, runId, { current_step: 'thinking' });
+        let modelResult: any;
+        try {
+          modelResult = await callModel(baseUrl, apiKey, {
+            model,
+            temperature,
+            ...(selectedTools.length ? { tools: selectedTools, tool_choice: 'auto' } : {}),
+            messages: chatMessages,
+          });
+        } catch (error) {
+          const hasProgress = toolCalls.length > 0 || travelResults.length > 0 || queryResults.length > 0
+            || Boolean(draft) || Boolean(pendingAction) || Boolean(memoryDraft) || Boolean(analysis);
+          if (!hasProgress) throw error;
+          console.warn('tool loop model continuation failed', error instanceof Error ? error.message : error);
+          modelRoundFailed = true;
+          break;
+        }
+        const message = modelResult?.choices?.[0]?.message;
+        if (!message) {
+          const hasProgress = toolCalls.length > 0 || travelResults.length > 0 || queryResults.length > 0
+            || Boolean(draft) || Boolean(pendingAction) || Boolean(memoryDraft) || Boolean(analysis);
+          if (!hasProgress) throw new Error('模型没有返回有效对话结果');
+          modelRoundFailed = true;
+          break;
+        }
+        if (!Array.isArray(message.tool_calls) || !message.tool_calls.length) {
+          let finalData: Record<string, unknown>;
+          try {
+            finalData = typeof message.content === 'string' ? parseModelJson(message.content) : { answer: '当前没有可回答的内容。' };
+          } catch {
+            finalData = { answer: String(message.content || '当前没有可回答的内容。') };
+          }
+          return await finalizeChatResponse(finalData, { incomplete: false });
         }
         // For ordinary users, the assistant's own tool-call echo must not
         // relay internal channel ids back into the next model turn either.
@@ -3038,6 +3208,10 @@ Deno.serve(async (request) => {
             }
           }
           const failureSignature = `${toolName}:${JSON.stringify(normalizedArgs)}`;
+          const duplicateKey = `${failureSignature}\u0000${toolStateVersion}`;
+          const duplicateSuccess = !DRAFT_WRITE_TOOL_NAMES.includes(toolName)
+            && toolName !== 'set_travel_scope'
+            && successfulToolSignatures.has(duplicateKey);
           const priorFailures = toolFailureCounts.get(failureSignature) || 0;
           const blockedByRejectedContext = rejectedBusinessContextBlocksToolCall({
             guard: rejectedContextGuard,
@@ -3063,6 +3237,9 @@ Deno.serve(async (request) => {
             toolFailureCounts.set(failureSignature, priorFailures + 1);
           } else if (!routeToolNames.has(toolName)) {
             toolResult = { error: `工具 ${toolName} 未被本次任务启用` };
+          } else if (duplicateSuccess) {
+            toolResult = { error: '本轮已用相同参数成功执行过该工具；请直接使用已有结果，不要重复调用。' };
+            toolFailureCounts.set(failureSignature, priorFailures + 1);
           } else if (priorFailures >= 2) {
             toolResult = { error: '同一工具和参数已失败两次，已停止重试；请改变参数或直接向用户说明无法完成。' };
           } else {
@@ -3083,7 +3260,10 @@ Deno.serve(async (request) => {
               toolResult = { error: error instanceof Error ? error.message : '工具执行失败' };
             }
             if (toolResult.error) toolFailureCounts.set(failureSignature, priorFailures + 1);
-            else toolFailureCounts.delete(failureSignature);
+            else {
+              toolFailureCounts.delete(failureSignature);
+              successfulToolSignatures.add(duplicateKey);
+            }
           }
           if (!scopeError && ALL_TRAVEL_TOOL_NAMES.has(toolName)) {
             rememberTravelScopeExclusions(travelScope, toolName, normalizedArgs, {
@@ -3149,9 +3329,52 @@ Deno.serve(async (request) => {
           await recordAssistantToolCall(adminClient, user.id, conversationId, runId, toolName, clientVisibleArgs, travelToolResultForStorage(toolName, toolResult));
           toolCalls.push({ name: toolName, arguments: clientVisibleArgs, status: toolResult.error ? 'failed' : 'completed' });
           chatMessages.push({ role: 'tool', tool_call_id: call.id, name: toolName, content: JSON.stringify(modelToolResult) });
+          if (!toolResult.error && (
+            toolResult.draft
+            || toolResult.draft_discarded
+            || toolResult.pending_action
+            || toolResult.memory_draft
+            || toolName === 'set_travel_scope'
+          )) {
+            toolStateVersion += 1;
+          }
         }
       }
-      return json({ error: 'AI 工具调用超过最大步数，请缩小问题范围后重试' }, 502);
+
+      // The tool budget was consumed by actual tool rounds. Reserve one final
+      // no-tool model call to organize what has already been returned. If the
+      // model still tries to call a tool, returns nothing, or errors, use the
+      // same safe finalization path with the trusted accumulated results.
+      await updateAssistantRun(adminClient, runId, { current_step: 'finalizing' });
+      let limitedFinalData: Record<string, unknown> | null = null;
+      try {
+        const finalModelResult = await callModel(baseUrl, apiKey, {
+          model,
+          temperature,
+          messages: [
+            ...chatMessages,
+            {
+              role: 'system',
+              content: '本轮工具调用机会已经用完，请不要再调用工具。只基于已经返回的工具结果和最近上下文输出最终 JSON；保留有依据的结论，把未完成或失败的项目写进 unresolved，不得编造价格、权益、库存或授权状态。',
+            },
+          ],
+        });
+        const finalMessage = finalModelResult?.choices?.[0]?.message;
+        const stillCallsTools = Array.isArray(finalMessage?.tool_calls) && finalMessage.tool_calls.length > 0;
+        if (finalMessage && !stillCallsTools && typeof finalMessage.content === 'string' && finalMessage.content.trim()) {
+          try {
+            limitedFinalData = parseModelJson(finalMessage.content);
+          } catch {
+            limitedFinalData = { answer: finalMessage.content };
+          }
+        }
+      } catch (error) {
+        console.warn('tool loop finalization failed', error instanceof Error ? error.message : error);
+      }
+      const finalizationFailed = !limitedFinalData || modelRoundFailed;
+      if (!limitedFinalData) limitedFinalData = fallbackToolLoopFinalData();
+      return await finalizeChatResponse(limitedFinalData, { incomplete: finalizationFailed });
+
     }
 
     let knowledge: KnowledgeMatch[] = [];

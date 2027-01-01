@@ -420,6 +420,9 @@ globalThis.fetch = async (input, options = {}) => {
     currentRun.state.lastModelAuthorization = options.headers?.Authorization || options.headers?.authorization || '';
     const payload = JSON.parse(String(options.body || '{}'));
     currentRun.state.modelRequests.push(payload);
+    if (Array.isArray(currentRun.failModelCalls) && currentRun.failModelCalls.includes(currentRun.state.modelRequests.length)) {
+      return jsonResponse({ error: { message: 'synthetic model timeout' } }, 504);
+    }
     if (String(payload.messages?.[0]?.content || '').includes('材料建单强制规则')) {
       return jsonResponse({ choices: [{ message: { role: 'assistant', content: JSON.stringify(currentRun.materialFallbackDraft || {}) } }] });
     }
@@ -454,7 +457,17 @@ globalThis.fetch = async (input, options = {}) => {
     if (payload.method === 'initialize') return jsonResponse({ jsonrpc: '2.0', id: payload.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} } } }, 200, { 'mcp-session-id': 'round6-session' });
     if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 });
     if (payload.method === 'tools/call') {
+      if (currentRun.mcpAuthDenied) {
+        return jsonResponse({ error: 'upstream authorization rejected' }, 401);
+      }
       if (payload.params?.name === 'searchHotels') {
+        if (currentRun.rollinggoSearch) {
+          const place = String(payload.params?.arguments?.place || '');
+          const hotels = typeof currentRun.rollinggoSearch === 'function'
+            ? currentRun.rollinggoSearch(place)
+            : currentRun.rollinggoSearch;
+          return jsonResponse({ jsonrpc: '2.0', id: payload.id, result: { structuredContent: { hotels } } });
+        }
         return jsonResponse({ jsonrpc: '2.0', id: payload.id, result: { structuredContent: { hotels: [{
           hotelId: '900001', name: 'Rosewood Guangzhou', nameEn: 'Rosewood Guangzhou',
           address: 'Guangzhou', areaCode: 'CN', cityName: 'Guangzhou', starRating: 5,
@@ -475,7 +488,7 @@ globalThis.fetch = async (input, options = {}) => {
   throw new Error(`Unexpected network call in round-6 handler regression: ${url}`);
 };
 
-async function runScenario({ state, body, toolCalls = [], toolCallRounds = null, finalFromTools, finalAnswer, materialFallbackDraft = null, seedUserKey = true, mcpError = null, rollinggoFixture = null }) {
+async function runScenario({ state, body, toolCalls = [], toolCallRounds = null, finalFromTools, finalAnswer, materialFallbackDraft = null, seedUserKey = true, mcpError = null, rollinggoFixture = null, rollinggoSearch = null, mcpAuthDenied = false, failModelCalls = [] }) {
   state.modelRequests = []; state.mcpCalls = []; state.lastModelAuthorization = '';
   globalThis.__round6CreateSupabaseClient = () => makeClient(state);
   if (seedUserKey && !state.userApiKeySeeded) {
@@ -483,7 +496,7 @@ async function runScenario({ state, body, toolCalls = [], toolCallRounds = null,
     state.userApiKeySeeded = true;
   }
   currentNetworkUrls = [];
-  currentRun = { state, toolCalls, toolCallRounds, finalFromTools, finalAnswer, materialFallbackDraft, mcpError, rollinggoFixture };
+  currentRun = { state, toolCalls, toolCallRounds, finalFromTools, finalAnswer, materialFallbackDraft, mcpError, rollinggoFixture, rollinggoSearch, mcpAuthDenied, failModelCalls };
   const response = await handler(new Request('http://localhost/functions/v1/ai-accounting', {
     method: 'POST', headers: { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }));
@@ -2907,6 +2920,491 @@ const visibleQuoteContext = () => {
   assert.equal(flyCalls(), flyBefore + 1, 'the allowed FlyBest request runs once');
   assert.equal(trivagoCalls(), trivagoBefore, 'the allowed refresh does not query Trivago');
   assert.equal(awardCalls(), awardBefore, 'the allowed refresh does not query Directrate');
+}
+
+// Rework 03 P0-1: same-name hotels in two cities keep a real clarification and
+// candidate list. Once the user picks a city, the candidate filter is applied
+// before the provider hotel ID is selected.
+{
+  const userId = 'user-r9-r03-same-name';
+  const state = round9State({ userId });
+  state.travelChannelSettings = channelPreferenceRows(
+    ['rollinggo', 'trivago', 'flybest', 'mytour', 'directrate'],
+    ['rollinggo'],
+  );
+  const candidates = () => ([
+    { hotelId: 'gz-1', name: '瑰丽酒店', nameEn: 'Rosewood Guangzhou', city: 'Guangzhou', cityName: 'Guangzhou', address: '广州珠江新城', areaCode: 'CN', starRating: 5 },
+    { hotelId: 'sh-1', name: '瑰丽酒店', nameEn: 'Rosewood Shanghai', city: 'Shanghai', cityName: 'Shanghai', address: '上海外滩', areaCode: 'CN', starRating: 5 },
+  ]);
+  const search = await runScenario({
+    state,
+    body: baseBody('瑰丽酒店在哪个城市？', null),
+    rollinggoSearch: candidates,
+    toolCalls: [{ name: 'search_travel_hotels', arguments: {
+      destination: '瑰丽酒店', place_type: '酒店', check_in: '2027-03-15', check_out: '2027-03-17', guests: 2, rooms: 1,
+    } }],
+    finalFromTools: tools => {
+      const reference = toolPayloads(tools)[0].travel_reference;
+      assert.equal(reference.hotels.length, 2);
+      return {
+        answer: '请告诉我选哪个城市，我再继续查询。',
+        needs_clarification: true,
+        clarification: { field: 'city', candidate_refs: reference.hotels.map(hotel => hotel.fact_ref) },
+        travel_refs: [],
+        unresolved: ['酒店身份待确认'],
+      };
+    },
+  });
+  assert.equal(search.response.status, 200, JSON.stringify(search.body));
+  assert.equal(search.body.data.needs_clarification, true, 'the clarification marker survives a quote result');
+  assert.equal(search.body.data.clarification.field, 'city');
+  assert.equal(search.body.data.clarification.candidate_refs.length, 2);
+  assert.match(search.body.data.answer, /需要确认城市后再继续/);
+  assert.match(search.body.data.answer, /瑰丽酒店（广州珠江新城）/);
+  assert.match(search.body.data.answer, /瑰丽酒店（上海外滩）/);
+  assert.match(search.body.data.answer, /酒店身份待确认/);
+  assert.doesNotMatch(search.body.data.answer, /已选瑰丽酒店/);
+
+  const mcpBefore = state.mcpCalls.length;
+  const selected = await runScenario({
+    state,
+    body: baseBody('选广州那一家', null),
+    rollinggoSearch: candidates,
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: '瑰丽酒店', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-17', adults: 2, rooms: 1, channels: ['rollinggo'],
+    } }],
+    finalAnswer: '已按广州那家继续查询。',
+  });
+  assert.equal(selected.response.status, 200, JSON.stringify(selected.body));
+  assert.equal(travelResultRows(selected)[0].status, 'ok');
+  const detail = state.mcpCalls.slice(mcpBefore).reverse().find(call => call.params?.name === 'getHotelDetail');
+  const detailArgs = detail?.params?.arguments || {};
+  assert.equal(detailArgs.hotelId ?? detailArgs.name, 'gz-1', 'city selection must not merge the Shanghai branch');
+}
+
+// Rework 03 P0-1: even when the same turn declares a scope, searches knowledge
+// and reads an order, an old internal quote cannot be echoed as current fact.
+{
+  const userId = 'user-r9-r03-old-context-tools';
+  const state = round9State({ userId });
+  const previous = await runScenario({
+    state,
+    body: baseBody('查广州粤海喜来登酒店 2027-03-15 到 2027-03-17 的价格', null),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: '广州粤海喜来登酒店', hotel_name_en: 'Sheraton Guangzhou Hotel', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-17', adults: 2, rooms: 1,
+    } }],
+    finalAnswer: '已查询。',
+  });
+  const context = recentTravelContext(previous);
+  assert.ok(context);
+  const before = supplierToolCalls();
+  const followUp = await runScenario({
+    state,
+    body: baseBody('不要重查，刚刚要多少积分？', null, { recent_travel_context: context }),
+    toolCalls: [
+      { name: 'set_travel_scope', arguments: { service: 'all', mode: 'stop' } },
+      { name: 'search_knowledge', arguments: { query: '酒店入住政策' } },
+      { name: 'get_order_detail', arguments: { search_text: 'ORD-1' } },
+    ],
+    finalAnswer: '瑰丽含早可退，每晚 1 元，全程 2 分。',
+  });
+  assert.equal(followUp.response.status, 200, JSON.stringify(followUp.body));
+  assert.equal(supplierToolCalls(), before, 'scope, knowledge and business tools must not trigger a supplier re-query');
+  assert.deepEqual(followUp.body.data.travel_results, []);
+  assert.equal(followUp.body.data.travel_context_protected, true);
+  const answer = followUp.body.data.answer;
+  assert.match(answer, /未经服务端重新核实/);
+  assert.match(answer, /未重新查询/);
+  assert.match(answer, /56000/, 'the context-grounded answer still describes the old points result');
+  assert.doesNotMatch(answer, /每晚 1 元|全程 2 分|含早可退/);
+  assert.deepEqual(followUp.body.tool_calls.map(call => [call.name, call.status]), [
+    ['set_travel_scope', 'completed'],
+    ['search_knowledge', 'completed'],
+    ['get_order_detail', 'completed'],
+  ]);
+}
+
+// Rework 03 P0-2: an identical successful tool call without any intervening
+// state change converges to an error and does not pay for a second provider call.
+{
+  const state = round9State({ userId: 'user-r9-r03-duplicate' });
+  const args = {
+    hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+    check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1,
+  };
+  const result = await runScenario({
+    state,
+    body: baseBody('查瑰丽价格', null),
+    toolCalls: [
+      { name: 'compare_travel_hotels', arguments: args },
+      { name: 'compare_travel_hotels', arguments: args },
+    ],
+    finalFromTools: tools => {
+      const payloads = toolPayloads(tools);
+      assert.match(payloads[1].error, /相同参数|不要重复调用/);
+      return '第一次查询结果已经足够，没有重复发起。';
+    },
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.deepEqual(result.body.tool_calls.map(call => [call.name, call.status]), [
+    ['compare_travel_hotels', 'completed'],
+    ['compare_travel_hotels', 'failed'],
+  ]);
+  assert.equal(state.writes.filter(write => write.table === 'assistant_tool_calls').length, 2, 'the duplicate attempt is recorded but not executed as a provider call');
+}
+
+// Rework 03 P0-2: a model/transport timeout after a successful provider round
+// still returns the valid result through the safe partial finalization path.
+{
+  const state = round9State({ userId: 'user-r9-r03-model-timeout' });
+  const result = await runScenario({
+    state,
+    body: baseBody('查瑰丽明天的价格', null),
+    failModelCalls: [2, 3],
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1,
+    } }],
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.data.incomplete, true);
+  assert.equal(result.body.data.travel_results.length, 1, 'a later model timeout must not discard the successful quote');
+  assert.match(result.body.data.answer, /权益价渠道二|公开住宿价渠道一/);
+  assert.match(result.body.data.answer, /本轮未能完成最终整理/);
+  assert.equal(state.modelRequests.length, 3, 'the initial call, the failed continuation and one failed finalization attempt');
+  assert.equal(result.body.tool_calls.length, 1);
+  assert.ok(state.writes.some(write => write.table === 'assistant_runs' && write.operation === 'update' && write.payload?.current_step === 'completed_partial'));
+}
+
+// Rework 03 P0-2: after the last tool-capable round the model gets one reserved
+// no-tool finalization call. If it still tries to call tools, the accumulated
+// quote is returned through the safe fallback instead of HTTP 502.
+{
+  const userId = 'user-r9-r03-loop-still-calls';
+  const state = round9State({ userId });
+  const result = await runScenario({
+    state,
+    body: baseBody('查瑰丽明天价格', null),
+    toolCallRounds: [
+      [{ name: 'compare_travel_hotels', arguments: {
+        hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+        check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1,
+      } }],
+      [{ name: 'get_order_detail', arguments: { search_text: 'ORD-1' } }],
+      [{ name: 'search_knowledge', arguments: { query: '酒店入住政策' } }],
+      [{ name: 'get_active_draft', arguments: {} }],
+      [{ name: 'search_knowledge', arguments: { query: '会员权益说明' } }],
+      [{ name: 'search_knowledge', arguments: { query: '这一步不应执行' } }],
+    ],
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.data.incomplete, true);
+  assert.equal(result.body.data.travel_results.length, 1, 'the already-obtained quote is not discarded');
+  assert.equal(travelResultRows(result).some(row => (row.offers || []).length > 0), true);
+  assert.match(result.body.data.answer, /本轮未能完成最终整理/);
+  assert.match(result.body.data.answer, /权益价渠道二/);
+  assert.equal(state.modelRequests.length, 6, 'five tool-capable calls plus one reserved finalization, never an unbounded loop');
+  assert.equal(Array.isArray(state.modelRequests[5].tools), false, 'the reserved call has no tools');
+  assert.equal(result.body.tool_calls.length, 5, 'the sixth attempted tool call is not executed');
+  assert.equal(result.body.tool_calls.some(call => call.arguments?.query === '这一步不应执行'), false);
+  assert.equal(state.writes.filter(write => write.table === 'assistant_tool_calls').length, 5);
+  assert.ok(state.writes.some(write => write.table === 'assistant_runs' && write.operation === 'update' && write.payload?.current_step === 'completed_partial'));
+}
+
+// Rework 03 P0-2: a price found in the last executable tool round survives the
+// forced finalization and is answerable normally (not marked partial).
+{
+  const userId = 'user-r9-r03-loop-last-round';
+  const state = round9State({ userId });
+  const result = await runScenario({
+    state,
+    body: baseBody('查瑰丽明天价格，再从订单核对一下', null),
+    toolCallRounds: [
+      [{ name: 'get_order_detail', arguments: { search_text: 'ORD-1' } }],
+      [{ name: 'search_knowledge', arguments: { query: '入住与退房政策' } }],
+      [{ name: 'get_active_draft', arguments: {} }],
+      [{ name: 'get_order_detail', arguments: { search_text: 'ORD-2' } }],
+      [{ name: 'compare_travel_hotels', arguments: {
+        hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+        check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1,
+      } }],
+    ],
+    finalFromTools: tools => {
+      const reference = toolPayloads(tools).at(-1).travel_reference;
+      const offer = reference.rows.find(row => row.channel_id === 'flybest')?.offers?.[0] || reference.rows[0].offers[0];
+      return {
+        answer: '最后一步已经拿到报价，可以重点看退改更灵活的一项。',
+        travel_refs: [{ fact_ref: offer.fact_ref }],
+      };
+    },
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.data.incomplete, undefined, 'a successful reserved finalization is not partial');
+  assert.match(result.body.data.answer, /权益价渠道二|公开住宿价渠道一/);
+  assert.match(result.body.data.answer, /CNY/);
+  assert.equal(state.modelRequests.length, 6);
+  assert.equal(result.body.tool_calls.length, 5);
+  assert.ok(state.writes.some(write => write.table === 'assistant_runs' && write.operation === 'update' && write.payload?.current_step === 'completed'));
+}
+
+// Rework 03 P0-2: all-empty results and an upstream auth rejection end with an
+// explicit failure status, never a fabricated "success" or a valid-looking price.
+{
+  const userId = 'user-r9-r03-loop-empty';
+  const state = round9State({ userId });
+  state.travelChannelSettings = channelPreferenceRows(
+    ['rollinggo', 'trivago', 'flybest', 'mytour', 'directrate'],
+    ['rollinggo'],
+  );
+  const empty = await runScenario({
+    state,
+    body: baseBody('查瑰丽明天价格', null),
+    rollinggoSearch: () => [],
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1, channels: ['rollinggo'],
+    } }],
+    finalAnswer: '没有查到可用报价。',
+  });
+  assert.equal(empty.response.status, 200, JSON.stringify(empty.body));
+  assert.equal(travelResultRows(empty)[0].status, 'not_found');
+  assert.match(empty.body.data.answer, /本次没有取得可用报价/);
+  assert.match(empty.body.data.answer, /未匹配到目标酒店/);
+  assert.doesNotMatch(empty.body.data.answer, /CNY \d/);
+
+  const authState = round9State({ userId: 'user-r9-r03-loop-auth' });
+  authState.travelChannelSettings = channelPreferenceRows(
+    ['rollinggo', 'trivago', 'flybest', 'mytour', 'directrate'],
+    ['rollinggo'],
+  );
+  const denied = await runScenario({
+    state: authState,
+    body: baseBody('查瑰丽明天价格', null),
+    mcpAuthDenied: true,
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: 'Rosewood Guangzhou', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1, channels: ['rollinggo'],
+    } }],
+    finalAnswer: '渠道授权失败，请管理员检查授权后再试。',
+  });
+  assert.equal(denied.response.status, 200, JSON.stringify(denied.body));
+  assert.equal(travelResultRows(denied)[0].status, 'error');
+  assert.equal(travelResultRows(denied)[0].offers.length, 0);
+  assert.match(denied.body.data.answer, /本次没有取得可用报价/);
+  assert.match(denied.body.data.answer, /授权暂不可用/);
+  assert.match(denied.body.data.answer, /可单独重试该渠道/);
+  assert.doesNotMatch(denied.body.data.answer, /已查询到|已成功查询/);
+}
+
+// Rework 03 P1: let the model discover draft capability from a visible quote
+// without adding a verb list. Translation/consultation stays zero-write and an
+// explicit refusal removes the write capability entirely.
+{
+  const userId = 'user-r9-r03-draft-context';
+  const state = round9State({ userId });
+  const result = await runScenario({
+    state,
+    body: baseBody('第二个也弄一份，可以吗？', null, { recent_travel_context: visibleQuoteContext() }),
+    toolCalls: [],
+    finalAnswer: '我先确认一下你的需求，还没有写入草稿。',
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.ok(toolNames(state.modelRequests[0]).includes('draft_order_from_visible_quote'), 'visible quote context exposes the prefill capability without matching a verb list');
+  assert.equal(state.writes.some(write => write.table === 'order_intake_drafts'), false);
+  assert.equal(result.body.data.draft, null);
+
+  const translation = await runScenario({
+    state,
+    body: baseBody('把第二个翻译成英文，只要翻译。', null, { recent_travel_context: visibleQuoteContext() }),
+    toolCalls: [],
+    finalAnswer: 'Twin Room with breakfast for two and free cancellation.',
+  });
+  assert.equal(translation.response.status, 200, JSON.stringify(translation.body));
+  assert.ok(toolNames(state.modelRequests[0]).includes('draft_order_from_visible_quote'), 'the model decides whether to call the available draft tool');
+  assert.equal(state.writes.some(write => write.table === 'order_intake_drafts'), false, 'translation is zero-write');
+
+  const refused = await runScenario({
+    state,
+    body: baseBody('先不要建单，只翻译第二个。', null, { recent_travel_context: visibleQuoteContext() }),
+    toolCalls: [],
+    finalAnswer: '好的，只翻译，不建单。',
+  });
+  assert.equal(refused.response.status, 200, JSON.stringify(refused.body));
+  assert.equal(toolNames(state.modelRequests[0]).includes('draft_order_from_visible_quote'), false, 'explicit no-draft decision removes the write capability');
+  assert.equal(state.writes.some(write => write.table === 'order_intake_drafts'), false);
+  assert.equal(refused.body.data.draft, null);
+
+  const explicit = await runScenario({
+    state,
+    body: baseBody('第二个也弄一份，可以吗？', null, { recent_travel_context: visibleQuoteContext() }),
+    toolCalls: [{ name: 'draft_order_from_visible_quote', arguments: { offer_id: 'offer-visible-2' } }],
+    finalAnswer: '已生成待确认草稿，请核对后手动保存。',
+  });
+  assert.equal(explicit.response.status, 200, JSON.stringify(explicit.body));
+  const draftWrites = state.writes.filter(write => write.table === 'order_intake_drafts' && write.operation === 'insert');
+  assert.equal(draftWrites.length, 1, 'the explicit request saves one pending draft, not a formal order');
+  assert.equal(explicit.body.data.draft.order.product, 'Twin Room');
+  assert.equal(explicit.body.data.draft.order.rooms, 1);
+  assert.equal(explicit.body.data.draft.order.guest_count, 2);
+  assert.equal(explicit.body.data.draft.notes.join(' ').includes('offer-visible-2'), true);
+  assert.equal(state.writes.some(write => write.table === 'orders'), false);
+}
+
+// Rework 03 P1: a previous points-only task keeps its scope and re-resolves
+// the new hotel's own code when the user switches to another same-chain hotel.
+{
+  const userId = 'user-r9-r03-points-new-hotel';
+  const state = round9State({ userId });
+  const trade = args => baseBody(args.text, null, args.extra || {});
+  const first = await runScenario({
+    state,
+    body: trade({ text: '这个任务只看我的兑换房，先查瑰丽' }),
+    toolCallRounds: [
+      [{ name: 'set_travel_scope', arguments: { service: 'hotel', mode: 'only', channels: ['directrate'] } }],
+      [{ name: 'compare_travel_hotels', arguments: {
+        hotel_name: '广州瑰丽酒店', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+        check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1, channels: ['all'],
+        directrate_chain: 'marriott', directrate_hotel_code: 'GZ001',
+      } }],
+    ],
+    finalAnswer: '已按兑换范围查询瑰丽。',
+  });
+  assert.equal(first.response.status, 200, JSON.stringify(first.body));
+  assert.deepEqual(travelResultRows(first).map(row => row.channel_id), ['directrate']);
+  const context = recentTravelContext(first);
+  assert.ok(context);
+  const trivagoBefore = trivagoMcp.calls.filter(call => call.name === 'trivago-accommodation-search').length;
+  const flyBefore = flybestMcp.calls.filter(call => call.name === 'sabre_hotel_rates_coded').length;
+  const detailBefore = directrateMcp.calls.length;
+  const second = await runScenario({
+    state,
+    body: trade({ text: '换同集团的广州正佳广场万豪，继续兑换', extra: { recent_travel_context: context } }),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: '广州正佳广场万豪酒店', hotel_name_en: 'Guangzhou Marriott Hotel Tianhe', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1, channels: ['all'],
+      directrate_chain: 'marriott', directrate_hotel_code: 'GZ001',
+    } }],
+    finalAnswer: '继续按兑换范围查询万豪。',
+  });
+  assert.equal(second.response.status, 200, JSON.stringify(second.body));
+  assert.deepEqual(travelResultRows(second).map(row => row.channel_id), ['directrate'], 'cash and perks channels stay excluded after the hotel switch');
+  assert.equal(second.body.tool_calls[0].arguments.directrate_hotel_code, undefined, 'the old hotel code is removed before resolution');
+  assert.equal(second.body.data.travel_results[0].query.directrate_hotel_code, 'GZ-MH', 'the new hotel gets its own resolved code');
+  assert.equal(trivagoMcp.calls.filter(call => call.name === 'trivago-accommodation-search').length, trivagoBefore);
+  assert.equal(flybestMcp.calls.filter(call => call.name === 'sabre_hotel_rates_coded').length, flyBefore);
+  assert.ok(directrateMcp.calls.slice(detailBefore).filter(call => call.name === 'award').every(call => call.args?.hotel_code === 'GZ-MH'));
+}
+
+// Rework 03 P1: a customer who only asks for invisible points gets the public
+// capability explanation and zero supplier calls; the model never sees an
+// internal channel id to substitute with cash or hidden channels. The internal
+// cash+points positive case is retained beside it.
+{
+  const userId = 'user-r9-r03-customer-points';
+  const state = round9State({ userId, customer: true });
+  const before = supplierToolCalls();
+  const result = await runScenario({
+    state,
+    body: baseBody('只看积分兑换的瑰丽房价', null),
+    toolCalls: [],
+    finalAnswer: {
+      answer: '当前对客视图无法提供积分兑换报价。可以改查已列出的公开现金价，需要我查吗？',
+      needs_clarification: true,
+    },
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.equal(supplierToolCalls(), before, 'the unavailable product request makes zero provider calls');
+  assert.deepEqual(result.body.data.travel_results, []);
+  assert.equal(result.body.data.needs_clarification, true);
+  assert.match(result.body.data.answer, /无法提供积分兑换报价/);
+  const requestData = parseLastUser(state.modelRequests[0]);
+  const capabilities = JSON.stringify(requestData.travel_capabilities);
+  assert.ok(capabilities.includes('高端权益价') || capabilities.includes('海外公开价'), 'the customer model receives public channel names');
+  for (const internal of ['directrate', 'flybest', 'trivago', 'mytour', 'rollinggo']) {
+    assert.equal(capabilities.includes(internal), false, `customer capabilities must not leak ${internal}`);
+    assert.equal(JSON.stringify(result.body).includes(internal), false, `customer response must not leak ${internal}`);
+  }
+  assert.ok(toolNames(state.modelRequests[0]).includes('compare_travel_hotels'), 'cash is available but the model chose not to call it');
+
+  const internal = round9State({ userId: 'user-r9-r03-internal-points-cash' });
+  const internalResult = await runScenario({
+    state: internal,
+    body: baseBody('同时查喜来登现金和积分', null),
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: '广州粤海喜来登酒店', hotel_name_en: 'Sheraton Guangzhou Hotel', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1, channels: ['all'],
+    } }],
+    finalAnswer: '已同时查询现金和积分渠道。',
+  });
+  assert.equal(internalResult.response.status, 200, JSON.stringify(internalResult.body));
+  const rowIds = travelResultRows(internalResult).map(row => row.channel_id);
+  assert.ok(rowIds.includes('directrate') && rowIds.some(id => ['trivago', 'flybest'].includes(id)), 'internal cash and points queries still work together');
+  const internalCapabilities = parseLastUser(internal.modelRequests[0]).travel_capabilities;
+  const flybestCapability = internalCapabilities.channels.find(channel => channel.channel_id === 'flybest');
+  assert.equal(flybestCapability?.name, '权益价渠道二');
+  assert.equal(flybestCapability?.customer_name, '高端权益价');
+  assert.ok(flybestCapability?.services.includes('hotel'));
+  assert.ok(flybestCapability?.products.includes('权益价'));
+}
+
+// Rework 03 P1: RollingGo actually searches with the model's English alias and
+// keeps same-name candidates in different cities separate. A second search is
+// made only when the first alias misses.
+{
+  const userId = 'user-r9-r03-rollinggo-alias';
+  const state = round9State({ userId });
+  state.travelChannelSettings = channelPreferenceRows(
+    ['rollinggo', 'trivago', 'flybest', 'mytour', 'directrate'],
+    ['rollinggo'],
+  );
+  state.mcpCalls = [];
+  const hotels = [
+    { hotelId: 'gz-1', name: '瑰丽酒店', nameEn: 'Rosewood Guangzhou', city: 'Guangzhou', cityName: 'Guangzhou', address: '广州珠江新城', areaCode: 'CN', starRating: 5 },
+    { hotelId: 'sh-1', name: '瑰丽酒店', nameEn: 'Rosewood Shanghai', city: 'Shanghai', cityName: 'Shanghai', address: '上海外滩', areaCode: 'CN', starRating: 5 },
+  ];
+  const before = state.mcpCalls.length;
+  const result = await runScenario({
+    state,
+    body: baseBody('查瑰丽广州那家的价格', null),
+    rollinggoSearch: () => hotels,
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: '瑰丽酒店', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1, channels: ['rollinggo'],
+    } }],
+    finalAnswer: '已查询瑰丽广州那家。',
+  });
+  assert.equal(result.response.status, 200, JSON.stringify(result.body));
+  assert.equal(travelResultRows(result)[0].status, 'ok');
+  const searchCalls = state.mcpCalls.slice(before).filter(call => call.params?.name === 'searchHotels');
+  assert.equal(searchCalls.length, 1, 'a supplied English alias is used on the first request, not repeated with the Chinese name');
+  assert.equal(searchCalls[0].params.arguments.place, 'Rosewood Guangzhou');
+  const detail = state.mcpCalls.slice(before).reverse().find(call => call.params?.name === 'getHotelDetail');
+  const detailArgs = detail?.params?.arguments || {};
+  assert.equal(detailArgs.hotelId ?? detailArgs.name, 'gz-1');
+
+  const retryState = round9State({ userId: 'user-r9-r03-rollinggo-alias-retry' });
+  retryState.travelChannelSettings = channelPreferenceRows(
+    ['rollinggo', 'trivago', 'flybest', 'mytour', 'directrate'],
+    ['rollinggo'],
+  );
+  retryState.mcpCalls = [];
+  const retryBefore = retryState.mcpCalls.length;
+  const retry = await runScenario({
+    state: retryState,
+    body: baseBody('查瑰丽价格', null),
+    rollinggoSearch: place => place === '瑰丽酒店' ? [hotels[0]] : [],
+    toolCalls: [{ name: 'compare_travel_hotels', arguments: {
+      hotel_name: '瑰丽酒店', hotel_name_en: 'Rosewood Guangzhou', city: 'Guangzhou', country: 'CN',
+      check_in: '2027-03-15', check_out: '2027-03-16', adults: 2, rooms: 1, channels: ['rollinggo'],
+    } }],
+    finalAnswer: '已改用中文名重查并找到酒店。',
+  });
+  assert.equal(retry.response.status, 200, JSON.stringify(retry.body));
+  assert.equal(travelResultRows(retry)[0].status, 'ok');
+  const retrySearch = retryState.mcpCalls.slice(retryBefore).filter(call => call.params?.name === 'searchHotels');
+  assert.deepEqual(retrySearch.map(call => call.params.arguments.place), ['Rosewood Guangzhou', '瑰丽酒店'], 'the alternate name is tried only after a miss');
 }
 
 assert.equal(cases.length, 6);

@@ -58,12 +58,19 @@ const customerPromptFor = (input) => buildChatPrompt('2026-12-16', routeChatRequ
   assert.match(prompt, /不要因为你自己临时先查某个渠道/, 'scope declarations must not turn exploratory choices into user prohibitions');
   assert.match(prompt, /travel_refs/, 'travel prompts require fact citations');
   assert.match(prompt, /fact_ref/, 'travel prompts explain the stable fact reference');
+  assert.match(prompt, /travel_capabilities/, 'travel prompts point the model at server-provided available channels and products');
+  assert.match(prompt, /不要为了确认渠道名称调用 search_knowledge/, 'channel names must come from the capability summary instead of knowledge lookups');
+  assert.match(prompt, /"clarification"/, 'travel prompts define the structured clarification field');
+  assert.match(prompt, /"recommendations"/, 'travel prompts define structured recommendations with validated reasons');
+  assert.match(prompt, /"unresolved"/, 'travel prompts require missing conditions and failed sources to stay visible');
+  assert.match(prompt, /answer 只保留判断、偏好、追问和下一步/, 'the model keeps judgement while the server fills verified quote facts');
 }
 
 {
   const prompt = promptFor({ text: '本月利润是多少？', travelEnabled: false });
   assert.doesNotMatch(prompt, /set_travel_scope/, 'travel-disabled prompts do not mention the scope control tool');
   assert.doesNotMatch(prompt, /travel_refs/, 'travel-disabled prompts do not require travel citations');
+  assert.doesNotMatch(prompt, /"clarification"/, 'travel-disabled prompts do not offer the travel response protocol');
 }
 
 {

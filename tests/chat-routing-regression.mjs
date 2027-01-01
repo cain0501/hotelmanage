@@ -477,6 +477,39 @@ GMV / 售价：24300
   assertNoTools(costEdit, ['draft_accounting'], 'a short field change must not create another order');
 }
 
+{
+  const withVisibleQuote = route({
+    text: '第二个也弄一份，可以吗？',
+    travelEnabled: true,
+    hasVisibleTravelQuote: true,
+  });
+  assert.ok(withVisibleQuote.toolNames.includes('draft_order_from_visible_quote'), 'visible quote context exposes the prefill capability without a verb list');
+  const withoutVisibleQuote = route({
+    text: '第二个也弄一份，可以吗？',
+    travelEnabled: true,
+  });
+  assert.equal(withoutVisibleQuote.toolNames.includes('draft_order_from_visible_quote'), false, 'no visible quote means no quote prefill capability');
+  const translation = route({
+    text: '把第二个翻译成英文，只要翻译。',
+    travelEnabled: true,
+    hasVisibleTravelQuote: true,
+  });
+  assert.ok(translation.toolNames.includes('draft_order_from_visible_quote'), 'translation may see the capability but the model must choose zero writes');
+  const refusal = route({
+    text: '只翻译第二个，不要生成草稿。',
+    travelEnabled: true,
+    hasVisibleTravelQuote: true,
+  });
+  assert.equal(refusal.writeBlocked, true);
+  assert.equal(refusal.toolNames.includes('draft_order_from_visible_quote'), false, 'explicit no-draft refusal removes the prefill tool');
+  const travelDisabled = route({
+    text: '第二个也弄一份，可以吗？',
+    travelEnabled: false,
+    hasVisibleTravelQuote: true,
+  });
+  assert.equal(travelDisabled.toolNames.includes('draft_order_from_visible_quote'), false, 'travel-disabled sessions never expose the quote prefill tool');
+}
+
 assert.match(functionSource, /from '\.\/chat-routing\.ts'/, 'the AI function must use the routing module');
 assert.match(functionSource, /routeChatRequest\(\{/, 'the chat request must compute a route');
 assert.match(functionSource, /chatPrompt\(today, route, customerTravelView\)/, 'the chat prompt must receive the route and pricing view');
@@ -494,6 +527,10 @@ assert.match(functionSource, /if \(!routeToolNames\.has\(toolName\)\)/, 'the ser
 assert.match(functionSource, /executeChatTool\(toolName, normalizedArgs, userClient, today, route\.includeMaterials/, 'material blanking must follow the effective routed material context');
 assert.match(functionSource, /toolFailureCounts/, 'tool failures must be tracked');
 assert.match(functionSource, /priorFailures >= 2/, 'the same failing tool call must stop after one retry');
+assert.match(functionSource, /const MAX_TOOL_ROUNDS = 5/, 'five tool rounds plus one reserved no-tool finalization keep the total call budget bounded');
+assert.match(functionSource, /const finalizeChatResponse = async/, 'normal and partial responses must share one finalization path');
+assert.match(functionSource, /renderTravelFactResponse\(factBook/, 'travel finalization must use the structured fact response');
+assert.match(functionSource, /hasVisibleTravelQuote: travelContextHasVisibleQuote\(routeRecentTravelContext\)/, 'the route must derive draft capability from the current visible quote');
 assert.match(functionSource, /chat_route: \{ intents: route\.intents, tools: route\.toolNames \}/, 'the response must expose the selected route for evaluation');
 assert.match(functionSource, /materialNames: effectiveMaterials\.map/, 'saved draft material-source metadata must follow the routed material context');
 assert.match(appSource, /chat_route:data\.chat_route\|\|null/, 'assistant message metadata must persist the selected route for evaluation');
