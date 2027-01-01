@@ -2238,7 +2238,8 @@ const visibleQuoteContext = () => {
   assert.match(answer, /全程 CNY 2000/, JSON.stringify(answer));
   assert.match(answer, /每晚 CNY 1500/, JSON.stringify(answer));
   assert.match(answer, /全程 CNY 3000/, JSON.stringify(answer));
-  assert.doesNotMatch(answer, /USD|每晚 CNY 2000|全程 CNY 1000|含早可退/, 'currency, nightly and total must come from the matching offer');
+  assert.match(answer, /权益：每日早餐、USD 100 酒店消费额度/, 'a verified USD consumer credit is a benefit, not the room currency');
+  assert.doesNotMatch(answer, /每晚 USD|USD 2000|每晚 CNY 2000|全程 CNY 1000|含早可退/, 'currency, nightly and total must come from the matching offer');
 }
 
 // Rework 02 P0-1: two plans of the same channel must keep their own meal,

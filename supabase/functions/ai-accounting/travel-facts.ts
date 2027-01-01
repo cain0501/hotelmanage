@@ -8,6 +8,8 @@
  * refresh/re-query, and renders the final answer itself.
  */
 
+import { isCustomerTravelTextUnsafe } from './travel-pricing.ts';
+
 type Rec = Record<string, unknown>;
 
 export type TravelFactAudience = 'internal' | 'customer';
@@ -93,6 +95,39 @@ export type TravelFactSource = {
   batchId: string;
   reference: Rec;
   contextOnly?: boolean;
+};
+
+export type TravelFactRecommendation = {
+  fact_ref: string;
+  label: string;
+  channel_label: string;
+  reason_code: string;
+  reason: string;
+  verified: boolean;
+};
+
+export type TravelFactClarification = {
+  field: string;
+  field_label: string;
+  candidate_refs: string[];
+};
+
+export type TravelFactAnswerResult = {
+  answer: string;
+  needs_clarification: boolean;
+  clarification: TravelFactClarification | null;
+  recommendations: TravelFactRecommendation[];
+  unresolved: string[];
+};
+
+export type RenderTravelFactOptions = {
+  modelAnswer?: unknown;
+  needsClarification?: unknown;
+  clarification?: unknown;
+  recommendations?: unknown;
+  travelRefs?: unknown;
+  unresolved?: unknown;
+  invalidRefs?: Array<{ ref: string; reason: string }>;
 };
 
 const isRec = (value: unknown): value is Rec =>
@@ -677,13 +712,22 @@ function priceText(item: TravelFactItem, audience: TravelFactAudience): string {
           const rooms = asNumber(item.scope.rooms) ?? 1;
           return perNight !== undefined && nights !== undefined ? Math.round(perNight * nights * rooms * 100) / 100 : undefined;
         })();
-    if (perNight !== undefined) parts.push(`每晚 ${money(perNight, currency)}`);
+    if (perNight !== undefined) parts.push(`每间每晚 ${money(perNight, currency)}`);
     if (total !== undefined) parts.push(`全程 ${money(total, currency)}`);
     return parts.join('；') || '价格未返回';
   }
-  const perNight = asNumber(record.price_per_night) ?? asNumber(record.price_per_room_per_night);
-  const total = asNumber(record.total_price) ?? asNumber(record.price_all_rooms_per_night);
-  if (perNight !== undefined) parts.push(`每晚 ${money(perNight, currency)}`);
+  // ComparisonOffer.price_per_night is the per-room nightly amount. Keep the
+  // all-rooms nightly total and the full-stay total as separate trusted
+  // fields; never multiply a per-room figure or treat a nightly total as a
+  // multi-night total.
+  const perRoomNight = asNumber(record.price_per_room_per_night) ?? asNumber(record.price_per_night);
+  const allRoomsNight = asNumber(record.price_all_rooms_per_night);
+  const total = asNumber(record.total_price);
+  const rooms = asNumber(item.scope.rooms) ?? 1;
+  if (perRoomNight !== undefined) parts.push(`每间每晚 ${money(perRoomNight, currency)}`);
+  if (allRoomsNight !== undefined && (rooms > 1 || perRoomNight === undefined)) {
+    parts.push(`每晚合计 ${money(allRoomsNight, currency)}`);
+  }
   if (total !== undefined) parts.push(`全程 ${money(total, currency)}`);
   if (!parts.length) parts.push('价格未返回');
   return parts.join('；');
@@ -720,6 +764,30 @@ function taxText(record: Rec): string {
   if (included === true) return '含税';
   if (included === false) return '未含税';
   return '税费口径未标明';
+}
+
+function deadlineText(record: Rec): string {
+  const raw = asText(record.cancel_deadline);
+  if (!raw) return '';
+  // Keep the provider's instant and offset. Only make a trailing UTC marker
+  // readable; never silently convert it to the browser or server timezone.
+  return raw.endsWith('Z') ? `${raw.slice(0, -1)} UTC` : raw;
+}
+
+function perksText(record: Rec): string {
+  const perks = Array.isArray(record.perks)
+    ? record.perks.map(asText).filter(Boolean)
+    : [];
+  return perks.length ? `权益：${perks.slice(0, 8).join('、')}` : '';
+}
+
+function inventoryText(record: Rec): string {
+  const remaining = asNumber(record.inventory_remaining);
+  if (asText(record.inventory_status) === 'known' && remaining !== undefined) {
+    return `库存 ${formatNumber(remaining)} 间`;
+  }
+  if (record.is_on_request === true) return '需向酒店确认';
+  return '';
 }
 
 function commissionText(record: Rec, audience: TravelFactAudience): string {
@@ -793,6 +861,14 @@ function offerLine(item: TravelFactItem, audience: TravelFactAudience): string {
     taxText(record),
     priceText(item, audience),
   ].filter(Boolean);
+  const deadline = deadlineText(record);
+  if (deadline && (asBool(record.refundable) !== false || asText(record.cancellation_class) === 'free_cancel' || asText(record.cancellation_class) === 'conditional')) {
+    parts.push(`取消截止 ${deadline}`);
+  }
+  const perks = perksText(record);
+  if (perks) parts.push(perks);
+  const inventory = inventoryText(record);
+  if (inventory) parts.push(inventory);
   const commission = commissionText(record, audience);
   if (commission) parts.push(commission);
   return parts.join('；');
@@ -820,56 +896,338 @@ function scopeHeading(scope: TravelFactScope): string {
   const datePart = scope.check_in && scope.check_out
     ? `${scope.check_in} 至 ${scope.check_out}`
     : scope.check_in || '';
+  const rooms = scope.rooms;
+  const adultsPerRoom = scope.adults;
+  const adults = rooms !== undefined && adultsPerRoom !== undefined
+    ? `${rooms} 间，每间 ${adultsPerRoom} 成人，共 ${rooms * adultsPerRoom} 成人`
+    : adultsPerRoom !== undefined ? `${adultsPerRoom} 成人` : '';
   const occupancy = [
     scope.nights !== undefined ? `${scope.nights} 晚` : '',
-    scope.rooms !== undefined ? `${scope.rooms} 间` : '',
-    scope.adults !== undefined ? `${scope.adults} 成人` : '',
+    adults,
     scope.children ? `${scope.children} 儿童` : '',
   ].filter(Boolean);
   const facts = [datePart, ...occupancy].filter(Boolean);
   return `${hotel}${facts.length ? `（${facts.join('，')}）` : ''}`;
 }
 
-function defaultSelection(book: TravelFactBook, limit = 8): TravelFactItem[] {
+function itemName(item: TravelFactItem): string {
+  const record = item.item;
+  if (item.item_type === 'hotel_candidate') {
+    return asText(record.name) || asText(record.hotel_name) || '酒店名称未返回';
+  }
+  if (item.item_type === 'flight_itinerary') {
+    const numbers = Array.isArray(record.flight_numbers) ? record.flight_numbers.map(asText).filter(Boolean) : [];
+    return [asText(record.airline), numbers.join(' / ')].filter(Boolean).join(' ') || '航班方案';
+  }
+  if (item.item_type === 'activity_experience') return asText(record.title) || '活动';
+  return asText(record.room_name) || asText(record.name) || asText(record.rate_plan_name) || '当前方案';
+}
+
+function itemLabel(item: TravelFactItem): string {
+  const channel = item.channel_label || '渠道';
+  return item.channel_label ? `${itemName(item)}（${channel}）` : itemName(item);
+}
+
+function candidateDetail(item: TravelFactItem): string {
+  const record = item.item;
+  const location = asText(record.city) || asText(record.address);
+  return location ? `${itemName(item)}（${location}）` : itemName(item);
+}
+
+const CLARIFICATION_FIELD_LABELS: Record<string, string> = {
+  city: '城市',
+  hotel: '酒店',
+  hotel_name: '酒店',
+  dates: '入住和离店日期',
+  check_in: '入住日期',
+  check_out: '离店日期',
+  occupancy: '入住人数',
+  adults: '入住人数',
+  guests: '入住人数',
+  rooms: '房间数',
+  room_type: '房型',
+  room: '房型',
+  budget: '预算',
+  flight: '航班',
+  origin: '出发地',
+  destination: '目的地',
+  cabin: '舱位',
+};
+
+function clarificationFieldLabel(field: string): string {
+  const key = field.trim().toLowerCase();
+  if (CLARIFICATION_FIELD_LABELS[key]) return CLARIFICATION_FIELD_LABELS[key];
+  return /[\u3400-\u9fff]/.test(field) ? field.slice(0, 24) : '必要信息';
+}
+
+function normalizeClarification(
+  raw: unknown,
+  book: TravelFactBook,
+  invalidRefs?: Array<{ ref: string; reason: string }>,
+): TravelFactClarification | null {
+  if (!isRec(raw)) return null;
+  const field = asText(raw.field).slice(0, 40);
+  const refs: string[] = [];
+  for (const ref of extractTravelFactRefs(raw.candidate_refs ?? raw.candidates)) {
+    const item = book.byRef.get(ref);
+    if (!item || item.item_type !== 'hotel_candidate') {
+      invalidRefs?.push({ ref, reason: 'clarification_candidate_not_current' });
+      continue;
+    }
+    if (!refs.includes(ref) && refs.length < 6) refs.push(ref);
+  }
+  if (!field && !refs.length) return null;
+  return {
+    field,
+    field_label: field ? clarificationFieldLabel(field) : '候选酒店',
+    candidate_refs: refs,
+  };
+}
+
+function cancellationRank(record: Rec): number {
+  const cls = asText(record.cancellation_class) || asText(record.cancellationClass);
+  if (cls === 'free_cancel' || cls === 'refundable') return 3;
+  if (cls === 'conditional') return 2;
+  if (cls === 'non_refundable') return 0;
+  if (record.refundable === true) return 3;
+  if (record.refundable === false) return 0;
+  if (cls === 'unknown') return 1;
+  return 1;
+}
+
+function breakfastReason(record: Rec): string {
+  const count = asNumber(record.breakfast_count) ?? asNumber(record.breakfastCount);
+  if (count === 2) return '含双早';
+  if (count === 1) return '含单早';
+  if (count !== undefined && count > 0) return `含 ${formatNumber(count)} 份早餐`;
+  const meal = asText(record.meal_plan) || asText(record.mealPlan);
+  return /(早餐|双早|单早|breakfast)/i.test(meal) ? '含早餐' : '';
+}
+
+function perksFor(record: Rec): string[] {
+  return Array.isArray(record.perks) ? record.perks.map(asText).filter(Boolean) : [];
+}
+
+function recommendationPreference(raw: string): string {
+  const text = raw.replace(/\s+/g, ' ').slice(0, 80);
+  if (!text || /\d|[¥￥$€£]/.test(text) || travelAnswerLooksFactual(text, { hasPointsContext: true })) return '';
+  return text;
+}
+
+function verifiedRecommendationReason(item: TravelFactItem, code: string, raw: Rec, book: TravelFactBook): string {
+  const record = item.item;
+  if (code === 'more_flexible_cancellation') {
+    if (!['hotel_offer', 'hotel_rate'].includes(item.item_type)) return '';
+    const own = cancellationRank(record);
+    if (own < 2) return '';
+    const peers = book.items.filter(candidate =>
+      candidate.scope_id === item.scope_id
+      && candidate.item_type === item.item_type
+      && candidate.item_type !== 'hotel_candidate');
+    const ranks = peers.map(candidate => cancellationRank(candidate.item));
+    const highest = Math.max(own, ...ranks);
+    if (own < highest || !ranks.some(rank => rank < own)) return '';
+    const deadline = deadlineText(record);
+    return `退改条件相对更宽松${deadline ? `（取消截止 ${deadline}）` : ''}`;
+  }
+  if (code === 'breakfast_included') {
+    return breakfastReason(record);
+  }
+  if (code === 'perks_included') {
+    const perks = perksFor(record);
+    if (!perks.length) return '';
+    const requested = asText(raw.perk) || asText(raw.reason);
+    if (requested) {
+      const match = perks.find(perk => perk.toLowerCase().includes(requested.toLowerCase())
+        || requested.toLowerCase().includes(perk.toLowerCase()));
+      if (!match) return '';
+      return `包含权益「${match}」`;
+    }
+    return `包含权益：${perks.slice(0, 4).join('、')}`;
+  }
+  if (code === 'user_preference') {
+    const preference = recommendationPreference(asText(raw.reason));
+    return preference ? `结合你提到的「${preference}」` : '更符合你的偏好';
+  }
+  return '';
+}
+
+function normalizeRecommendations(
+  raw: unknown,
+  book: TravelFactBook,
+  invalidRefs?: Array<{ ref: string; reason: string }>,
+): TravelFactRecommendation[] {
+  if (!Array.isArray(raw)) return [];
+  const output: TravelFactRecommendation[] = [];
+  for (const entry of raw.slice(0, 4)) {
+    const record: Rec = isRec(entry) ? entry : { fact_ref: entry };
+    const ref = asText(record.fact_ref ?? record.ref);
+    if (!ref) continue;
+    const item = book.byRef.get(ref);
+    if (!item || item.item_type === 'hotel_candidate') {
+      invalidRefs?.push({ ref, reason: 'recommendation_not_quote' });
+      continue;
+    }
+    const code = asText(record.reason_code ?? record.code);
+    const reason = verifiedRecommendationReason(item, code, record, book);
+    output.push({
+      fact_ref: ref,
+      label: itemLabel(item),
+      channel_label: item.channel_label || '',
+      reason_code: reason ? code : '',
+      reason,
+      verified: Boolean(reason),
+    });
+  }
+  return output;
+}
+
+function defaultSelection(book: TravelFactBook, limit: number, candidate: boolean): TravelFactItem[] {
   const picks: TravelFactItem[] = [];
   const seen = new Set<string>();
-  const add = (item: TravelFactItem): void => {
-    if (picks.length >= limit || seen.has(item.fact_ref)) return;
+  for (const row of book.rows) {
+    const item = row.items.find(entry => (entry.item_type === 'hotel_candidate') === candidate);
+    if (!item || seen.has(item.fact_ref)) continue;
     seen.add(item.fact_ref);
     picks.push(item);
-  };
-  // One representative (first) offer from every channel row first.
-  for (const row of book.rows) {
-    if (row.items[0]) add(row.items[0]);
     if (picks.length >= limit) return picks;
-  }
-  // Then additional plans from the same channel rows.
-  for (const row of book.rows) {
-    for (const item of row.items.slice(1)) {
-      add(item);
-      if (picks.length >= limit) return picks;
-    }
   }
   return picks;
 }
 
+function rowStatusLabel(row: TravelFactRow): string {
+  if (row.status === 'ok' && !row.items.length) return '未返回可售方案';
+  switch (row.status) {
+    case 'not_found': return '未匹配到目标酒店';
+    case 'needs_input': return '需要补充条件';
+    case 'unavailable': return '暂不可用';
+    case 'disabled': return '已停用';
+    case 'not_applicable': return '不适用';
+    case 'error': return '查询未成功';
+    case 'ok': return '已返回';
+    default: return '未成功';
+  }
+}
+
+function rowStatusMessage(row: TravelFactRow, audience: TravelFactAudience): string {
+  const text = asText(row.message).replace(/\s+/g, ' ').slice(0, 180);
+  if (!text) return '';
+  if (audience === 'customer' && isCustomerTravelTextUnsafe(text)) return '';
+  return text;
+}
+
+function failedRows(book: TravelFactBook): TravelFactRow[] {
+  return book.rows.filter(row => row.status !== 'ok' || !row.items.length);
+}
+
+function rowStatusLine(row: TravelFactRow, audience: TravelFactAudience): string {
+  const label = row.channel_label || (bookChannelFallback(audience));
+  const message = rowStatusMessage(row, audience);
+  const retryable = ['error', 'unavailable', 'needs_input'].includes(row.status);
+  return `${label}：${rowStatusLabel(row)}${message ? `（${message}）` : ''}${retryable ? '；可单独重试该渠道' : ''}`;
+}
+
+function bookChannelFallback(audience: TravelFactAudience): string {
+  return audience === 'customer' ? '渠道' : '未命名渠道';
+}
+
+function narrativeNames(book: TravelFactBook): string[] {
+  const names = new Set<string>();
+  const add = (value: unknown): void => {
+    const text = asText(value).normalize('NFKC').toLowerCase();
+    if (text.length >= 2) names.add(text);
+  };
+  for (const item of book.items) {
+    add(itemName(item));
+    add(item.item.room_name);
+    add(item.item.rate_plan_name);
+    add(item.item.name);
+    add(item.item.hotel_name);
+    add(item.item.hotel_name_en);
+    add(item.channel_label);
+  }
+  for (const batch of book.batches) {
+    add(batch.scope.hotel_name);
+    add(batch.scope.hotel_name_en);
+    add(batch.scope.destination);
+    add(batch.scope.origin);
+  }
+  return Array.from(names);
+}
+
+function containsUnverifiedTravelClaim(text: string, names: string[]): boolean {
+  if (!text.trim()) return false;
+  if (/\d/.test(text)) return true;
+  if (/\b(?:B|C)\d+(?:\.R\d+)?/.test(text)) return true;
+  const lower = text.normalize('NFKC').toLowerCase();
+  if (names.some(name => lower.includes(name))) return true;
+  return travelAnswerLooksFactual(text, { hasPointsContext: true });
+}
+
 /**
- * Render a deterministic final answer from the fact book. Model prose is not
- * copied here; only the offered fact references are used to choose which
- * trusted entries to discuss.
+ * Keep the model's non-factual judgement (priority, preference, next step)
+ * while removing only sentences that make concrete travel claims. The
+ * server-rendered facts below then supply the verified numbers and reasons.
  */
-export function renderTravelFactAnswer(
+export function sanitizeTravelNarrative(value: unknown, book: TravelFactBook): string {
+  const raw = String(value ?? '').replace(/\r\n/g, '\n').trim();
+  if (!raw) return '';
+  const names = narrativeNames(book);
+  const pieces = raw.match(/[^。！？!?；;\n]+[。！？!?；;\n]*|[。！？!?；;\n]+/g) || [raw];
+  const kept: string[] = [];
+  for (const piece of pieces) {
+    const text = piece.trim();
+    if (!text) continue;
+    if (/^[。！？!?；;\n]+$/.test(text)) {
+      if (kept.length && kept[kept.length - 1] !== '\n') kept.push(text[0] === '\n' ? '\n' : text[0]);
+      continue;
+    }
+    if (containsUnverifiedTravelClaim(text, names)) continue;
+    kept.push(text);
+  }
+  return kept.join('')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^[\s。！？!?；;]+|[\s；;，,]+$/g, '')
+    .slice(0, 1200)
+    .trim();
+}
+
+function normalizeUnresolved(value: unknown, audience: TravelFactAudience): string[] {
+  if (!Array.isArray(value)) return [];
+  const output: string[] = [];
+  for (const raw of value.slice(0, 6)) {
+    const text = asText(raw).replace(/\s+/g, ' ').slice(0, 120);
+    if (!text) continue;
+    // An unresolved item is a missing-condition note, never an alternate
+    // channel for an unverified price/benefit assertion.
+    if (/\d|[¥￥$€£]|(?:USD|CNY|RMB|EUR|JPY|HKD|SGD|GBP)/i.test(text)) continue;
+    if (audience === 'customer' && isCustomerTravelTextUnsafe(text)) continue;
+    if (!output.includes(text)) output.push(text);
+  }
+  return output;
+}
+
+/**
+ * Build the final travel answer without replacing the model's whole message.
+ * The model may keep a preference/recommendation/next-step judgement; concrete
+ * quote facts, recommendations, clarifications, failed sources and missing
+ * conditions are rendered from the current validated fact book.
+ */
+export function renderTravelFactResponse(
   book: TravelFactBook,
-  requestedRefs: unknown,
-  options: { invalidRefs?: Array<{ ref: string; reason: string }> } = {},
-): string {
-  const refs = extractTravelFactRefs(requestedRefs);
+  options: RenderTravelFactOptions = {},
+): TravelFactAnswerResult {
+  const invalidRefs = options.invalidRefs;
+  const requestedRefs = extractTravelFactRefs(options.travelRefs);
+  const recommendations = normalizeRecommendations(options.recommendations, book, invalidRefs);
+  const clarification = normalizeClarification(options.clarification, book, invalidRefs);
   const selected: TravelFactItem[] = [];
   const seen = new Set<string>();
-  for (const ref of refs) {
+  for (const ref of requestedRefs) {
     const item = book.byRef.get(ref);
     if (!item) {
-      options.invalidRefs?.push({ ref, reason: 'not_current' });
+      invalidRefs?.push({ ref, reason: 'not_current' });
       continue;
     }
     if (seen.has(ref)) continue;
@@ -877,41 +1235,143 @@ export function renderTravelFactAnswer(
     selected.push(item);
     if (selected.length >= 12) break;
   }
-  const entries = selected.length ? selected : defaultSelection(book);
+  for (const recommendation of recommendations) {
+    const ref = recommendation.fact_ref;
+    const item = book.byRef.get(ref);
+    if (!item) {
+      invalidRefs?.push({ ref, reason: 'recommendation_not_current' });
+      continue;
+    }
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    selected.push(item);
+    if (selected.length >= 12) break;
+  }
+  for (const ref of clarification?.candidate_refs || []) {
+    const item = book.byRef.get(ref);
+    if (item && !selected.includes(item) && !seen.has(ref)) {
+      seen.add(ref);
+      selected.push(item);
+    }
+  }
+
+  const quoteItems = book.items.filter(item => item.item_type !== 'hotel_candidate');
+  const candidateItems = book.items.filter(item => item.item_type === 'hotel_candidate');
+  const selectedQuotes = selected.filter(item => item.item_type !== 'hotel_candidate');
+  const selectedCandidates = selected.filter(item => item.item_type === 'hotel_candidate');
+  const quoteEntries = selectedQuotes.length
+    ? selectedQuotes
+    : (quoteItems.length ? defaultSelection(book, 4, false) : []);
+  const candidateEntries = [...selectedCandidates];
+  for (const ref of clarification?.candidate_refs || []) {
+    const item = book.byRef.get(ref);
+    if (item && !candidateEntries.some(entry => entry.fact_ref === item.fact_ref)) candidateEntries.push(item);
+  }
+  if (!candidateEntries.length && !quoteEntries.length && !clarification) {
+    for (const item of defaultSelection(book, 4, true)) candidateEntries.push(item);
+  }
+
   const audience = book.audience;
-  if (!entries.length) {
-    const statusLines = book.rows.slice(0, 4).map(row => {
-      const message = row.message ? `（${row.message.slice(0, 180)}）` : '';
-      return `${row.channel_label || '渠道'}：${row.status}${message}`;
-    });
-    if (statusLines.length) return `${book.context_only ? '上一轮可见报价没有可展示的有效方案（未重新查询）。' : '当前没有返回可展示的有效报价。'}\n${statusLines.join('\n')}`;
-    return '当前没有可用的可信旅行报价，请以页面报价表为准或重新查询。';
+  const failures = failedRows(book);
+  const modelUnresolved = normalizeUnresolved(options.unresolved, audience);
+  const unresolved: string[] = [...modelUnresolved];
+  for (const row of failures) {
+    const label = row.channel_label || bookChannelFallback(audience);
+    const note = `${label}：${rowStatusLabel(row)}`;
+    if (!unresolved.includes(note)) unresolved.push(note);
   }
-  const groups = new Map<string, TravelFactItem[]>();
-  for (const item of entries) {
-    const list = groups.get(item.scope_id) || [];
-    list.push(item);
-    groups.set(item.scope_id, list);
-  }
+
+  const safeLead = sanitizeTravelNarrative(options.modelAnswer, book);
   const lines: string[] = [];
-  if (book.context_only) lines.push('以下沿用浏览器上一轮可见上下文（未经服务端重新核实、未重新查询）；如需最新价请重新查询。');
-  for (const group of groups.values()) {
-    lines.push(scopeHeading(group[0].scope));
-    for (const item of group) lines.push(`- ${offerLine(item, audience)}`);
+  if (safeLead) lines.push(safeLead);
+  const hasQuoteEntries = quoteEntries.length > 0;
+  const contextNote = '以下沿用浏览器上一轮可见上下文（未经服务端重新核实、未重新查询）；如需最新价请重新查询。';
+  if (book.context_only && hasQuoteEntries && !/(?:未经服务端重新核实|未重新核实|未重新查询)/.test(safeLead)) {
+    lines.push(contextNote);
   }
-  const hasMore = !selected.length && book.items.length > entries.length;
-  if (hasMore) lines.push(`另有 ${book.items.length - entries.length} 个方案，请查看下方报价表。`);
-  lines.push(audience === 'internal'
-    ? '以上为内部只读参考价，未锁价；缺失的税费、餐食、退改、积分或佣金信息保持待核。'
-    : '以上为对客只读参考价，未锁价，最终以确认为准。');
-  if (book.context_only) lines.push('以上是上一轮上下文，不是重新查询结果，也不代表服务端已重新核实；请以报价表或重新查询结果为准。');
-  return lines.join('\n');
+  if (!hasQuoteEntries && failures.length && !clarification) {
+    lines.push(book.context_only ? '上一轮可见报价没有可展示的有效方案。' : '本次没有取得可用报价。');
+  }
+  if (clarification) {
+    lines.push(`需要确认${clarification.field_label}后再继续。`);
+  } else if (options.needsClarification === true && !safeLead) {
+    lines.push('需要确认一些必要信息后再继续查询。');
+  }
+  const recommendationGroups = new Map<string, { label: string; reasons: string[] }>();
+  for (const recommendation of recommendations) {
+    const group = recommendationGroups.get(recommendation.fact_ref) || { label: recommendation.label, reasons: [] };
+    if (recommendation.reason && !group.reasons.includes(recommendation.reason)) group.reasons.push(recommendation.reason);
+    recommendationGroups.set(recommendation.fact_ref, group);
+  }
+  for (const group of recommendationGroups.values()) {
+    lines.push(`- 更推荐 ${group.label}${group.reasons.length ? `：${group.reasons.join('；')}` : ''}。`);
+  }
+  if (hasQuoteEntries) {
+    const groups = new Map<string, TravelFactItem[]>();
+    for (const item of quoteEntries) {
+      const list = groups.get(item.scope_id) || [];
+      list.push(item);
+      groups.set(item.scope_id, list);
+    }
+    for (const group of groups.values()) {
+      lines.push(scopeHeading(group[0].scope));
+      for (const item of group) lines.push(`- ${offerLine(item, audience)}`);
+    }
+    if (!selectedQuotes.length && quoteItems.length > quoteEntries.length) {
+      lines.push(`另有 ${quoteItems.length - quoteEntries.length} 个方案，请查看下方报价表。`);
+    }
+  }
+  if (candidateEntries.length) {
+    lines.push('候选酒店（待确认，尚未当作已选酒店）：');
+    for (const item of candidateEntries) lines.push(`- ${candidateDetail(item)}`);
+  }
+  if (failures.length) {
+    if (hasQuoteEntries || candidateEntries.length) lines.push('未取得结果的渠道：');
+    for (const row of failures.slice(0, 6)) lines.push(`- ${rowStatusLine(row, audience)}`);
+  }
+  if (modelUnresolved.length) {
+    lines.push(`待确认：${modelUnresolved.join('；')}。`);
+  }
+  if (hasQuoteEntries && !book.context_only) {
+    lines.push(audience === 'internal'
+      ? '以上为内部只读参考价，未锁价；未返回的税费、库存、餐食、退改、积分或佣金信息保持待核。'
+      : '以上为对客只读参考价，未锁价，最终以确认为准。');
+  }
+  if (!hasQuoteEntries && !candidateEntries.length && !failures.length && !clarification && requestedRefs.length) {
+    lines.push(book.context_only
+      ? '上一轮可见报价没有可展示的有效方案（未重新查询）。'
+      : '当前没有可信的旅行报价引用，请以页面报价表为准或重新查询。');
+  }
+  if (!lines.length) {
+    lines.push('当前没有可用的可信旅行报价，请以页面报价表为准或重新查询。');
+  }
+  return {
+    answer: lines.join('\n'),
+    needs_clarification: Boolean(clarification) || options.needsClarification === true,
+    clarification,
+    recommendations,
+    unresolved,
+  };
+}
+
+/**
+ * Compatibility wrapper for callers/tests that only need the rendered text.
+ */
+export function renderTravelFactAnswer(
+  book: TravelFactBook,
+  requestedRefs: unknown,
+  options: { invalidRefs?: Array<{ ref: string; reason: string }> } = {},
+): string {
+  return renderTravelFactResponse(book, {
+    travelRefs: requestedRefs,
+    invalidRefs: options.invalidRefs,
+  }).answer;
 }
 
 /**
  * Conservative detector used only for context-only answers. It decides
- * whether a model reply makes travel-fact claims that must be replaced by the
- * server summary; it is not used for routing or tool selection.
+ * whether a model reply makes travel-fact claims that need server validation;
+ * it is not used for routing or tool selection.
  */
 export function travelAnswerLooksFactual(answer: string, options: { hasPointsContext?: boolean } = {}): boolean {
   const text = String(answer || '').normalize('NFKC');
@@ -922,5 +1382,5 @@ export function travelAnswerLooksFactual(answer: string, options: { hasPointsCon
   // context-only reply into a quote that needs server validation.
   if (/(?:元|CNY|RMB|USD|EUR|JPY|HKD|SGD|GBP)\s*\/?\s*晚|每晚|每晚价/.test(text)) return true;
   if (options.hasPointsContext === true && /\d+(?:\.\d+)?\s*分/.test(text)) return true;
-  return /(?:积分|万分|佣金|返佣|含早|双早|无早|早餐|可退|不可退|免费取消|不可取消|含税|税前|税费|全程|总价|房价|房型|床型|大床|双床|库存|可订|售罄|无房|标准价|会员价|权益价|公开价|参考价|报价)/.test(text);
+  return /(?:积分|万分|佣金|返佣|含早|双早|无早|每日早餐|早餐|权益|消费额度|行政礼遇|延迟退房|可退|不可退|免费取消|不可取消|含税|税前|税费|全程|总价|房价|房型|床型|大床|双床|库存|可订|售罄|无房|标准价|会员价|权益价|公开价|参考价|报价)/.test(text);
 }
