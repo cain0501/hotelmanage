@@ -25,9 +25,60 @@ export function flyBestEstimate(base?: number, currency?: string, ratePercent = 
     commission_estimate: roundTravelMoney(base * rate / 100), commission_estimate_currency: currency };
 }
 
-/** Explicit full-prepayment wording in a FlyBest rate/order text. */
+/**
+ * FlyBest estimates use 9% only when the payment terms or amount prove the
+ * whole stay is prepaid at booking. Keywords such as "全款" or "预订时付款"
+ * are not enough on their own: "无需预付全款" and "预订时付款 10%，到店付
+ * 余款" are both partial/guarantee cases and stay at 8%.
+ */
 export function flyBestFullPrepaymentText(text: string): boolean {
-  return /全款|预付全款|预订时付清|预订时付款|一次性付清|pay(?:ment)?(?:\s+will\s+be|\s+is)?\s+(?:taken|charged)\s+at\s+(?:the\s+)?time\s+of\s+booking|prepay(?:ment)?\s+in\s+full|pay\s+in\s+full/i.test(String(text || ''));
+  const raw = String(text || '').normalize('NFKC').replace(/\r/g, '\n');
+  if (!raw.trim()) return false;
+
+  // Amount first: a charge_at_booking equal to the stay total is full
+  // prepayment; a smaller explicit charge is not.
+  const charge = raw.match(/charge_at_booking\s*[=:]\s*(?:[A-Z]{3}\s*)?([\d,]+(?:\.\d+)?)/i);
+  if (charge) {
+    const charged = Number(charge[1].replace(/,/g, ''));
+    if (!Number.isFinite(charged) || charged <= 0) return false;
+    const total = raw.match(/(?:total(?:_price)?|approx(?:imate)?\s*total(?:_price)?|tax[- ]?in(?:clusive)?\s*total|含税总价|总价)\s*(?:\([^)]*\))?\s*[=:]?\s*(?:[A-Z]{3}|CNY|RMB|¥)?\s*([\d,]+(?:\.\d+)?)/i);
+    if (total) {
+      const amount = Number(total[1].replace(/,/g, ''));
+      if (Number.isFinite(amount) && amount > 0) return charged >= amount * 0.99;
+    }
+  }
+
+  // Explicit "no full prepayment", guarantee-only and pay-at-hotel wording.
+  if (/(?:无需|无须|不需要|不用|不必)\s*(?:预付|预先支付|提前支付|支付|付清)\s*(?:全部)?\s*(?:房费|全款|全额)?/i.test(raw)
+    || /(?:无需|无须|不需要|不用|不必)\s*全款/i.test(raw)
+    || /(?:仅需|只需|只需要|仅|只)\s*(?:提供|提交|刷|冻结|做)?\s*(?:信用卡)?\s*担保/i.test(raw)
+    || /(?:到店|入住时|前台|离店时)\s*(?:再)?\s*(?:付|支付|付款|结清|结算)/i.test(raw)
+    || /(?:余款|尾款|剩余房费)[^。；;\n]{0,20}(?:到店|入住时|前台|离店时)?\s*(?:再)?\s*(?:付|支付|结清|结算)/i.test(raw)
+    || /(?:pay\s+at\s+(?:the\s+)?(?:hotel|property|destination)|pay\s+(?:upon|at)\s+arrival|payment\s+(?:at|upon)\s+arrival|no\s+prepay(?:ment)?|guarantee\s+only|credit\s+card\s+guarantee\s+only)/i.test(raw)) {
+    return false;
+  }
+
+  // A partial deposit/percentage at booking is never full prepayment.
+  const partialPatterns = [
+    /(?:预订时|下单时|现在|立即|提前|预付|预付款|定金|订金)[^。；;\n]{0,24}?(\d{1,3}(?:\.\d+)?)\s*%/gi,
+    /(?:deposit|prepay(?:ment)?|pay(?:ment)?|payable|due)[^.;\n]{0,24}?(\d{1,3}(?:\.\d+)?)\s*%/gi,
+  ];
+  for (const pattern of partialPatterns) {
+    for (const match of raw.matchAll(pattern)) {
+      if (Number(match[1]) < 100) return false;
+    }
+  }
+  if (/(?:预订时|下单时|现在|立即|提前|预付|支付|付清)[^。；;\n]{0,24}?100(?:\.0+)?\s*%/i.test(raw)) return true;
+
+  return [
+    /(?:预订时|下单时|现在|立即|提前)\s*(?:付清|结清|一次性付清|全额支付|支付全款|支付全额|预付全款|付全款)/i,
+    /(?:预付|预先支付|预交)\s*(?:全部房费|房费全额|全款|全额)/i,
+    /(?:一次性|现在|立即)\s*(?:付清|结清|支付)(?:全部)?(?:房费|全款|全额)?/i,
+    /(?:全款|全额|房费全额)\s*(?:预付|预交|支付|付清|交清|已付|已支付)/i,
+    /(?:付清|结清)\s*(?:全部)?(?:房费|全款|全额)/i,
+    /(?:payment|amount|balance|total)\s+(?:will\s+be|is|to\s+be)?\s*(?:taken|charged|paid|collected)\s+(?:in\s+full\s+)?at\s+(?:the\s+)?time\s+of\s+booking/i,
+    /(?:full\s+prepay(?:ment)?|prepay(?:ment)?\s+in\s+full|pay(?:ment)?\s+in\s+full|paid\s+in\s+full|full\s+payment\s+(?:at|upon)\s+booking)/i,
+  ].some(pattern => pattern.test(raw));
 }
 
 // Only explicit, single, whole-stay room subtotals. Never pick a price
