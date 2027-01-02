@@ -17,7 +17,8 @@
   const numberFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
   const prefersReducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const RATE_TABLE_DEFAULT_OFFERS = 5;
-  const RATE_TABLE_MAX_OFFERS = 20;
+  // Round 10: 20 is a page size, not a permanent ceiling.
+  const RATE_TABLE_PAGE_SIZE = 20;
   const roundMoney = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
   const ICONS = {
     pin: '<path d="M12 21s6-5.1 6-11a6 6 0 1 0-12 0c0 5.9 6 11 6 11Z"/><circle cx="12" cy="10" r="2.2"/>',
@@ -114,6 +115,7 @@
         unit: 'night',
         otherRoomsOpen: false,
         extrasOpen: new Set(),
+        ratePages: new Map(),
         detailsOpen: new Set(),
         infoOpen: false,
         referenceOpen: false,
@@ -781,6 +783,7 @@
       : '';
     return `<footer class="r8-board-foot">
       <div class="r8-foot-line">${icon('shield', 'r8-icon r8-inline-icon')}<span>只读参考：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。</span></div>
+      ${result?.trace_id ? `<div class="r8-foot-line"><span>查询编号</span><code data-r8-trace-code>${esc(result.trace_id)}</code><button type="button" class="r8-text-button" data-r8-copy-trace="${esc(result.trace_id)}" data-r8-focus="copy-trace:${esc(scope)}">复制</button></div>` : ''}
       ${planHtml}
       ${notes.length ? `<details class="r8-board-notes" data-r8-details="${esc(notesKey)}" ${notesOpen ? 'open' : ''}><summary data-r8-focus="notes:${esc(scope)}">${icon('info', 'r8-icon r8-inline-icon')}<span>价格与规则说明</span>${icon('chevron', 'r8-icon r8-chevron')}</summary><ul>${notes.map(note => `<li>${esc(note)}</li>`).join('')}</ul></details>` : ''}
     </footer>`;
@@ -1135,11 +1138,13 @@
     const { scope, result, customer, viewState, strictIds, selectedId, query } = options;
     const expanded = viewState.extrasOpen.has(group.key);
     const orderedItems = group.rooms.flatMap(room => room.items);
-    const cappedCount = Math.min(orderedItems.length, RATE_TABLE_MAX_OFFERS);
-    const defaultCount = Math.min(cappedCount, RATE_TABLE_DEFAULT_OFFERS);
-    const visibleItems = orderedItems.slice(0, expanded ? cappedCount : defaultCount);
-    const hiddenOffers = Math.max(0, cappedCount - defaultCount);
-    const capped = orderedItems.length > RATE_TABLE_MAX_OFFERS;
+    const pageLimit = expanded
+      ? Math.max(RATE_TABLE_PAGE_SIZE, Number(viewState.ratePages.get(group.key) || RATE_TABLE_PAGE_SIZE))
+      : RATE_TABLE_DEFAULT_OFFERS;
+    const visibleCount = Math.min(orderedItems.length, pageLimit);
+    const visibleItems = orderedItems.slice(0, visibleCount);
+    const remainingOffers = Math.max(0, orderedItems.length - visibleCount);
+    const hasMore = orderedItems.length > RATE_TABLE_DEFAULT_OFFERS;
     const bodyId = `r8-rate-rows-${group.rowIndex}`;
     const colgroup = customer
       ? '<col class="r8-col-channel" /><col class="r8-col-room" /><col class="r8-col-meal" /><col class="r8-col-avg" /><col class="r8-col-total" /><col class="r8-col-cancel" />'
@@ -1148,12 +1153,14 @@
       ? '<tr><th scope="col">渠道</th><th scope="col">房型</th><th scope="col">餐食</th><th scope="col" class="r8-rate-head-num">均价</th><th scope="col" class="r8-rate-head-num">总价</th><th scope="col">取消规则</th></tr>'
       : '<tr><th scope="col">渠道</th><th scope="col">房型 / 方案</th><th scope="col">餐食</th><th scope="col" class="r8-rate-head-num">均价</th><th scope="col" class="r8-rate-head-num">总价</th><th scope="col">取消规则</th><th scope="col" class="r8-rate-head-actions">操作</th></tr>';
     const rowsHtml = visibleItems.map(item => renderRateRow(group, item, { scope, result, customer, viewState, strictIds, selectedId, query })).join('');
-    const moreHtml = hiddenOffers > 0
+    const moreHtml = hasMore
       ? `<tr class="r8-rate-more-row"><td colspan="${customer ? 6 : 7}">
-          <button type="button" class="r8-rate-more" data-r8-extras="${esc(group.key)}" data-r8-focus="extras:${esc(group.key)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-controls="${bodyId}">
+          <button type="button" class="r8-rate-more" ${expanded && remainingOffers > 0 ? `data-r8-rate-more="${esc(group.key)}"` : `data-r8-extras="${esc(group.key)}"`} data-r8-focus="${expanded && remainingOffers > 0 ? 'rate-more' : 'extras'}:${esc(group.key)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-controls="${bodyId}">
             ${icon('chevron', `r8-icon r8-chevron${expanded ? ' is-open' : ''}`)}
-            <span class="r8-rate-more-label">${expanded ? '收起其余方案' : `展开其余 ${hiddenOffers} 个方案`}</span>
-            <span class="r8-rate-more-hint">当前共 ${group.allItems.length} 个方案 · ${group.rooms.length} 个房型${capped ? ` · 最多展示 ${RATE_TABLE_MAX_OFFERS} 个方案` : ''}</span>
+            <span class="r8-rate-more-label">${expanded
+              ? (remainingOffers > 0 ? `加载更多方案（剩余 ${remainingOffers} 个）` : '收起其余方案')
+              : `展开其余 ${Math.max(0, orderedItems.length - RATE_TABLE_DEFAULT_OFFERS)} 个方案`}</span>
+            <span class="r8-rate-more-hint">当前共 ${group.allItems.length} 个方案 · ${group.rooms.length} 个房型 · 已展示 ${visibleCount} 个${orderedItems.length > RATE_TABLE_PAGE_SIZE ? ` · 每次加载 ${RATE_TABLE_PAGE_SIZE} 个` : ''}</span>
           </button>
         </td></tr>`
       : '';
@@ -1322,6 +1329,7 @@
     if (blocked) {
       html += `<div class="r8-blocked" role="status">${icon('shield', 'r8-icon r8-status-icon')}<div><strong>内部报价已隐藏</strong><div class="r8-blocked-copy">当前账号已不具备原价查看权限，原内部报价卡片不再展示。重新查价可查看当前权限允许的对客参考。</div></div></div>`;
     }
+    if (visible.length) scheduleDisplayReceipt();
     return html;
   }
 
@@ -1381,6 +1389,39 @@
     const key = focusKey || captureFocus(board);
     replaceDynamicFromHtml(board, html);
     restoreFocus(board, key);
+    scheduleDisplayReceipt();
+  }
+
+  let receiptTimer = null;
+  let lastReceiptSignature = '';
+  function scheduleDisplayReceipt() {
+    if (receiptTimer) clearTimeout(receiptTimer);
+    receiptTimer = setTimeout(() => reportDisplayReceipt(), 500);
+  }
+  function reportDisplayReceipt() {
+    receiptTimer = null;
+    try {
+      if (typeof supabaseClient === 'undefined' || !currentUserValue()) return;
+      const view = currentVisibleTravelView();
+      if (!view || !view.result?.trace_id) return;
+      const signature = `${view.result.trace_id}|${view.order.map(item => item.offer_id).join(',')}|${JSON.stringify(view.filters)}|${view.unit}`;
+      if (signature === lastReceiptSignature) return;
+      lastReceiptSignature = signature;
+      const groups = buildRateChannelGroups(view.result, {});
+      void supabaseClient.functions.invoke('ai-accounting', {
+        body: {
+          mode: 'travel_trace_receipt',
+          trace_id: view.result.trace_id,
+          rendered_offer_ids: view.order.map(item => item.offer_id),
+          filters: view.filters,
+          page: 1,
+          collapsed_groups: groups.map(group => group.key).filter(key => !view.expandedGroups.includes(key)),
+          source: 'round8_quote_ui',
+        },
+      }).catch(() => {});
+    } catch {
+      // Display receipts are best effort; never interrupt quote rendering.
+    }
   }
 
   /**
@@ -1403,8 +1444,10 @@
         const expanded = viewState.extrasOpen.has(group.key);
         if (expanded) expandedGroups.push(group.key);
         const orderedItems = group.rooms.flatMap((room, roomIndex) => room.items.map(item => ({ item, roomIndex })));
-        const cappedCount = Math.min(orderedItems.length, RATE_TABLE_MAX_OFFERS);
-        const visibleCount = expanded ? cappedCount : Math.min(cappedCount, RATE_TABLE_DEFAULT_OFFERS);
+        const pageLimit = expanded
+          ? Math.max(RATE_TABLE_PAGE_SIZE, Number(viewState.ratePages.get(group.key) || RATE_TABLE_PAGE_SIZE))
+          : RATE_TABLE_DEFAULT_OFFERS;
+        const visibleCount = Math.min(orderedItems.length, pageLimit);
         let channelVisibleIndex = 0;
         orderedItems.slice(0, visibleCount).forEach(({ item, roomIndex }) => {
           globalIndex += 1;
@@ -2460,8 +2503,39 @@
       const extras = target.closest('[data-r8-extras]');
       if (extras) {
         const key = extras.dataset.r8Extras || '';
-        if (viewState.extrasOpen.has(key)) viewState.extrasOpen.delete(key); else viewState.extrasOpen.add(key);
+        if (viewState.extrasOpen.has(key)) {
+          viewState.extrasOpen.delete(key);
+          viewState.ratePages.delete(key);
+        } else {
+          viewState.extrasOpen.add(key);
+          viewState.ratePages.set(key, RATE_TABLE_PAGE_SIZE);
+        }
         refreshBoard(scope, `extras:${key}`);
+        return;
+      }
+      const copyTrace = target.closest('[data-r8-copy-trace]');
+      if (copyTrace) {
+        const traceId = copyTrace.dataset.r8CopyTrace || '';
+        if (traceId) {
+          try {
+            void Promise.resolve(navigator.clipboard?.writeText(traceId)).then(() => {
+              setAppStatus(`已复制查询编号 ${traceId}（仅安全编号，不含诊断详情）。`, 'success');
+            }).catch(() => {
+              setAppStatus(`查询编号：${traceId}`, '');
+            });
+          } catch {
+            setAppStatus(`查询编号：${traceId}`, '');
+          }
+          copyTrace.blur();
+        }
+        return;
+      }
+      const rateMore = target.closest('[data-r8-rate-more]');
+      if (rateMore) {
+        const key = rateMore.dataset.r8RateMore || '';
+        const current = Math.max(RATE_TABLE_PAGE_SIZE, Number(viewState.ratePages.get(key) || RATE_TABLE_PAGE_SIZE));
+        viewState.ratePages.set(key, current + RATE_TABLE_PAGE_SIZE);
+        refreshBoard(scope, `rate-more:${key}`);
         return;
       }
       if (target.closest('[data-r8-other-rooms]')) { viewState.otherRoomsOpen = !viewState.otherRoomsOpen; refreshBoard(scope, `other-rooms:${scope}`); return; }

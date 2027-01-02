@@ -69,4 +69,4 @@ assert.equal(model.breakfastLabel({ breakfast_count: 4, meal_plan: '含早' }), 
 assert.equal(model.breakfastLabel({ breakfast_count: 0, meal_plan: '无早' }), '无早');
 
 const indexHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-assert.match(indexHtml, /round8-quote-model\.js\?v=20270102-0101/, 'the browser must load the updated quote model');
+assert.match(indexHtml, /round8-quote-model\.js\?v=20270102-1645/, 'the browser must load the updated quote model');

@@ -33,6 +33,16 @@ import { findMyTourHotel } from './travel-keyless-providers.ts';
 import { safeTravelDiagnostic, safeTravelHint, TravelProviderError } from './travel-errors.ts';
 import { travelBreakfastCount } from './travel-room-match.ts';
 import { flyBestAmountsMatchFull, flyBestFullPrepaymentText } from './travel-pricing.ts';
+import { travelStableId } from './travel-identity.ts';
+import {
+  buildVerifiedFlyBestIdentity,
+  flyBestResponseHotelCode,
+  formatSabreCode,
+  isExplicitInvalidSabreError,
+  normalizeSabreChain,
+  normalizeSabreHotelCode,
+  type VerifiedFlyBestIdentity,
+} from './travel-sabre-identity.ts';
 
 const DIRECTRATE_URL = 'https://api.directrate.dev/mcp';
 const FLYBEST_URL = 'https://ai.flybest.org/mcp';
@@ -82,6 +92,13 @@ export type FlyBestHotelInput = {
   chainCode?: string;
   hotelCode?: string;
   sabreCode?: string;
+  /** False when the MyTour helper channel is disabled or explicitly excluded. */
+  allowMytour?: boolean;
+  identitySource?: string;
+  identityVerifiedAt?: string;
+  identityAid?: string;
+  identityManualLock?: boolean;
+  identityStatus?: string;
 };
 
 const nightsFrom = (checkIn: string, checkOut: string): number | null => {
@@ -498,7 +515,13 @@ function upstreamTruncatedFlag(payload: unknown): boolean {
   return false;
 }
 
-function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number, requestedCurrency: string, hotelName: string): TravelOffer | null {
+function flyBestOfferFromRecord(
+  record: Record<string, unknown>,
+  nights: number,
+  requestedCurrency: string,
+  hotelName: string,
+  rawIndex = 0,
+): TravelOffer | null {
   const currencyRecord = asString(record.currency) || asString(record.currency_code) || asString(record.currencyCode);
   const perNightKeys = ['price_per_night', 'pricePerNight', 'nightly_price', 'nightlyPrice', 'average_price', 'averagePrice', 'rate_per_night', 'lowest_price'];
   const totalKeys = ['total_price', 'totalPrice', 'total', 'price_total', 'priceTotal', 'amount_total', 'stay_total'];
@@ -558,6 +581,13 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
   const cancellationPolicy = rawCancellation && !/commission|佣金|返佣|抽成|净价|成本/i.test(rawCancellation)
     ? rawCancellation
     : undefined;
+  const sourceRowId = travelStableId('fbstruct', [
+    rawIndex,
+    rateName || '',
+    room || '',
+    currency || requestedCurrency,
+    total ?? perNight,
+  ]);
   return {
     priceKind: 'perks',
     currency: currency || requestedCurrency,
@@ -583,20 +613,137 @@ function flyBestOfferFromRecord(record: Record<string, unknown>, nights: number,
     // commission is calculated only from the verified pretax base (8%, or 9%
     // for a clearly full-prepaid row) by buildInternalHotelOffer.
     commissionKnown: false,
+    sourceRowId,
+    rawIndex,
+    parseStatus: 'parsed',
+    ...(room ? {} : { parseStatus: 'pending' as const, parseReasons: ['room_name_unresolved'] }),
+    fieldBasis: {
+      amount: total !== undefined ? 'totalPrice' : 'pricePerNightDerived',
+      currency: currency ? 'recordCurrency' : 'requestedCurrencyFallback',
+      taxBasis: 'notStated',
+      roomName: room ? 'roomName' : 'unresolved',
+      mealPlan: meal ? 'mealPlan' : 'notStated',
+      benefits: perks.length ? 'perksField' : 'notStated',
+    },
     ...(verifiedBase ? { pretaxRoomTotal:base.amount, pretaxCurrency:baseCurrency } : {}),
     priceNote: [
       'FlyBest 权益价，只查价不在该渠道下单',
       rateName ? `方案：${rateName}` : '',
       '权益与取消条款单独列出，以权益条款为准',
     ].filter(Boolean).join('；'),
-    ...(rateName ? { rawDetails: { rateName } } : {}),
+    rawDetails: {
+      ...(rateName ? { rateName } : {}),
+      sourceRowId,
+      rawIndex,
+      parseStatus: room ? 'parsed' : 'pending',
+    },
   };
+}
+
+/**
+ * The same supplier row can appear once in structuredContent and once in the
+ * text rendering. Match only on the actual row amount/currency/room/plan and
+ * require a unique counterpart. Never merge two same-price rows or carry
+ * benefits from one row onto another.
+ */
+function flyBestReconciliationKey(offer: TravelOffer): string {
+  return [
+    String(offer.currency || '').toUpperCase(),
+    offer.totalPrice ?? '',
+    normalizeFlyBestLine(offer.roomName).toLowerCase(),
+    normalizeFlyBestLine(offer.ratePlanName).toLowerCase(),
+  ].join('|');
+}
+
+function flyBestMergeStructuredAndText(
+  structured: TravelOffer[],
+  text: TravelOffer[],
+): { offers: TravelOffer[]; mapped: number; textOnly: number; conflicts: number } {
+  const textByKey = new Map<string, TravelOffer[]>();
+  for (const offer of text) {
+    const key = flyBestReconciliationKey(offer);
+    textByKey.set(key, [...(textByKey.get(key) || []), offer]);
+  }
+  const consumed = new Set<TravelOffer>();
+  const merged: TravelOffer[] = [];
+  let mapped = 0;
+  let conflicts = 0;
+  for (const offer of structured) {
+    const key = flyBestReconciliationKey(offer);
+    const counterparts = (textByKey.get(key) || []).filter(candidate => !consumed.has(candidate));
+    if (counterparts.length === 1) {
+      const counterpart = counterparts[0];
+      consumed.add(counterpart);
+      mapped += 1;
+      // Structured fields win, but a missing tax basis can be filled from the
+      // uniquely mapped text row. A contradictory tax basis stays pending.
+      const taxConflict = offer.taxIncluded !== null && offer.taxIncluded !== undefined
+        && counterpart.taxIncluded !== null && counterpart.taxIncluded !== undefined
+        && offer.taxIncluded !== counterpart.taxIncluded;
+      if (taxConflict) conflicts += 1;
+      merged.push({
+        ...offer,
+        ...(offer.taxIncluded === null || offer.taxIncluded === undefined
+          ? { taxIncluded: counterpart.taxIncluded }
+          : {}),
+        ...(taxConflict
+          ? {
+              parseStatus: 'pending' as const,
+              parseReasons: Array.from(new Set([...(offer.parseReasons || []), 'structured_text_source_conflict'])),
+            }
+          : {}),
+        rawDetails: {
+          ...(offer.rawDetails || {}),
+          sourceMappedFrom: 'structured+text',
+          textCounterpartRowId: counterpart.sourceRowId,
+        },
+      });
+    } else if (counterparts.length > 1) {
+      consumed.add(counterparts[0]);
+      conflicts += 1;
+      merged.push({
+        ...offer,
+        parseStatus: 'pending' as const,
+        parseReasons: Array.from(new Set([...(offer.parseReasons || []), 'structured_text_ambiguous_mapping'])),
+      });
+    } else {
+      merged.push(offer);
+    }
+  }
+  let textOnly = 0;
+  for (const offer of text) {
+    if (consumed.has(offer)) continue;
+    if (offer.parseStatus && offer.parseStatus !== 'parsed') continue;
+    textOnly += 1;
+    merged.push({
+      ...offer,
+      rawDetails: { ...(offer.rawDetails || {}), sourceMappedFrom: 'text_supplement' },
+    });
+  }
+  return { offers: merged, mapped, textOnly, conflicts };
 }
 
 type FlyBestTextBlock = {
   index: number;
   planName: string;
   lines: string[];
+};
+
+export type FlyBestRowDiagnostic = {
+  sourceRowId: string;
+  rawIndex: number;
+  planName: string;
+  status: 'parsed' | 'pending' | 'unbookable' | 'unknown';
+  reasons: string[];
+  advisor: boolean;
+  currency?: string;
+  total?: number;
+  taxIncluded?: boolean;
+  roomName?: string;
+  ratePlan?: string;
+  mealPlan?: string;
+  benefitStatus?: 'listed' | 'checked_none' | 'not_queried';
+  rawEvidence: { planName: string; priceLine: string };
 };
 
 type FlyBestTextOfferMeta = {
@@ -606,6 +753,12 @@ type FlyBestTextOfferMeta = {
   noPriceSkipped: number;
   advertisedRates: number;
   truncated: boolean;
+  declaredRows: number;
+  receivedRows: number;
+  missingRows: number;
+  pendingRows: number;
+  unrecognizedRows: number;
+  rows: FlyBestRowDiagnostic[];
   advisorRates: number;
   publicRates: number;
 };
@@ -615,7 +768,9 @@ function flyBestTextBlocks(text: string): { header: string[]; blocks: FlyBestTex
   const blocks: FlyBestTextBlock[] = [];
   let current: FlyBestTextBlock | null = null;
   for (const raw of String(text || '').split(/\r?\n/)) {
-    const line = raw.trim();
+    // NFKC converts full-width brackets/numbers/spaces before block detection,
+    // so a supplier that renders "［０］" is still the same row format.
+    const line = normalizeFlyBestLine(raw);
     const match = line.match(/^\[(\d+)\]\s+(.+)$/);
     if (match) {
       if (current) blocks.push(current);
@@ -927,14 +1082,25 @@ function flyBestPretaxBase(
 
 function flyBestAdvisorPlan(planName: string, blockText: string): boolean {
   if (/^MEMBER RATE\b/i.test(planName) || /MEMBERS?[-\s]ONLY|member_rate=true/i.test(blockText)) return false;
-  if (/💎NEGOTIATED partner rate/i.test(blockText)) return true;
+  // The diamond is a display icon, not part of the commercial meaning. A
+  // supplier format change that removes/replaces the icon must not demote a
+  // negotiated partner rate to a public cash row.
+  if (/(?:💎\s*)?NEGOTIATED\s+PARTNER\s+RATE\b/i.test(blockText)) return true;
   return /\b(VIRTUOSO|STARS|PRIV[EÉ]|PEN\s*CLUB|PENCLUB|DESTINED|ELITE)\b/i.test(planName);
 }
 
 // FlyBest prints a placeholder such as "room —" when Sabre has no room code.
 // The room type after the first separator is still real and must not fall back
 // to the rate-plan name. Require only a non-empty identifier token.
-const FLYBEST_ROOM_LINE = /^room\s+[^·]+\s*·\s*/;
+const FLYBEST_ROOM_LINE = /^room\s+[^·]+\s*·\s*/i;
+
+/** Normalize supplier display text without discarding the raw evidence. */
+function normalizeFlyBestLine(value: unknown): string {
+  return String(value ?? '')
+    .normalize('NFKC')
+    .replace(/\u00a0/g, ' ')
+    .trim();
+}
 
 export function flyBestOffersFromText(
   text: string,
@@ -943,41 +1109,85 @@ export function flyBestOffersFromText(
   hotelName: string,
 ): FlyBestTextOfferMeta {
   const { header, blocks } = flyBestTextBlocks(text);
-  const headerText = header.join('\n');
+  const headerText = header.map(normalizeFlyBestLine).join('\n');
   const advertisedRates = Number(headerText.match(/\b(\d+)\s+rates?\s+for\s+hotel\b/i)?.[1] || 0);
   const showing = headerText.match(/SHOWING\s+(\d+)\s+OF\s+(\d+)\s+ROWS/i);
-  const truncated = Boolean(showing && Number(showing[2]) > Number(showing[1]));
+  const shownRows = showing ? Number(showing[1]) : undefined;
+  const declaredRows = showing ? Number(showing[2]) : advertisedRates;
+  const truncated = Boolean(showing && declaredRows > (shownRows || 0));
   const offers: TravelOffer[] = [];
+  const rows: FlyBestRowDiagnostic[] = [];
   let unbookableSkipped = 0;
   let noPriceSkipped = 0;
   let advisorRates = 0;
   let publicRates = 0;
+  let pendingRows = 0;
+  let unrecognizedRows = 0;
   for (const block of blocks) {
-    const blockText = [block.planName, ...block.lines].join('\n');
+    const normalizedPlanName = normalizeFlyBestLine(block.planName);
+    const normalizedLines = block.lines.map(normalizeFlyBestLine);
+    const blockText = [normalizedPlanName, ...normalizedLines].join('\n');
+    const sourceRowId = travelStableId('fbrow', [
+      block.index,
+      normalizedPlanName.toUpperCase(),
+      normalizedLines.find(line => /^[A-Za-z]{3}\s+[\d,]/.test(line)) || '',
+    ]);
+    const baseDiagnostic = {
+      sourceRowId,
+      rawIndex: block.index,
+      planName: normalizedPlanName,
+      rawEvidence: {
+        planName: block.planName,
+        priceLine: block.lines.find(line => /^[A-Za-z]{3}\s+[\d,]/.test(normalizeFlyBestLine(line))) || '',
+      },
+    };
     if (/bookable_now=false\b/i.test(blockText)) {
       unbookableSkipped += 1;
+      rows.push({
+        ...baseDiagnostic,
+        status: 'unbookable',
+        reasons: ['bookable_now=false'],
+        advisor: false,
+      });
       continue;
     }
-    const priceLine = block.lines.find(line => /^[A-Z]{3}\s+[\d,]+(?:\.\d+)?\s+(?:tax-in|tax-excl)\b/.test(line));
-    const priceMatch = priceLine?.match(/^([A-Z]{3})\s+([\d,]+(?:\.\d+)?)\s+(tax-in|tax-excl)\b/);
+    // Case and full-width punctuation are formatting, not a different price
+    // basis. Accept "Tax-In", "TAX IN", "tax-included" and tax-excl variants.
+    const priceLine = normalizedLines.find(line =>
+      /^[A-Za-z]{3}\s+[\d,]+(?:\.\d+)?\s+(?:tax[-\s]?in(?:cluded)?|tax[-\s]?excl?(?:uded)?)\b/i.test(line));
+    const priceMatch = priceLine?.match(/^([A-Za-z]{3})\s+([\d,]+(?:\.\d+)?)\s+(tax[-\s]?in(?:cluded)?|tax[-\s]?excl?(?:uded)?)\b/i);
     if (!priceLine || !priceMatch) {
       noPriceSkipped += 1;
+      unrecognizedRows += 1;
+      rows.push({
+        ...baseDiagnostic,
+        status: 'unknown',
+        reasons: ['price_line_unrecognized'],
+        advisor: false,
+      });
       continue;
     }
-    const currency = priceMatch[1];
+    const currency = priceMatch[1].toUpperCase();
     const total = flyBestNumber(priceMatch[2]);
     if (!total) {
       noPriceSkipped += 1;
+      unrecognizedRows += 1;
+      rows.push({
+        ...baseDiagnostic,
+        status: 'unknown',
+        reasons: ['price_not_positive'],
+        advisor: false,
+      });
       continue;
     }
-    const perNightMatch = priceLine.match(/·\s*([\d,]+(?:\.\d+)?)\s*\/nt\b/);
+    const perNightMatch = priceLine.match(/·\s*([\d,]+(?:\.\d+)?)\s*\/nt\b/i);
     const perNight = flyBestNumber(perNightMatch?.[1]) ?? Math.round((total / nights) * 100) / 100;
-    const approxMatch = block.lines.find(line => /^≈\s*[A-Z]{3}\s+[\d,]/.test(line))
+    const approxMatch = normalizedLines.find(line => /^≈\s*[A-Z]{3}\s+[\d,]/i.test(line))
       ?.match(/^≈\s*([A-Z]{3})\s+([\d,]+(?:\.\d+)?)/);
-    const feesMatch = block.lines.find(line => /^\(already in the total:/i.test(line))
+    const feesMatch = normalizedLines.find(line => /^\(already in the total:/i.test(line))
       ?.match(/\((?:already in the total|已包含在总价)[^)]*?([A-Z]{3})\s+([\d,]+(?:\.\d+)?)/i);
     const feesIncluded = flyBestNumber(feesMatch?.[2]) ?? 0;
-    const taxLine = block.lines.find(line => /^tax breakdown:/i.test(line));
+    const taxLine = normalizedLines.find(line => /^tax breakdown:/i.test(line));
     const taxAmounts: number[] = [];
     if (taxLine) {
       for (const match of taxLine.matchAll(/\b[A-Z]{3}\s+([\d,]+(?:\.\d+)?)/g)) {
@@ -985,7 +1195,7 @@ export function flyBestOffersFromText(
         if (amount) taxAmounts.push(amount);
       }
     }
-    const roomLine = block.lines.find(line => FLYBEST_ROOM_LINE.test(line));
+    const roomLine = normalizedLines.find(line => FLYBEST_ROOM_LINE.test(line));
     let roomName = '';
     let bedRaw = '';
     let mealRaw = '';
@@ -999,26 +1209,26 @@ export function flyBestOffersFromText(
         if (mealMatch) mealRaw = mealMatch[1].trim();
       }
     }
-    const descLine = block.lines.find(line => /^desc\s+/i.test(line));
+    const descLine = normalizedLines.find(line => /^desc\s+/i.test(line));
     const desc = descLine ? cleanSupplierText(descLine.replace(/^desc\s+/i, ''), 600) || '' : '';
     const descriptionRoomName = flyBestRoomTypeFromDescription(desc);
     const genericRoomName = !roomName || /^(?:villa|suite|room)$/i.test(roomName);
     const displayRoomName = genericRoomName && descriptionRoomName ? descriptionRoomName : roomName;
-    const benefitsLine = block.lines.find(line => /^✨partner benefits/i.test(line));
+    const benefitsLine = normalizedLines.find(line => /^(?:✨\s*)?partner benefits/i.test(line));
     let benefitRaw = '';
     let benefitItems: string[] = [];
     if (benefitsLine) {
-      benefitRaw = benefitsLine.replace(/^✨partner benefits[^:]*:\s*/i, '').trim();
+      benefitRaw = benefitsLine.replace(/^(?:✨\s*)?partner benefits[^:]*:\s*/i, '').trim();
       const terms = benefitRaw.search(/TERMS\s*&\s*CONDITIONS/i);
       if (terms >= 0) benefitRaw = benefitRaw.slice(0, terms).trim();
       benefitRaw = benefitRaw.replace(/^-[ \t]*/, '').trim();
       benefitRaw = benefitRaw.replace(/^WHAT'?S\s+INCLUDED\s*/i, '').trim();
       benefitItems = benefitRaw.split(/\s+-\s*(?=[A-Z0-9])/).map(item => item.replace(/^-+\s*/, '').trim()).filter(Boolean);
     }
-    const includedLine = block.lines.find(line => /^✅ included/i.test(line));
-    const includedRaw = includedLine?.replace(/^✅ included[^:]*:\s*/i, '').trim() || '';
-    const benefitsChecked = Boolean(benefitsLine) || !block.lines.some(line => /^benefits not checked/i.test(line));
-    const advisor = flyBestAdvisorPlan(block.planName, blockText);
+    const includedLine = normalizedLines.find(line => /^(?:✅\s*)?included\b/i.test(line));
+    const includedRaw = includedLine?.replace(/^(?:✅\s*)?included[^:]*:\s*/i, '').trim() || '';
+    const benefitsChecked = Boolean(benefitsLine) || !normalizedLines.some(line => /^benefits not checked/i.test(line));
+    const advisor = flyBestAdvisorPlan(normalizedPlanName, blockText);
     if (advisor) advisorRates += 1; else publicRates += 1;
     const benefits = advisor ? flyBestBenefitLabels(benefitItems, benefitRaw, currency) : [];
     const included = flyBestIncludedLabels(includedRaw);
@@ -1052,9 +1262,13 @@ export function flyBestOffersFromText(
       mealPlan = '无早';
       mealAmount = 0;
     }
-    const cancel = flyBestCancellation(block);
+    const cancel = flyBestCancellation({
+      index: block.index,
+      planName: normalizedPlanName,
+      lines: normalizedLines,
+    });
     const pretax = flyBestPretaxBase(total, currency, taxAmounts, feesIncluded);
-    const chargeLine = block.lines.find(line => /charge_at_booking=/.test(line));
+    const chargeLine = normalizedLines.find(line => /charge_at_booking=/i.test(line));
     const chargeMatch = chargeLine?.match(/charge_at_booking=(?:([A-Z]{3})\s*)?([\d,]+(?:\.\d+)?)/i);
     const chargeAtBooking = chargeMatch ? flyBestNumber(chargeMatch[2]) : undefined;
     const fullPrepayment = flyBestAmountsMatchFull(chargeAtBooking, total, chargeMatch?.[1] || currency, currency);
@@ -1069,6 +1283,12 @@ export function flyBestOffersFromText(
     if (advisor && !benefitsChecked) noteParts.push('权益描述未查询（FlyBest 只对最短价若干行查询权益）');
     if (advisor && !knownPerks.length && benefitsChecked) noteParts.push('权益描述未列明，需按权益条款核对');
     const priceNote = noteParts.filter(Boolean).join('；').slice(0, 420);
+    const pendingReasons: string[] = [];
+    if (!roomLine) pendingReasons.push('room_line_missing');
+    if (!displayRoomName) pendingReasons.push('room_name_unresolved');
+    if (advisor && !benefitsChecked) pendingReasons.push('benefits_not_checked');
+    if (pendingReasons.length) pendingRows += 1;
+    const parseStatus: TravelOffer['parseStatus'] = pendingReasons.length ? 'pending' : 'parsed';
     offers.push({
       priceKind: advisor ? 'perks' : 'cash',
       currency,
@@ -1076,7 +1296,7 @@ export function flyBestOffersFromText(
       totalPrice: total,
       totalIsEstimate: false,
       priceBasis: advisor ? 'perks_rate' : 'public_price',
-      taxIncluded: priceMatch[3] === 'tax-in' ? true : false,
+      taxIncluded: /tax[-\s]?in/i.test(priceMatch[3]) ? true : false,
       roomName: displayRoomName || block.planName,
       ratePlanName: block.planName,
       bedType: flyBestBedLabel(bedRaw, desc),
@@ -1093,14 +1313,44 @@ export function flyBestOffersFromText(
       priceNote,
       commissionKnown: false,
       flyBestEstimateRate: fullPrepayment ? 9 : 8,
+      sourceRowId,
+      rawIndex: block.index,
+      parseStatus,
+      ...(pendingReasons.length ? { parseReasons: pendingReasons } : {}),
+      fieldBasis: {
+        amount: 'priceLine',
+        currency: 'priceLine',
+        taxBasis: 'priceLine',
+        roomName: roomLine ? 'roomLine' : (descriptionRoomName ? 'description' : 'unresolved'),
+        mealPlan: mealPlan ? 'mealOrDescription' : 'unresolved',
+        cancellation: cancel.refundable === null ? 'unverified' : 'cancellationLine',
+        benefits: benefitsChecked ? 'benefitsLine' : 'not_queried',
+      },
       ...(pretax.base ? { pretaxRoomTotal: pretax.base, pretaxCurrency: currency } : {}),
       rawDetails: {
         ratePlan: block.planName,
         advisorRate: advisor,
         fullPrepayment,
+        sourceRowId,
+        rawIndex: block.index,
+        parseStatus,
+        ...(pendingReasons.length ? { parseReasons: pendingReasons } : {}),
         ...(pretax.basis ? { pretaxBasis: pretax.basis, pretaxNote: pretax.note } : {}),
         ...(approx?.amount ? { approxCurrency: approx.currency, approxTotal: approx.amount } : {}),
       },
+    });
+    rows.push({
+      ...baseDiagnostic,
+      status: parseStatus,
+      reasons: pendingReasons,
+      advisor,
+      currency,
+      total,
+      taxIncluded: /tax[-\s]?in/i.test(priceMatch[3]),
+      roomName: displayRoomName || normalizedPlanName,
+      ratePlan: normalizedPlanName,
+      mealPlan,
+      benefitStatus: benefitsChecked ? (knownPerks.length ? 'listed' : 'checked_none') : 'not_queried',
     });
   }
   return {
@@ -1110,6 +1360,12 @@ export function flyBestOffersFromText(
     noPriceSkipped,
     advertisedRates,
     truncated,
+    declaredRows,
+    receivedRows: blocks.length,
+    missingRows: Math.max(0, declaredRows - blocks.length),
+    pendingRows,
+    unrecognizedRows,
+    rows,
     advisorRates,
     publicRates,
   };
@@ -1127,17 +1383,38 @@ export async function queryFlyBestHotel(
   if ((Number(input.adults) || 2) > 8) return needsInputResult('flybest', startedAt, 'FlyBest 权益房查询仅支持合理成人人数（1-8）');
   try {
     const client = compactMcp(FLYBEST_URL, { Authorization: `Bearer ${options.accessToken}` }, options.fetchImpl, options.timeoutMs ?? 40000);
-    let match: { name: string; chainCode: string; hotelCode: string; sabreCode?: string; city?: string } | undefined;
+    let match: {
+      name: string;
+      chainCode: string;
+      hotelCode: string;
+      sabreCode?: string;
+      city?: string;
+      country?: string;
+      aid?: string;
+    } | undefined;
+    let identityFromProfile = false;
+    let candidateCount = 0;
+    let identityAttempts: string[] = [];
+    let identityAmbiguous = false;
+    let resolveMytourMatch: undefined | ((maxVariants?: number) => Promise<{
+      match: typeof match;
+      candidateCount: number;
+      ambiguous: boolean;
+      attempts: string[];
+    }>);
     const verifiedChainCode = asString(input.chainCode);
     const verifiedHotelCode = asString(input.hotelCode);
     if (verifiedChainCode && verifiedHotelCode) {
       match = {
         name: input.hotelName,
-        chainCode: verifiedChainCode,
-        hotelCode: verifiedHotelCode,
+        chainCode: normalizeSabreChain(verifiedChainCode),
+        hotelCode: normalizeSabreHotelCode(verifiedHotelCode),
         ...(input.sabreCode ? { sabreCode: input.sabreCode } : {}),
         ...(input.city ? { city: input.city } : {}),
+        ...(input.identityAid ? { aid: input.identityAid } : {}),
       };
+      identityFromProfile = true;
+      candidateCount = 1;
     } else {
       const supplierHotelName = pickSupplierHotelName(input.hotelName, input.hotelNameAliases);
       const aliases = [supplierHotelName, ...(input.hotelNameAliases || [])];
@@ -1161,85 +1438,227 @@ export async function queryFlyBestHotel(
           addVariant(`${base}, ${city}`);
         }
       }
-      const identityAttempts: string[] = [];
-      let candidateCount = 0;
-      const identityDeadline = nowMs() + 30000;
-      for (const variant of variants) {
-        if (nowMs() > identityDeadline) break;
-        identityAttempts.push(variant);
-        const identity = await findMyTourHotel({
-          hotelName: variant,
-          limit: 10,
-        }, { fetchImpl: options.fetchImpl, timeoutMs: 8000, attempts: 2 }).catch(() => null);
-        const usable = (identity?.offers || []).filter(item => Boolean(item.chainCode && item.hotelCode));
-        candidateCount += usable.length;
-        if (!usable.length) continue;
-        const decision = decideHotelMatch(usable, input.hotelName, {
-          city: input.city,
-          nameOf: item => item.name,
-          cityOf: item => item.city,
-          alternateQueries: aliases,
-          // A wrong city-mate can share "Guangzhou" and "Hotel" without the
-          // brand (for example Four Seasons for a Sheraton query) and score
-          // 0.85. FlyBest's identity lookup must require the stronger match.
-          minimumScore: 0.9,
-        });
-        if (decision.status === 'matched') {
-          match = {
-            name: decision.item.name,
-            chainCode: decision.item.chainCode!,
-            hotelCode: decision.item.hotelCode!,
-            ...(decision.item.sabreCode ? { sabreCode: decision.item.sabreCode } : {}),
-            ...(decision.item.city ? { city: decision.item.city } : {}),
-          };
-          break;
+      resolveMytourMatch = async (maxVariants?: number) => {
+        const attempts: string[] = [];
+        let seenCandidates = 0;
+        let sawAmbiguous = false;
+        const deadline = nowMs() + 30000;
+        for (const variant of variants.slice(0, Math.max(1, Math.trunc(Number(maxVariants) || variants.length)))) {
+          if (nowMs() > deadline) break;
+          attempts.push(variant);
+          const identity = await findMyTourHotel({
+            hotelName: variant,
+            limit: 10,
+          }, {
+            fetchImpl: options.fetchImpl,
+            timeoutMs: 8000,
+            // Recovery is one controlled lookup; do not multiply transport
+            // retries on top of it. Initial identity resolution keeps its
+            // existing dropped-connection retry.
+            attempts: maxVariants === 1 ? 1 : 2,
+          }).catch(() => null);
+          const usable = (identity?.offers || []).filter(item => Boolean(
+            normalizeSabreChain(item.chainCode) && normalizeSabreHotelCode(item.hotelCode),
+          ));
+          seenCandidates = Math.max(seenCandidates, usable.length);
+          if (!usable.length) continue;
+          const decision = decideHotelMatch(usable, input.hotelName, {
+            city: input.city,
+            nameOf: item => item.name,
+            cityOf: item => item.city,
+            alternateQueries: aliases,
+            // A wrong city-mate can share "Guangzhou" and "Hotel" without the
+            // brand (for example Four Seasons for a Sheraton query) and score
+            // 0.85. FlyBest's identity lookup must require the stronger match.
+            minimumScore: 0.9,
+          });
+          if (decision.status === 'matched') {
+            return {
+              match: {
+                name: decision.item.name,
+                chainCode: normalizeSabreChain(decision.item.chainCode),
+                hotelCode: normalizeSabreHotelCode(decision.item.hotelCode),
+                ...(decision.item.sabreCode ? { sabreCode: decision.item.sabreCode } : {}),
+                ...(decision.item.city ? { city: decision.item.city } : {}),
+                ...(decision.item.country ? { country: decision.item.country } : {}),
+                ...(decision.item.aid ? { aid: decision.item.aid } : {}),
+              },
+              candidateCount: usable.length,
+              ambiguous: false,
+              attempts,
+            };
+          }
+          if (decision.status === 'ambiguous') {
+            sawAmbiguous = true;
+            seenCandidates = Math.max(seenCandidates, decision.candidates.length);
+          }
         }
-      }
+        return { match: undefined, candidateCount: seenCandidates, ambiguous: sawAmbiguous, attempts };
+      };
+      const resolved = await resolveMytourMatch();
+      identityAttempts = resolved.attempts;
+      candidateCount = resolved.candidateCount;
+      identityAmbiguous = resolved.ambiguous;
+      match = resolved.match;
       if (!match) {
-        return notFoundResult('flybest', startedAt, 'SVAMI/MyTour 未解析到目标酒店的 Sabre 连锁/酒店代码（已重试并尝试英文名、别名与加城市名）；无法确认 FlyBest 权益价，未使用城市搜索猜测。', {
+        return notFoundResult('flybest', startedAt, identityAmbiguous
+          ? 'SVAMI/MyTour 返回多个同样匹配的酒店候选，酒店身份待确认；未查询 FlyBest 权益价，未选择任何编码。'
+          : 'SVAMI/MyTour 未解析到目标酒店的 Sabre 连锁/酒店代码（已重试并尝试英文名、别名与加城市名）；无法确认 FlyBest 权益价，未使用城市搜索猜测。', {
           identity_attempts: identityAttempts,
           mytour_candidates_count: candidateCount,
+          identity_status: identityAmbiguous ? 'ambiguous' : 'not_found',
+          ...(identityAmbiguous ? { identity_ambiguous: true } : {}),
         });
       }
+      candidateCount = Math.max(1, candidateCount);
     }
-    const toolResult = await client.callTool('sabre_hotel_rates_coded', {
-      hotel_code: match.hotelCode,
-      chain_code: match.chainCode,
-      hotel_name: match.name || input.hotelName,
-      check_in: input.checkIn,
-      check_out: input.checkOut,
-      adults: Math.min(8, Math.max(1, Math.trunc(Number(input.adults) || 2))),
-      with_perks: true,
-      // Ask for benefit text on more than the default cheapest five rows per
-      // programme so negotiated plans further down the list still carry their
-      // breakfast / credit / upgrade wording. FlyBest caps this at 10 and
-      // returns HTTP 422 above it.
-      perks_top_n: 10,
-      negotiated_only: false,
-      cheapest_first: true,
-      // Tool default is 60 and allows up to 400 rows, cheapest first. A cap of
-      // 6 dropped suites/villas behind cheaper unrelated rooms before matching.
-      max_rows: 400,
-      currency: String(input.currency || 'CNY').toUpperCase(),
+    if (!match.chainCode || !match.hotelCode) {
+      return notFoundResult('flybest', startedAt, '酒店 Sabre 编码无效，未发送 FlyBest 查价。', { identity_status: 'invalid' });
+    }
+    const callRates = async (current: NonNullable<typeof match>) => {
+      const toolResult = await client.callTool('sabre_hotel_rates_coded', {
+        hotel_code: current.hotelCode,
+        chain_code: current.chainCode,
+        hotel_name: current.name || input.hotelName,
+        check_in: input.checkIn,
+        check_out: input.checkOut,
+        adults: Math.min(8, Math.max(1, Math.trunc(Number(input.adults) || 2))),
+        with_perks: true,
+        // Ask for benefit text on more than the default cheapest five rows per
+        // programme so negotiated plans further down the list still carry their
+        // breakfast / credit / upgrade wording. FlyBest caps this at 10 and
+        // returns HTTP 422 above it.
+        perks_top_n: 10,
+        negotiated_only: false,
+        cheapest_first: true,
+        // Tool default is 60 and allows up to 400 rows, cheapest first. A cap of
+        // 6 dropped suites/villas behind cheaper rooms before matching.
+        max_rows: 400,
+        currency: String(input.currency || 'CNY').toUpperCase(),
+      });
+      const textContent = (toolResult.content || [])
+        .filter(item => item && item.type === 'text' && typeof item.text === 'string')
+        .map(item => String(item.text))
+        .filter(Boolean);
+      return { toolResult, textContent, fullText: textContent.join('\n') };
+    };
+    let rateCall = await callRates(match);
+    let identityRecoveryAttempted = false;
+    let identityRecoverySucceeded = false;
+    let explicitInvalidOld = false;
+    let identityInvalidReason = '';
+    const invalidOldMetadata = () => ({
+      identity_status: 'invalid',
+      sabre_identity_invalid: true,
+      sabre_identity_invalid_reason: identityInvalidReason || 'explicit_sabre_identity_invalid',
+      identity_recovery: {
+        attempted: identityRecoveryAttempted,
+        succeeded: identityRecoverySucceeded,
+      },
     });
-    const textContent = (toolResult.content || [])
-      .filter(item => item && item.type === 'text' && typeof item.text === 'string')
-      .map(item => String(item.text))
-      .filter(Boolean);
-    if (toolResult.isError) {
+    if (rateCall.toolResult.isError && isExplicitInvalidSabreError(rateCall.fullText)) {
+      identityInvalidReason = 'explicit_sabre_identity_invalid';
+      explicitInvalidOld = identityFromProfile;
+      // Only an explicit invalid-code/identity response may pause the old
+      // mapping. Timeout, rate limit, auth expiry, sold out and parse failures
+      // never enter this branch.
+      if (explicitInvalidOld && input.allowMytour !== false) {
+        identityRecoveryAttempted = true;
+        const recovery = resolveMytourMatch
+          ? await resolveMytourMatch(1)
+          : await (async () => {
+              // Codes came from a saved profile, so the normal MyTour path did
+              // not build variants. Recovery is still exactly one controlled
+              // lookup using the best supplier-facing name.
+              const supplierName = pickSupplierHotelName(input.hotelName, input.hotelNameAliases);
+              const identity = await findMyTourHotel({
+                hotelName: supplierName,
+                limit: 10,
+              }, { fetchImpl: options.fetchImpl, timeoutMs: 8000, attempts: 1 }).catch(() => null);
+              const usable = (identity?.offers || []).filter(item => Boolean(
+                normalizeSabreChain(item.chainCode) && normalizeSabreHotelCode(item.hotelCode),
+              ));
+              if (!usable.length) {
+                return { match: undefined, candidateCount: 0, ambiguous: false, attempts: [supplierName] };
+              }
+              const decision = decideHotelMatch(usable, input.hotelName, {
+                city: input.city,
+                nameOf: item => item.name,
+                cityOf: item => item.city,
+                alternateQueries: [supplierName, ...(input.hotelNameAliases || [])],
+                minimumScore: 0.9,
+              });
+              if (decision.status !== 'matched') {
+                return {
+                  match: undefined,
+                  candidateCount: usable.length,
+                  ambiguous: decision.status === 'ambiguous',
+                  attempts: [supplierName],
+                };
+              }
+              return {
+                match: {
+                  name: decision.item.name,
+                  chainCode: normalizeSabreChain(decision.item.chainCode),
+                  hotelCode: normalizeSabreHotelCode(decision.item.hotelCode),
+                  ...(decision.item.sabreCode ? { sabreCode: decision.item.sabreCode } : {}),
+                  ...(decision.item.city ? { city: decision.item.city } : {}),
+                  ...(decision.item.country ? { country: decision.item.country } : {}),
+                  ...(decision.item.aid ? { aid: decision.item.aid } : {}),
+                },
+                candidateCount: usable.length,
+                ambiguous: false,
+                attempts: [supplierName],
+              };
+            })();
+        if (recovery.match) {
+          const recoveredCall = await callRates(recovery.match);
+          const recoveredInvalid = recoveredCall.toolResult.isError
+            && isExplicitInvalidSabreError(recoveredCall.fullText);
+          if (!recoveredInvalid) {
+            match = recovery.match;
+            rateCall = recoveredCall;
+            candidateCount = Math.max(1, recovery.candidateCount);
+            identityRecoverySucceeded = true;
+            identityFromProfile = false;
+          } else {
+            return failureResult('flybest', startedAt, 'FlyBest 确认原 Sabre 编码无效，且重新查号并验证一次仍未通过；已保留原因供管理员处理，不再重复查号。', {
+              ...invalidOldMetadata(),
+              old_chain_code: formatSabreCode(verifiedChainCode, verifiedHotelCode),
+              identity_candidate_ambiguous: recovery.ambiguous,
+            }, 'IDENTITY_INVALID');
+          }
+        } else {
+          return failureResult('flybest', startedAt, recovery.ambiguous
+            ? 'FlyBest 确认原 Sabre 编码无效；重新查号存在多个匹配候选，已停止自动恢复并留待管理员确认。'
+            : 'FlyBest 确认原 Sabre 编码无效；重新查号未得到唯一已核验身份，已停止自动恢复并留待管理员处理。', {
+            ...invalidOldMetadata(),
+            old_chain_code: formatSabreCode(verifiedChainCode, verifiedHotelCode),
+            identity_candidate_ambiguous: recovery.ambiguous,
+          }, recovery.ambiguous ? 'IDENTITY_AMBIGUOUS' : 'IDENTITY_INVALID');
+        }
+      } else if (explicitInvalidOld) {
+        // MyTour helper disabled/excluded: still record the confirmed invalid
+        // mapping, but never make a second supplier call.
+        return failureResult('flybest', startedAt, 'FlyBest 确认酒店 Sabre 编码无效；酒店身份辅助渠道当前不可用，未自动重新查号。旧映射将暂停使用，等待管理员处理。', {
+          ...invalidOldMetadata(),
+          old_chain_code: formatSabreCode(verifiedChainCode, verifiedHotelCode),
+        }, 'IDENTITY_INVALID');
+      }
+    }
+    if (rateCall.toolResult.isError) {
       throw new TravelProviderError('TOOL_ERROR', 'FlyBest 工具返回错误');
     }
+    if (!match) {
+      return failureResult('flybest', startedAt, 'FlyBest 酒店身份未能确认，未解析价格。', { identity_status: 'unresolved' }, 'IDENTITY_UNRESOLVED');
+    }
+    const finalMatch = match;
+    const { toolResult, textContent, fullText } = rateCall;
     const requestedCurrency = String(input.currency || 'CNY').toUpperCase();
-    const resolvedHotel = { name: match.name, chain_code: match.chainCode, hotel_code: match.hotelCode, sabre: match.sabreCode };
-    const fullText = textContent.join('\n');
-    // A one-block FlyBest text response contains "[0]" and can look like a
-    // JSON number array to the generic JSON extractor. Treat the known
-    // rate-text shape as text, not as structured content.
-    const textRateShape = /^\s*\d+\s+rates?\s+for\s+hotel\b/im.test(fullText)
-      && /(?:^|\n)\s*\[\d+\]\s+\S+/.test(fullText);
+    const resolvedHotel = { name: finalMatch.name, chain_code: finalMatch.chainCode, hotel_code: finalMatch.hotelCode, sabre: finalMatch.sabreCode };
     let payload: unknown = toolResult.structuredContent;
     if (payload === undefined || payload === null) {
-      if (!textRateShape) {
+      if (!/^\s*\d+\s+rates?\s+for\s+hotel\b/im.test(fullText)) {
         for (const item of textContent) {
           const parsed = parseJsonText(item);
           if (parsed !== undefined) {
@@ -1249,12 +1668,68 @@ export async function queryFlyBestHotel(
         }
       }
     }
+    const responseHotelCode = flyBestResponseHotelCode({
+      payload,
+      text: fullText,
+      chainCode: finalMatch.chainCode,
+    });
+    const verifiedIdentity: VerifiedFlyBestIdentity | undefined = buildVerifiedFlyBestIdentity({
+      chainCode: finalMatch.chainCode,
+      hotelCode: finalMatch.hotelCode,
+      aid: finalMatch.aid,
+      source: identityFromProfile ? 'profile+flybest_response' : 'mytour+flybest_response',
+      candidateCount,
+      uniqueCandidate: true,
+      candidateName: finalMatch.name || input.hotelName,
+      candidateCity: finalMatch.city || input.city,
+      candidateCountry: finalMatch.country,
+      responseHotelCode,
+      verifiedAt: new Date().toISOString(),
+    });
+    const identityMetadata = (): Record<string, unknown> => ({
+      ...(verifiedIdentity ? { sabre_identity: verifiedIdentity } : {
+        sabre_identity: {
+          status: 'unverified',
+          reason: 'identity_incomplete',
+          chain_code: finalMatch.chainCode,
+          hotel_code: finalMatch.hotelCode,
+          response_hotel_code: responseHotelCode || null,
+        },
+      }),
+      ...(explicitInvalidOld ? {
+        sabre_identity_replaced_invalid: true,
+        identity_recovery: {
+          attempted: identityRecoveryAttempted,
+          succeeded: identityRecoverySucceeded,
+        },
+      } : {}),
+      ...(identityAttempts.length ? { identity_attempts: identityAttempts } : {}),
+      ...(candidateCount ? { mytour_candidates_count: candidateCount } : {}),
+    });
+    if (verifiedIdentity && responseHotelCode && responseHotelCode !== finalMatch.hotelCode) {
+      // The supplier answered for a different property: never present those
+      // prices as the requested hotel, and mark the old pair for review.
+      return notFoundResult('flybest', startedAt, 'FlyBest 回包中的酒店编号与请求不一致，已停止展示该价格并等待管理员核验身份。', {
+        resolved_hotel: resolvedHotel,
+        ...identityMetadata(),
+        sabre_identity_mismatch: true,
+        identity_recovery: { attempted: identityRecoveryAttempted, succeeded: identityRecoverySucceeded },
+      });
+    }
+    // A one-block FlyBest text response contains "[0]" and can look like a
+    // JSON number array to the generic JSON extractor. Treat the known
+    // rate-text shape as text, not as structured content.
+    const textRateShape = /(?:^|\n)\s*\[\d+\]\s+\S+/.test(fullText)
+      && (/rates?\s+for\s+hotel\b/i.test(fullText)
+        || /SHOWING\s+\d+\s+OF\s+\d+\s+ROWS/i.test(fullText)
+        || /bookable_now\s*=/i.test(fullText));
     if (payload === undefined || payload === null) {
-      const parsedText = flyBestOffersFromText(fullText, nights, requestedCurrency, match.name || input.hotelName);
+      const parsedText = flyBestOffersFromText(fullText, nights, requestedCurrency, finalMatch.name || input.hotelName);
       if (parsedText.rateBlocks > 0) {
         if (parsedText.offers.length) {
           return okResult('flybest', startedAt, parsedText.offers.sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity)), {
             resolved_hotel: resolvedHotel,
+            ...identityMetadata(),
             parse_mode: 'text_rates',
             parser_unverified: true,
             ...(parsedText.truncated || upstreamTruncatedFlag(payload) ? { upstream_truncated: true } : {}),
@@ -1264,6 +1739,12 @@ export async function queryFlyBestHotel(
             unbookable_skipped: parsedText.unbookableSkipped,
             no_price_skipped: parsedText.noPriceSkipped,
             advertised_rates: parsedText.advertisedRates,
+            declared_rows: parsedText.declaredRows,
+            received_rows: parsedText.receivedRows,
+            missing_rows: parsedText.missingRows,
+            pending_rows: parsedText.pendingRows,
+            unrecognized_rows: parsedText.unrecognizedRows,
+            row_diagnostics: parsedText.rows,
             note: 'FlyBest 直达查价：SVAMI/MyTour 查号 + sabre_hotel_rates_coded。权益价与公开价已分开；只查价不在该渠道下单。',
           });
         }
@@ -1271,17 +1752,25 @@ export async function queryFlyBestHotel(
           ? 'FlyBest 仅返回会员专属或当前不可预订的价格，未返回可对外展示的权益价/公开价'
           : 'FlyBest 未返回可解析的可订价格', {
           resolved_hotel: resolvedHotel,
+          ...identityMetadata(),
           parse_mode: 'text_empty',
           parser_unverified: true,
           rate_blocks: parsedText.rateBlocks,
           unbookable_skipped: parsedText.unbookableSkipped,
           no_price_skipped: parsedText.noPriceSkipped,
+          declared_rows: parsedText.declaredRows,
+          received_rows: parsedText.receivedRows,
+          missing_rows: parsedText.missingRows,
+          pending_rows: parsedText.pendingRows,
+          unrecognized_rows: parsedText.unrecognizedRows,
+          row_diagnostics: parsedText.rows,
           ...(parsedText.truncated ? { upstream_truncated: true } : {}),
         });
       }
       if (/\b0\s+rates?\s+for\s+hotel\b/i.test(fullText) || /Sabre returned no priced rate rows/i.test(fullText)) {
         return notFoundResult('flybest', startedAt, 'FlyBest 直达查价未返回可订房价（可能售罄、日期无房或人数不适用）；不等于该酒店没有权益价', {
           resolved_hotel: resolvedHotel,
+          ...identityMetadata(),
           parse_mode: 'text_empty',
           parser_unverified: true,
         });
@@ -1296,12 +1785,13 @@ export async function queryFlyBestHotel(
             refundable: null,
             inventoryStatus: 'unknown',
             isOnRequest: null,
-            hotelName: match.name,
+            hotelName: finalMatch.name,
             referenceText,
             priceNote: 'FlyBest 返回文字摘要，未猜测结构化价格；需按权益条款核对。',
             flyBestEstimateRate: flyBestFullPrepaymentText(fullText, requestedCurrency) ? 9 : 8,
           }], {
             resolved_hotel: resolvedHotel,
+            ...identityMetadata(),
             parse_mode: 'text',
             parser_unverified: true,
             ...(upstreamTruncatedFlag(payload) ? { upstream_truncated: true } : {}),
@@ -1309,17 +1799,59 @@ export async function queryFlyBestHotel(
           });
         }
       }
-      return notFoundResult('flybest', startedAt, 'FlyBest 未返回可解析的价格', { resolved_hotel: resolvedHotel, parse_mode: 'text_empty', parser_unverified: true });
+      return notFoundResult('flybest', startedAt, 'FlyBest 未返回可解析的价格', { resolved_hotel: resolvedHotel, ...identityMetadata(), parse_mode: 'text_empty', parser_unverified: true });
     }
     const records = findFlyBestRateRecords(payload);
-    const offers = records
-      .map(record => flyBestOfferFromRecord(record, nights, requestedCurrency, match.name || input.hotelName))
+    let offers = records
+      .map((record, index) => flyBestOfferFromRecord(record, nights, requestedCurrency, finalMatch.name || input.hotelName, index))
       .filter((offer): offer is TravelOffer => offer !== null)
       .sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity));
+    // structuredContent is preferred, but an empty/partial structured payload
+    // must not hide rows that are present in the text rendering.
+    const textSupplement = textRateShape
+      ? flyBestOffersFromText(fullText, nights, requestedCurrency, finalMatch.name || input.hotelName)
+      : undefined;
+    let mappedRows = 0;
+    let textOnlyRows = 0;
+    let sourceConflicts = 0;
+    if (textSupplement && textSupplement.offers.length) {
+      if (offers.length) {
+        const merged = flyBestMergeStructuredAndText(offers, textSupplement.offers);
+        offers = merged.offers;
+        mappedRows = merged.mapped;
+        textOnlyRows = merged.textOnly;
+        sourceConflicts = merged.conflicts;
+      } else {
+        offers = textSupplement.offers
+          .filter(offer => offer.parseStatus === 'parsed' || offer.parseStatus === undefined)
+          .map(offer => ({
+            ...offer,
+            rawDetails: { ...(offer.rawDetails || {}), sourceMappedFrom: 'text_only_after_empty_structured' },
+          }));
+        textOnlyRows = offers.length;
+      }
+    }
+    offers.sort((a, b) => (a.pricePerNight || Infinity) - (b.pricePerNight || Infinity));
     return okResult('flybest', startedAt, offers, {
       resolved_hotel: resolvedHotel,
-      parse_mode: 'structured',
+      ...identityMetadata(),
+      parse_mode: textSupplement?.offers.length
+        ? (records.length ? 'structured+text' : 'text_fallback')
+        : 'structured',
       parser_unverified: true,
+      structured_rows: records.length,
+      text_rows: textSupplement?.offers.length || 0,
+      mapped_rows: mappedRows,
+      text_only_rows: textOnlyRows,
+      source_conflicts: sourceConflicts,
+      ...(textSupplement ? {
+        declared_rows: textSupplement.declaredRows,
+        received_rows: Math.max(textSupplement.receivedRows, records.length),
+        missing_rows: textSupplement.missingRows,
+        pending_rows: textSupplement.pendingRows + offers.filter(offer => offer.parseStatus === 'pending').length,
+        unrecognized_rows: textSupplement.unrecognizedRows,
+        row_diagnostics: textSupplement.rows,
+      } : {}),
       ...(upstreamTruncatedFlag(payload) ? { upstream_truncated: true } : {}),
       note: 'FlyBest 权益价，只查价不在该渠道下单；价格结构在首次真实授权查询后仍需核对。',
     });

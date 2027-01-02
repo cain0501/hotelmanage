@@ -158,7 +158,7 @@ const quoteUi = readFileSync(new URL('../public/round8-quote-ui.js', import.meta
 const ratesUi = readFileSync(new URL('../public/exchange-rates.js', import.meta.url), 'utf8');
 assert.match(indexHtml, /id="exchangeRatePanel"/);
 assert.match(indexHtml, /exchange-rates\.js\?v=20270101-2110/);
-assert.match(indexHtml, /round8-quote-ui\.js\?v=20270102-0101/);
+assert.match(indexHtml, /round8-quote-ui\.js\?v=20270102-1645/);
 assert.match(quoteModel, /exchange_rate_to_cny/);
 assert.match(quoteUi, /r8-rate-cny/);
 assert.match(quoteUi, /r8-rate-commission/);

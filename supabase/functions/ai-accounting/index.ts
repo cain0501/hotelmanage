@@ -24,12 +24,15 @@ import {
   validateHotelComparisonQueryInput,
 } from './travel-comparison.ts';
 import { createTravelQuoteStream } from './travel-quote-stream.ts';
+import { createTravelTraceRecorder, recordTravelDisplayReceipt } from './travel-diagnostics.ts';
+import { applySabreIdentityEvent } from './travel-sabre-store.ts';
 import type {
   ActivityComparisonRequest,
   FlightComparisonRequest,
   HotelComparisonRequest,
 } from './travel-comparison.ts';
 import type { TravelComparisonContext } from './travel-comparison.ts';
+import type { TravelTraceRecorder } from './travel-diagnostics.ts';
 import { customerHotelTotal, customerTravelChannelLabel, estimateFlyBestDraft, roundTravelMoney, travelChannelCustomerEligible, travelChannelCustomerReferenceEligible } from './travel-pricing.ts';
 import { verifyBusinessContext } from './business-context.ts';
 import { rejectedBusinessContextBlocksToolCall } from './business-context-guard.ts';
@@ -1199,6 +1202,35 @@ async function recordAssistantToolCall(adminClient: any, userId: string, convers
   if (error) console.warn('assistant tool log unavailable', error.message);
 }
 
+/**
+ * Map the model's fact_ref citations back to concrete offer ids. Only the
+ * trusted, already annotated references are traversed.
+ */
+function travelOfferIdsForFactRefs(
+  refs: string[],
+  references: Array<{ batchId: string; reference: Record<string, unknown> }>,
+): string[] {
+  const wanted = new Set((refs || []).filter(Boolean));
+  if (!wanted.size) return [];
+  const ids = new Set<string>();
+  const visit = (value: unknown, depth: number) => {
+    if (!value || depth > 10) return;
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+    if (typeof value !== 'object') return;
+    const record = value as Record<string, unknown>;
+    if (typeof record.fact_ref === 'string' && wanted.has(record.fact_ref)
+      && typeof record.offer_id === 'string' && record.offer_id) {
+      ids.add(record.offer_id);
+    }
+    for (const item of Object.values(record)) visit(item, depth + 1);
+  };
+  for (const item of references) visit(item.reference, 0);
+  return Array.from(ids);
+}
+
 async function persistPendingAction(adminClient: any, userId: string, conversationId: string | null, runId: string | null, action: Record<string, unknown>) {
   if (!adminClient) throw new Error('服务端暂未启用待确认任务存储，请先完成数据库迁移');
   const { data, error } = await adminClient
@@ -1619,7 +1651,7 @@ function buildOrderDraftFromVisibleOffer(args: Record<string, unknown>, context:
   };
 }
 
-async function executeChatTool(toolName: string, args: Record<string, unknown>, client: any, today: string, hasMaterials = false, executionContext: { conversationId?: string | null; userId?: string; customerTravelView?: boolean; customerPointsView?: boolean; writeBlocked?: boolean; adminClient?: any; travelRuntime?: TravelRuntime | null; travelAccess?: TravelAvailability | null; recentTravelContext?: Record<string, unknown> | null; travelScope?: TravelTaskScope | null } = {}) {
+async function executeChatTool(toolName: string, args: Record<string, unknown>, client: any, today: string, hasMaterials = false, executionContext: { conversationId?: string | null; userId?: string; customerTravelView?: boolean; customerPointsView?: boolean; writeBlocked?: boolean; adminClient?: any; travelRuntime?: TravelRuntime | null; travelAccess?: TravelAvailability | null; recentTravelContext?: Record<string, unknown> | null; travelScope?: TravelTaskScope | null; runId?: string | null; toolCallId?: string | null; profileRole?: string; permissions?: Record<string, boolean>; onTravelTrace?: (recorder: TravelTraceRecorder) => void } = {}) {
   if (executionContext.writeBlocked === true && DRAFT_WRITE_TOOL_NAMES.includes(toolName)) {
     throw new Error('当前请求明确暂不录入或仅核对/查重，不能调用写入工具。');
   }
@@ -1705,6 +1737,35 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
     if (!access || !allowed) throw new Error('当前没有可用的旅行查询渠道，未发送查询。');
     const runtime = executionContext.travelRuntime;
     if (!runtime || runtime.settingsReady !== true) throw new Error('旅行渠道配置暂不可用，未发送查询。');
+    const refreshRequested = travelStringList(args.refresh_channels).length > 0;
+    const traceRecorder = toolName === 'compare_travel_hotels' && executionContext.userId && executionContext.adminClient
+      ? createTravelTraceRecorder({
+          adminClient: executionContext.adminClient,
+          userId: executionContext.userId,
+          entry: refreshRequested ? 'refresh' : 'chat',
+          role: customerTravelView
+            ? (executionContext.profileRole === 'vip' ? 'vip' : 'user')
+            : 'internal',
+          customerView: customerTravelView,
+          customerPointsView,
+          permissions: executionContext.permissions || {},
+          conversationId: executionContext.conversationId || null,
+          runId: executionContext.runId || null,
+          toolCallId: executionContext.toolCallId || null,
+          toolName,
+          sampleAllowed: Deno.env.get('TRAVEL_DIAGNOSTIC_SAMPLE_RETENTION_PERMITTED') === 'true',
+          identityCodesAllowed: Deno.env.get('SABRE_IDENTITY_RETENTION_PERMITTED') === 'true',
+        })
+      : undefined;
+    if (traceRecorder) executionContext.onTravelTrace?.(traceRecorder);
+    if (traceRecorder) {
+      traceRecorder.record('model_tool_call', {
+        tool_name: toolName,
+        arguments: args,
+        refresh_channels: travelStringList(args.refresh_channels),
+      });
+    }
+    const sabreRetentionPermitted = Deno.env.get('SABRE_IDENTITY_RETENTION_PERMITTED') === 'true';
     const comparisonContext = {
       ...runtime,
       customerTravelView,
@@ -1729,11 +1790,42 @@ async function executeChatTool(toolName: string, args: Record<string, unknown>, 
           await recordTravelChannelObservations(executionContext.adminClient, observations);
         }
       },
+      ...(traceRecorder ? { trace: traceRecorder } : {}),
+      ...(traceRecorder ? {
+        requestId: traceRecorder.traceId,
+        onSabreIdentity: async (event: Parameters<typeof applySabreIdentityEvent>[1]['event']) => {
+          if (!executionContext.adminClient || !executionContext.userId) return;
+          try {
+            const result = await applySabreIdentityEvent(executionContext.adminClient, {
+              userId: executionContext.userId,
+              event,
+              retentionPermitted: sabreRetentionPermitted,
+              traceId: traceRecorder.traceId,
+            });
+            traceRecorder.record(result.saved ? 'identity_write' : 'identity_write_skipped', {
+              action: result.action,
+              reason: result.reason,
+              match_key: result.matchKey,
+              before: result.before,
+              after: result.after,
+              history_saved: result.historySaved,
+            });
+            if (result.ok === false) traceRecorder.record('save_failed', { reason: result.reason, error: result.error });
+          } catch {
+            traceRecorder.record('save_failed', { reason: 'unexpected_identity_write_error' });
+          }
+        },
+      } : {}),
     };
     if (toolName === 'compare_travel_hotels') {
-      return {
-        travel_reference: await runTravelHotelComparison(buildHotelComparisonRequest(args, { defaultOneNight: true }), comparisonContext),
-      };
+      try {
+        return {
+          travel_reference: await runTravelHotelComparison(buildHotelComparisonRequest(args, { defaultOneNight: true }), comparisonContext),
+        };
+      } catch (error) {
+        await traceRecorder?.complete(null, { status: 'error', warning: { tool_error: true } });
+        throw error;
+      }
     }
     if (toolName === 'search_travel_flights') {
       return {
@@ -2632,6 +2724,22 @@ Deno.serve(async (request) => {
     // VIP is a server-verified profile role; ordinary customer accounts keep
     // points hidden even when the browser tries to claim VIP.
     const customerPointsView = customerTravelView && profile.role === 'vip';
+    if (mode === 'travel_trace_receipt') {
+      const traceId = typeof body?.trace_id === 'string' ? body.trace_id.trim().slice(0, 120) : '';
+      if (!traceId || !adminClient) return json({ error: '缺少可记录的查询编号' }, 400);
+      const receipt = await recordTravelDisplayReceipt(adminClient, {
+        userId: user.id,
+        traceId,
+        renderedOfferIds: Array.isArray(body?.rendered_offer_ids) ? body.rendered_offer_ids.map(String) : [],
+        filters: body?.filters && typeof body.filters === 'object' && !Array.isArray(body.filters)
+          ? body.filters as Record<string, unknown>
+          : {},
+        page: Number(body?.page || 1),
+        collapsedGroups: Array.isArray(body?.collapsed_groups) ? body.collapsed_groups.map(String) : [],
+        source: typeof body?.source === 'string' ? body.source : 'client_receipt',
+      });
+      return json({ data: receipt }, receipt.ok ? 200 : 404);
+    }
     if (mode === 'travel_quote') {
       const availability = await resolveTravelAvailability(adminClient, user.id, customerTravelView, customerPointsView);
       const runtime = availability.runtime;
@@ -2692,6 +2800,48 @@ Deno.serve(async (request) => {
         ? body.request_id
         : crypto.randomUUID();
       const conversationId = directConversationId;
+      const refreshRequested = travelStringList(effectiveQuery.refresh_channels).length > 0;
+      let parentTraceId: string | null = null;
+      if (refreshRequested && adminClient && conversationId) {
+        try {
+          const { data: previousTrace } = await adminClient
+            .from('travel_query_traces')
+            .select('trace_id')
+            .eq('user_id', user.id)
+            .eq('conversation_id', conversationId)
+            .order('started_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (previousTrace?.trace_id) parentTraceId = String(previousTrace.trace_id);
+        } catch {
+          // Parent linkage is best effort and never blocks a refresh.
+        }
+      }
+      const travelTrace = createTravelTraceRecorder({
+        adminClient,
+        userId: user.id,
+        entry: refreshRequested ? 'refresh' : 'direct',
+        role: customerTravelView ? (profile.role === 'vip' ? 'vip' : 'user') : 'internal',
+        customerView: customerTravelView,
+        customerPointsView,
+        permissions: {
+          ai_use: true,
+          travel_raw_price: !customerTravelView,
+          customer_points_view: customerPointsView,
+          admin_diagnostics: profile.role === 'admin',
+        },
+        conversationId,
+        parentTraceId,
+        requestId,
+        sampleAllowed: Deno.env.get('TRAVEL_DIAGNOSTIC_SAMPLE_RETENTION_PERMITTED') === 'true',
+        identityCodesAllowed: Deno.env.get('SABRE_IDENTITY_RETENTION_PERMITTED') === 'true',
+      });
+      travelTrace.record('direct_request', {
+        refresh_channels: travelStringList(effectiveQuery.refresh_channels),
+        parent_trace_id: parentTraceId,
+        source: refreshRequested ? 'manual_refresh' : 'direct_quote_form',
+      });
+      const sabreRetentionPermitted = Deno.env.get('SABRE_IDENTITY_RETENTION_PERMITTED') === 'true';
       const comparisonContext: TravelComparisonContext = {
         ...runtime,
         customerTravelView,
@@ -2707,6 +2857,29 @@ Deno.serve(async (request) => {
             },
             observe: async (observations: Parameters<typeof recordTravelChannelObservations>[1]) => {
           if (adminClient) await recordTravelChannelObservations(adminClient, observations);
+        },
+        trace: travelTrace,
+        onSabreIdentity: async (event) => {
+          if (!adminClient) return;
+          try {
+            const result = await applySabreIdentityEvent(adminClient, {
+              userId: user.id,
+              event,
+              retentionPermitted: sabreRetentionPermitted,
+              traceId: travelTrace.traceId,
+            });
+            travelTrace.record(result.saved ? 'identity_write' : 'identity_write_skipped', {
+              action: result.action,
+              reason: result.reason,
+              match_key: result.matchKey,
+              before: result.before,
+              after: result.after,
+              history_saved: result.historySaved,
+            });
+            if (result.ok === false) travelTrace.record('save_failed', { reason: result.reason, error: result.error });
+          } catch {
+            travelTrace.record('save_failed', { reason: 'unexpected_identity_write_error' });
+          }
         },
       };
       const stream = createTravelQuoteStream(hotelRequest, comparisonContext, {
@@ -2899,6 +3072,7 @@ Deno.serve(async (request) => {
       const queryResults: Record<string, unknown>[] = [];
       const travelResults: Record<string, unknown>[] = [];
       const travelFactReferences: Array<{ batchId: string; reference: Record<string, unknown> }> = [];
+      const travelTraceRecorders: TravelTraceRecorder[] = [];
       const toolCalls: Array<Record<string, unknown>> = [];
       // Five tool-capable model rounds plus one reserved, no-tool finalization
       // keep the total model-call budget at six. The finalization call is not
@@ -3115,6 +3289,29 @@ Deno.serve(async (request) => {
             answer: `${String(finalData.answer || '').trim()}\n\n本轮未能完成最终整理，以上为已经取得的结果；未完成的部分可缩小范围后重试。`,
           };
         }
+        if (travelTraceRecorders.length && (travelFactReferences.length || travelResults.length)) {
+          try {
+            const citedRefs = [
+              ...extractTravelFactRefs(finalData.travel_refs),
+              ...(Array.isArray(finalData.recommendations)
+                ? finalData.recommendations.flatMap(item =>
+                    item && typeof item === 'object' && typeof (item as Record<string, unknown>).fact_ref === 'string'
+                      ? [String((item as Record<string, unknown>).fact_ref)]
+                      : [])
+                : []),
+            ];
+            const annotatedRefs = travelFactReferences.map(item => ({
+              batchId: item.batchId,
+              reference: annotateTravelReference(item.reference, item.batchId),
+            }));
+            const citedOfferIds = travelOfferIdsForFactRefs(citedRefs, annotatedRefs);
+            for (const recorder of travelTraceRecorders) {
+              await recorder.markModelReferences(citedOfferIds);
+            }
+          } catch {
+            // Diagnostics are best effort.
+          }
+        }
         const restrictedTravelToolUsed = travelResults.some(result => !isCustomerSafeTravelReference(result));
         const restrictedRecentTravelSearchUsed = !customerTravelView && Boolean(recentTravelSearch);
         const travelContextProtected = restrictedTravelContextAtStart
@@ -3289,6 +3486,15 @@ Deno.serve(async (request) => {
               toolResult = await executeChatTool(toolName, normalizedArgs, userClient, today, route.includeMaterials, {
                 conversationId,
                 userId: user.id,
+                runId,
+                toolCallId: call.id,
+                profileRole: profile.role,
+                permissions: {
+                  ai_use: true,
+                  travel_raw_price: !customerTravelView,
+                  customer_points_view: customerPointsView,
+                  admin_diagnostics: profile.role === 'admin',
+                },
                 customerTravelView,
                 customerPointsView,
                 writeBlocked: route.writeBlocked,
@@ -3297,6 +3503,9 @@ Deno.serve(async (request) => {
                 travelAccess: travelAvailability,
                 recentTravelContext,
                 travelScope,
+                onTravelTrace: recorder => {
+                  travelTraceRecorders.push(recorder);
+                },
               });
             } catch (error) {
               toolResult = { error: error instanceof Error ? error.message : '工具执行失败' };

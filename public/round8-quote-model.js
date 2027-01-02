@@ -307,6 +307,7 @@
       'total_offers', 'matched_offers', 'returned_offers', 'room_type_count',
       'matched_room_type_count', 'returned_room_count', 'truncated', 'keyword',
       'keyword_matched', 'fallback_used', 'upstream_truncated',
+      'page_size', 'first_page_visible',
     ]) {
       if (summary[field] !== undefined) safe[field] = summary[field];
     }
@@ -351,6 +352,7 @@
         child_ages: query.child_ages, currency: query.currency, room_keyword: query.room_keyword || null,
       },
       retrieved_at: result.retrieved_at,
+      ...(text(result.trace_id) ? { trace_id: text(result.trace_id) } : {}),
       rows: (Array.isArray(result.rows) ? result.rows : []).map(row => {
         const rawOffers = Array.isArray(row?.offers) ? row.offers : [];
         // Do not leave an empty points row behind for an ordinary account:

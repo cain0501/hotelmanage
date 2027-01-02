@@ -87,6 +87,13 @@ import type {
 import { convertCurrencyToCny, exchangeRateToCny } from '../_shared/currency.ts';
 import type { ExchangeRateBook } from '../_shared/currency.ts';
 import { loadCurrencyExchangeRates } from './exchange-rates.ts';
+import {
+  resolveSabreCodes,
+  sabreCodesFromProfile,
+  sabreCodeState,
+  type SabreCodeResolution,
+  type VerifiedFlyBestIdentity,
+} from './travel-sabre-identity.ts';
 
 export type TravelComparisonContext = {
   env?: EnvReader;
@@ -134,6 +141,59 @@ export type TravelComparisonContext = {
   mytourHelperAvailable?: boolean;
   /** Optional service-role telemetry sink. Failures never affect query results. */
   observe?: (observations: TravelChannelObservation[]) => Promise<void> | void;
+  /**
+   * Round 10 trusted callback. Called only after FlyBest was selected for this
+   * query, its response verified (or explicitly invalidated) the Sabre pair,
+   * and the caller confirmed retention permission. Offline replay and
+   * simulations never install this callback.
+   */
+  onSabreIdentity?: (event: SabreIdentityEvent) => Promise<void> | void;
+  /** Offline replay: adapter results supplied from a retained/redacted sample. */
+  offlineReplay?: boolean;
+  replayAdapterResults?: Record<string, AdapterResult<TravelOffer>>;
+  /** Offline replay uses the exact saved effective channel configuration. */
+  channelViews?: TravelChannelAdminView[];
+  /** Deterministic opaque ids for repeatable replay results. */
+  deterministicIdSalt?: string;
+  /** Trace recorder for round 10 diagnostics; failures must never block pricing. */
+  trace?: TravelComparisonTraceSink;
+};
+
+export type SabreIdentityEvent = {
+  kind: 'verified' | 'invalid' | 'response_unverified' | 'conflict';
+  identity?: VerifiedFlyBestIdentity;
+  chainCode?: string;
+  hotelCode?: string;
+  explicitInvalid?: boolean;
+  /** The old pair was explicitly invalid; this verified pair may replace it. */
+  replacedInvalidOld?: boolean;
+  reason?: string;
+  query: {
+    hotelName: string;
+    hotelNameEn?: string;
+    city?: string;
+    country?: string;
+  };
+  aliases?: string[];
+  traceId?: string;
+  occurredAt: string;
+};
+
+export type TravelComparisonTraceSink = {
+  readonly traceId?: string;
+  record?: (kind: string, payload: Record<string, unknown>) => void | Promise<void>;
+  channelSample?: (channelId: string, result: AdapterResult<TravelOffer>) => void | Promise<void>;
+  offer?: (offer: Record<string, unknown>) => void | Promise<void>;
+  modelReference?: (offerIds: string[]) => void | Promise<void>;
+  channelResult?: (entry: Record<string, unknown>) => void;
+  setQuery?: (query: Record<string, unknown>) => void;
+  setConfig?: (config: Record<string, unknown>) => void;
+  setDecision?: (decision: Record<string, unknown>) => void;
+  markStatus?: (status: string, warning?: Record<string, unknown>) => void;
+  complete?: (
+    result?: HotelComparisonResult | null,
+    extra?: { status?: string; warning?: Record<string, unknown>; elapsedMs?: number },
+  ) => Promise<void> | void;
 };
 
 export type ConfirmedHotelProfile = {
@@ -153,6 +213,16 @@ export type ConfirmedHotelProfile = {
   perksEligibility?: 'confirmed' | 'not_applicable' | 'unknown';
   eligibilityVerifiedAt?: string;
   profileVerifiedAt?: string;
+  /** Round 10 identity verification metadata stored on this profile row. */
+  matchKey?: string;
+  countryCode?: string;
+  sabreIdentityStatus?: 'unverified' | 'verified' | 'pending_confirmation' | 'suspended';
+  sabreIdentitySource?: string;
+  sabreIdentityAid?: string;
+  sabreVerifiedAt?: string;
+  sabreValidationNote?: string;
+  sabreManualLock?: boolean;
+  identityVersion?: number;
 };
 
 const normalizeEligibility = (value: unknown): 'confirmed' | 'not_applicable' | 'unknown' => {
@@ -160,19 +230,26 @@ const normalizeEligibility = (value: unknown): 'confirmed' | 'not_applicable' | 
   return text === 'confirmed' || text === 'not_applicable' ? text : 'unknown';
 };
 
-function parseSabreCode(value: string | undefined): { chainCode?: string; hotelCode?: string } {
-  const match = String(value || '').trim().match(/^([A-Za-z0-9]{2,3})\s*[:\- ]?\s*(\d{1,8})$/);
-  if (!match) return {};
-  return { chainCode: match[1].toUpperCase(), hotelCode: match[2] };
-}
-
 /** Reuse either explicit chain/hotel fields or a profile's combined Sabre code. */
 export function sabreCodesForProfile(profile: ConfirmedHotelProfile | undefined): { chainCode?: string; hotelCode?: string } {
-  if (profile?.chainCode && profile?.hotelCode) {
-    return { chainCode: profile.chainCode, hotelCode: profile.hotelCode };
-  }
-  return parseSabreCode(profile?.sabreCode);
+  // Suspended or conflicting mappings must not be used for another paid
+  // query until an administrator or a verified recovery resolves them.
+  if (profile?.sabreIdentityStatus === 'suspended' || profile?.sabreIdentityStatus === 'pending_confirmation') return {};
+  return sabreCodesFromProfile(profile);
 }
+
+export function sabreResolutionForProfile(profile: ConfirmedHotelProfile | undefined): SabreCodeResolution {
+  const resolution = resolveSabreCodes(profile);
+  if (profile?.sabreIdentityStatus === 'suspended') {
+    return { ...resolution, state: 'invalid', reasons: ['identity_suspended'] };
+  }
+  if (profile?.sabreIdentityStatus === 'pending_confirmation') {
+    return { ...resolution, state: 'conflict', reasons: ['identity_pending_confirmation'] };
+  }
+  return resolution;
+}
+
+export { sabreCodeState };
 
 function firstNonEmpty(values: Array<string | undefined>): string | undefined {
   return values.map(value => String(value || '').trim()).find(Boolean) || undefined;
@@ -239,11 +316,26 @@ function mergeConfirmedHotelProfiles(profiles: ConfirmedHotelProfile[]): Confirm
     perksEligibility,
     eligibilityVerifiedAt: verifiedAt,
     profileVerifiedAt: latestDate(profiles.map(profile => profile.profileVerifiedAt)),
+    matchKey: firstNonEmpty(profiles.map(profile => profile.matchKey)),
+    countryCode: firstNonEmpty(profiles.map(profile => profile.countryCode)),
+    sabreIdentityStatus: (() => {
+      const statuses = profiles.map(profile => profile.sabreIdentityStatus).filter(Boolean);
+      if (statuses.includes('suspended')) return 'suspended';
+      if (statuses.includes('pending_confirmation')) return 'pending_confirmation';
+      if (statuses.includes('verified')) return 'verified';
+      return statuses.length ? 'unverified' : undefined;
+    })(),
+    sabreIdentitySource: firstNonEmpty(profiles.map(profile => profile.sabreIdentitySource)),
+    sabreIdentityAid: uniqueField(profiles.map(profile => profile.sabreIdentityAid)),
+    sabreVerifiedAt: latestDate(profiles.map(profile => profile.sabreVerifiedAt)),
+    sabreValidationNote: uniqueField(profiles.map(profile => profile.sabreValidationNote)),
+    sabreManualLock: profiles.some(profile => profile.sabreManualLock === true),
+    identityVersion: Math.max(...profiles.map(profile => Number(profile.identityVersion) || 0)),
   };
 }
 
 export function findConfirmedHotelProfile(
-  input: Pick<HotelComparisonRequest, 'hotelName' | 'city' | 'hotelNameEn'>,
+  input: Pick<HotelComparisonRequest, 'hotelName' | 'city' | 'hotelNameEn' | 'country'>,
   profiles: ConfirmedHotelProfile[] | undefined,
 ): ConfirmedHotelProfile | undefined {
   if (!Array.isArray(profiles) || !profiles.length) return undefined;
@@ -252,6 +344,10 @@ export function findConfirmedHotelProfile(
     const names = [profile.hotelName, profile.hotelNameEn, ...(profile.aliases || [])].filter(Boolean) as string[];
     const nameMatched = queryNames.some(queryName => names.some(name => hotelNameMatchScore(queryName, name) >= 0.9));
     if (!nameMatched) return false;
+    if (input.country && profile.countryCode
+      && String(input.country).normalize('NFKC').toLowerCase() !== String(profile.countryCode).normalize('NFKC').toLowerCase()) {
+      return false;
+    }
     if (!input.city || !profile.city) return true;
     if (cityNamesCompatible(input.city, profile.city)) return true;
     // The supplier/tool may use an English city ("Guangzhou") while the
@@ -390,6 +486,11 @@ export type ComparisonOffer = {
   points_value_basis?: string;
   hotel_name?: string;
   is_customer_price?: boolean;
+  /** Round 10 source-line trace fields (internal diagnostics only). */
+  source_row_id?: string;
+  raw_index?: number;
+  parse_status?: string;
+  parse_reasons?: string[];
 };
 
 export type HotelMatchSummary = {
@@ -403,6 +504,9 @@ export type HotelMatchSummary = {
   keyword: string | null;
   keyword_matched: boolean | null;
   fallback_used: boolean;
+  /** Round 10: 20 is a page size, never a permanent truncation ceiling. */
+  page_size?: number;
+  first_page_visible?: number;
   /** True only when the supplier explicitly reported that its own row cap cut the list. */
   upstream_truncated?: boolean;
 };
@@ -538,6 +642,8 @@ export type HotelComparisonResult = {
     skipped: HotelPlanSkipped[];
     cache?: { hits: string[]; misses: string[] };
   };
+  /** Opaque safe query number; ordinary users may copy it without diagnostics access. */
+  trace_id?: string;
   customer_pricing: boolean;
   customer_sanitized?: boolean;
   customer_quotes?: CustomerQuotePlan[];
@@ -1599,6 +1705,12 @@ export function buildInternalHotelOffer(
       }
     : {};
   const offerId = travelOfferId(channelId, offer, idSalt);
+  const diagnosticFields = {
+    ...(offer.sourceRowId ? { source_row_id: offer.sourceRowId } : {}),
+    ...(typeof offer.rawIndex === 'number' ? { raw_index: offer.rawIndex } : {}),
+    ...(offer.parseStatus ? { parse_status: offer.parseStatus } : {}),
+    ...(offer.parseReasons?.length ? { parse_reasons: offer.parseReasons } : {}),
+  };
   const bedClass = travelOfferBedClass(offer);
   // FlyBest sometimes returns a text summary instead of structured rates.
   // Its explicit meal wording (for example "含双人早餐") is still useful for
@@ -1636,6 +1748,7 @@ export function buildInternalHotelOffer(
       is_on_request: offer.isOnRequest ?? null,
       price_note: neutralizeOfferNote(offer, label),
       hotel_name: offer.hotelName,
+      ...diagnosticFields,
     };
   }
   if (offer.priceKind === 'reference_text') {
@@ -1658,6 +1771,7 @@ export function buildInternalHotelOffer(
       price_note: neutralizeOfferNote(offer, label),
       reference_text: offer.referenceText ? neutralized(offer.referenceText, label) : undefined,
       hotel_name: offer.hotelName,
+      ...diagnosticFields,
     };
   }
   const internalTotal: number | undefined = offer.totalPrice;
@@ -1701,6 +1815,7 @@ export function buildInternalHotelOffer(
     ...(offer.commissionRatePercent !== undefined ? { commission_rate_percent: offer.commissionRatePercent } : {}),
     ...(offer.commissionBasis !== undefined ? { commission_basis: offer.commissionBasis } : {}),
     hotel_name: offer.hotelName,
+    ...diagnosticFields,
   };
 }
 
@@ -1789,6 +1904,7 @@ export function buildCustomerHotelOffer(
   if (channelId === 'flybest' && offer.priceKind !== 'perks') return null;
   if (offer.priceKind !== 'cash' && offer.priceKind !== 'perks') return null;
   if (offer.isSandbox === true) return null;
+  if (offer.parseStatus === 'pending' || offer.parseStatus === 'unknown' || offer.parseStatus === 'unbookable') return null;
   if (!offer.currency) return null;
   const total = customerHotelTotal(channelId, {
     totalPrice: offer.totalPrice,
@@ -1921,7 +2037,8 @@ function selectedViewResultMessage(view: TravelChannelAdminView, kind: 'hotel' |
   return '';
 }
 
-const HOTEL_OFFER_DISPLAY_LIMIT = 20;
+const HOTEL_OFFER_PAGE_SIZE = 20;
+const HOTEL_FIRST_PAGE_OFFERS = 5;
 
 function emptyMatchSummary(keyword: string | undefined): HotelMatchSummary {
   const rawKeyword = String(keyword || '').trim();
@@ -1972,22 +2089,13 @@ function summarizeHotelOffers(
   const fallbackUsed = Boolean(rawKeyword && hasRaw && matched.length === 0);
   const selected = fallbackUsed ? raw : matched;
 
-  const grouped: TravelOffer[] = [];
-  const byKey = new Map<string, TravelOffer>();
-  for (const offer of selected) {
-    if (offer.priceKind === 'reference_text') {
-      grouped.push(offer);
-      continue;
-    }
-    const key = `${offer.priceKind}|${offer.priceBasis ?? ''}|${travelOfferGroupKey(offer)}`;
-    const current = byKey.get(key);
-    if (!current || offerPriceForKey(offer) < offerPriceForKey(current)) {
-      byKey.set(key, offer);
-    }
-  }
-  grouped.push(...byKey.values());
+  // Keep every original row. Similar rows are grouped for presentation and
+  // strict comparison separately; grouping must not delete a distinct plan.
+  const grouped: TravelOffer[] = [...selected];
   grouped.sort((a, b) => offerPriceForKey(a) - offerPriceForKey(b));
-  const shown = grouped.slice(0, HOTEL_OFFER_DISPLAY_LIMIT);
+  // Round 10: keep every role-visible proposal. Five is the first-screen
+  // preview and twenty is a page size; neither is a permanent truncation.
+  const shown = grouped;
 
   const rawRooms = new Set(raw.map(offerRoomKey));
   const matchedRooms = new Set(selected.map(offerRoomKey));
@@ -1999,10 +2107,12 @@ function summarizeHotelOffers(
     room_type_count: rawRooms.size,
     matched_room_type_count: rawKeyword ? (keywordMatched ? matchedRooms.size : 0) : rawRooms.size,
     returned_room_count: returnedRooms.size,
-    truncated: grouped.length > shown.length,
+    truncated: false,
     keyword: rawKeyword || null,
     keyword_matched: keywordMatched,
     fallback_used: fallbackUsed,
+    page_size: HOTEL_OFFER_PAGE_SIZE,
+    first_page_visible: Math.min(HOTEL_FIRST_PAGE_OFFERS, shown.length),
     ...(result.metadata?.upstream_truncated === true ? { upstream_truncated: true } : {}),
   };
   let message = result.message;
@@ -2016,6 +2126,34 @@ function summarizeHotelOffers(
   };
 }
 
+/**
+ * Customer-visible counts must never reveal how many internal/role-hidden
+ * rows were filtered. Keep only the customer projection's own totals and the
+ * supplier's explicit truncation warning.
+ */
+function customerVisibleMatchSummary(
+  summary: HotelMatchSummary,
+  offers: ComparisonOffer[],
+): HotelMatchSummary {
+  const rooms = new Set(offers.map(offer => offerRoomKey({
+    roomName: offer.room_name,
+    priceKind: offer.price_kind,
+  } as TravelOffer)));
+  const visible = offers.length;
+  return {
+    ...summary,
+    total_offers: visible,
+    matched_offers: visible,
+    returned_offers: visible,
+    room_type_count: rooms.size,
+    matched_room_type_count: rooms.size,
+    returned_room_count: rooms.size,
+    truncated: false,
+    keyword_matched: summary.keyword ? (visible > 0) : null,
+    first_page_visible: Math.min(5, visible),
+  };
+}
+
 async function runHotelAdapter(
   view: TravelChannelAdminView,
   input: HotelComparisonRequest,
@@ -2023,6 +2161,25 @@ async function runHotelAdapter(
   env: EnvReader,
   nights: number,
 ): Promise<AdapterResult<TravelOffer>> {
+  if (context.offlineReplay) {
+    const saved = context.replayAdapterResults?.[view.id];
+    if (saved && typeof saved === 'object') {
+      return {
+        ...saved,
+        offers: Array.isArray(saved.offers) ? saved.offers.map(offer => ({ ...offer })) : [],
+        metadata: { ...(saved.metadata || {}), replay_source: 'retained_sample' },
+      };
+    }
+    return {
+      ...failureResult<TravelOffer>(
+        view.id,
+        nowMs(),
+        '离线样本未包含该渠道的解析输出，只能重放到当前层；未回源供应商。',
+        { replay_missing_channel: true },
+        'REPLAY_MISSING_CHANNEL',
+      ),
+    };
+  }
   const fetchImpl = context.fetchImpl;
   const now = context.now;
   const rooms = Math.trunc(input.rooms || 1);
@@ -2113,9 +2270,15 @@ async function runHotelAdapter(
         const startedAt = nowMs();
         return needsInputResult('flybest', startedAt, 'FlyBest 权益房接口当前只按单间入住人数查询，不能确认多间房总价；请改为 1 间房或单独核对。');
       }
-      const verifiedSabre = Boolean(context.hotelProfile?.chainCode && context.hotelProfile?.hotelCode);
+      const resolvedSabre = sabreResolutionForProfile(context.hotelProfile);
+      const verifiedSabre = resolvedSabre.state === 'valid' && Boolean(resolvedSabre.chainCode && resolvedSabre.hotelCode);
       if (!verifiedSabre && context.mytourHelperAvailable === false) {
-        return needsInputResult('flybest', nowMs(), '酒店身份辅助渠道当前已停用，未查询 FlyBest 权益价。');
+        const reason = resolvedSabre.state === 'conflict'
+          ? '酒店资料中的 Sabre 编码冲突或待管理员确认，酒店身份辅助渠道当前已停用；未查询 FlyBest 权益价，也未覆盖原编码。'
+          : resolvedSabre.state === 'invalid'
+            ? '酒店资料中的 Sabre 编码已暂停或无效，酒店身份辅助渠道当前已停用；未查询 FlyBest 权益价。'
+            : '酒店身份辅助渠道当前已停用，未查询 FlyBest 权益价。';
+        return needsInputResult('flybest', nowMs(), reason);
       }
       let token = '';
       if (context.oauthClient?.from) {
@@ -2141,11 +2304,15 @@ async function runHotelAdapter(
         checkOut: input.checkOut,
         adults,
         currency: input.currency,
-        ...(() => {
-          const codes = sabreCodesForProfile(context.hotelProfile);
-          return { chainCode: codes.chainCode, hotelCode: codes.hotelCode };
-        })(),
-        sabreCode: context.hotelProfile?.sabreCode,
+        chainCode: resolvedSabre.chainCode,
+        hotelCode: resolvedSabre.hotelCode,
+        sabreCode: verifiedSabre ? resolvedSabre.sabreCode : undefined,
+        allowMytour: context.mytourHelperAvailable !== false,
+        identitySource: context.hotelProfile?.sabreIdentitySource,
+        identityVerifiedAt: context.hotelProfile?.sabreVerifiedAt,
+        identityAid: context.hotelProfile?.sabreIdentityAid,
+        identityManualLock: context.hotelProfile?.sabreManualLock,
+        identityStatus: context.hotelProfile?.sabreIdentityStatus,
       } satisfies FlyBestHotelInput, { accessToken: token, fetchImpl });
     }
     default: {
@@ -2298,9 +2465,10 @@ export async function runTravelHotelComparison(
   // Per-request random salt keeps customer-facing opaque IDs from being a
   // stable lookup table for internal channel ids, while all events, rows and
   // customer quote references inside this request still share one identity.
-  const idSalt = typeof globalThis.crypto?.randomUUID === 'function'
-    ? globalThis.crypto.randomUUID()
-    : `r8-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const idSalt = context.deterministicIdSalt
+    || (typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : `r8-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const { nights, rooms, adults, children, childAges, currency } = validateHotelComparisonRequest(input);
   const statuses = travelChannelStatuses(env, { authorized: context.flybestToken ? { flybest: true } : undefined });
   const mergedViews = mergeTravelChannelSettings(
@@ -2313,7 +2481,7 @@ export async function runTravelHotelComparison(
   // A failed preference read must never silently restore a disabled channel or
   // auto-spend on a paid one. Fail closed for every channel in this request.
   const views = settingsReady
-    ? mergedViews
+    ? (Array.isArray(context.channelViews) && context.channelViews.length ? context.channelViews : mergedViews)
     : mergedViews.map(view => ({
         ...view,
         enabled: false,
@@ -2324,6 +2492,7 @@ export async function runTravelHotelComparison(
   const selection = selectChannelsForKind(views, 'hotel', input.channels);
   if (selection.unknown.length) throw new Error(`未知渠道：${selection.unknown.join('、')}`);
   const hotelProfile = findConfirmedHotelProfile(input, context.confirmedHotelProfiles);
+  const profileSabre = sabreCodesForProfile(hotelProfile);
   const inferredChain = inferLoyaltyChainFromHotelNames(loyaltyNamesForHotel(input, hotelProfile));
   const effectiveChain = String(input.directrateChain || hotelProfile?.loyaltyProgram || inferredChain || '').trim();
   const effectiveDirectrateCode = String(input.directrateHotelCode || hotelProfile?.directrateHotelCode || '').trim();
@@ -2335,6 +2504,86 @@ export async function runTravelHotelComparison(
   });
   const customerPlan = customerHotelPlanView(planned.plan, { customerPointsView });
   const planning: HotelComparisonResult['planning'] = customerView ? undefined : buildHotelPlanningView(planned.plan, input);
+  try {
+    context.trace?.setConfig?.({
+      settings_ready: settingsReady,
+      channels: views.map(view => ({
+        id: view.id,
+        label: view.label,
+        enabled: view.enabled,
+        state: view.state,
+        is_default: view.isDefault,
+        is_helper: view.isHelper,
+        available: view.available,
+        reason: view.reason,
+      })),
+      currency_rates_schema_ready: context.currencyRates?.schemaReady === true,
+      currency_rates: context.currencyRates?.schemaReady ? context.currencyRates : null,
+      effective_views: views,
+      mytour_helper_available: (() => {
+        const helper = views.find(view => view.id === 'mytour');
+        return Boolean(helper?.enabled && helper.state === 'available');
+      })(),
+      profile_identity: hotelProfile ? {
+        chain_code: sabreResolutionForProfile(hotelProfile).chainCode || '',
+        hotel_code: sabreResolutionForProfile(hotelProfile).hotelCode || '',
+        sabre_state: sabreResolutionForProfile(hotelProfile).state,
+        identity_status: hotelProfile.sabreIdentityStatus || 'unverified',
+        source: hotelProfile.sabreIdentitySource || '',
+        verified_at: hotelProfile.sabreVerifiedAt || null,
+        manual_lock: hotelProfile.sabreManualLock === true,
+      } : null,
+    });
+    context.trace?.setDecision?.({
+      channels_mode: selection.mode,
+      requested_channels: selection.requested,
+      excluded_channels: input.excludeChannels || [],
+      effective_selected_channels: planned.plan.selected.map(item => ({
+        channel_id: item.view.id,
+        role: item.role,
+        selection: item.selection,
+      })),
+      helpers: planned.plan.helpers.map(view => view.id),
+      skipped: planned.plan.skipped,
+      hotel_identity_matched: Boolean(hotelProfile),
+      identity_match_source: hotelProfile ? 'confirmed_hotel_profile' : 'none',
+    });
+    for (const item of planned.plan.selected) {
+      context.trace?.channelResult?.({
+        channel_id: item.view.id,
+        channel_label: item.view.label,
+        role: item.role,
+        selection: item.selection,
+        status: 'planned',
+        requested: selection.mode === 'requested' && selection.requested.includes(item.view.id),
+        enabled: item.view.enabled,
+        state: item.view.state,
+        message: '已选入本次查询',
+      });
+    }
+    for (const helper of planned.plan.helpers) {
+      context.trace?.channelResult?.({
+        channel_id: helper.id,
+        channel_label: helper.label,
+        role: 'helper',
+        selection: 'helper_needed',
+        status: 'planned',
+        enabled: helper.enabled,
+        state: helper.state,
+        message: 'FlyBest 缺已验证编码，按需辅助查号',
+      });
+    }
+    for (const skipped of planned.plan.skipped) {
+      context.trace?.channelResult?.({
+        channel_id: skipped.channel_id,
+        channel_label: skipped.channel_label,
+        role: skipped.role,
+        status: 'skipped',
+        message: skipped.reason_code,
+        requested: selection.mode === 'requested' && selection.requested.includes(skipped.channel_id),
+      });
+    }
+  } catch { /* diagnostics never affect planning */ }
   const queryView: HotelComparisonResult['query'] = customerView
     ? {
         hotel_name: input.hotelName,
@@ -2388,6 +2637,7 @@ export async function runTravelHotelComparison(
           : {}),
         room_keyword: input.roomKeyword?.trim() || null,
       };
+  try { context.trace?.setQuery?.(queryView as unknown as Record<string, unknown>); } catch { /* diagnostics only */ }
   let resolvedDirectrateHotelCode = effectiveDirectrateCode;
   // Customer results never call points. Ctrip Wendao is an explicitly
   // requested natural-language reference only; it is never a price/quote.
@@ -2433,7 +2683,7 @@ export async function runTravelHotelComparison(
         return rest;
       })()
     : undefined;
-  const cacheConfig = context.cache?.scopeId ? context.cache : undefined;
+  const cacheConfig = !context.offlineReplay && context.cache?.scopeId ? context.cache : undefined;
   const cacheStore = cacheConfig?.store || travelQueryCache;
   const cacheHits: string[] = [];
   const cacheMisses: string[] = [];
@@ -2483,7 +2733,79 @@ export async function runTravelHotelComparison(
             role: roleByChannelId.get(view.id) || 'cash',
           });
       const loadPrepared = async () => {
-        const prepared = summarizeHotelOffers(await runHotelAdapter(view, input, helperContext, env, nights), input.roomKeyword);
+        const adapterResult = await runHotelAdapter(view, input, helperContext, env, nights);
+        if (view.id === 'flybest' && context.onSabreIdentity && !context.offlineReplay
+          && adapterResult.metadata?.sandbox !== true
+          && !adapterResult.offers.some(offer => offer.isSandbox === true)) {
+          const metadata = adapterResult.metadata || {};
+          const identity = metadata.sabre_identity && typeof metadata.sabre_identity === 'object'
+            ? metadata.sabre_identity as VerifiedFlyBestIdentity & { status?: string; verified?: boolean }
+            : undefined;
+          const invalid = metadata.sabre_identity_invalid === true
+            || metadata.sabre_identity_mismatch === true
+            || identity?.status === 'invalid';
+          const verified = identity?.verified === true;
+          const reason = metadata.sabre_identity_invalid_reason
+            || identity?.reason
+            || (metadata.sabre_identity_mismatch === true ? 'identity_mismatch' : undefined);
+          try {
+            await context.onSabreIdentity({
+              kind: invalid
+                ? 'invalid'
+                : verified
+                  ? 'verified'
+                  : 'response_unverified',
+              ...(identity ? { identity } : {}),
+              chainCode: identity?.chainCode || profileSabre.chainCode || hotelProfile?.chainCode,
+              hotelCode: identity?.hotelCode || profileSabre.hotelCode || hotelProfile?.hotelCode,
+              ...(invalid ? { explicitInvalid: true } : {}),
+              ...(metadata.sabre_identity_replaced_invalid === true ? { replacedInvalidOld: true } : {}),
+              ...(reason ? { reason: String(reason) } : {}),
+              query: {
+                hotelName: input.hotelName,
+                ...(input.hotelNameEn ? { hotelNameEn: input.hotelNameEn } : {}),
+                ...(input.city ? { city: input.city } : {}),
+                ...(input.country ? { country: input.country } : {}),
+              },
+              aliases: context.hotelProfile?.aliases,
+              traceId: context.trace?.traceId || context.requestId,
+              occurredAt: now().toISOString(),
+            });
+          } catch {
+            // Identity persistence is an optimisation. A failed write must
+            // never remove or block an otherwise valid quote; the caller's
+            // diagnostic sink records the failure separately.
+          }
+        }
+        if (context.trace?.channelSample && !context.offlineReplay) {
+          try { await context.trace.channelSample(view.id, adapterResult); } catch { /* diagnostics only */ }
+        }
+        try {
+          context.trace?.channelResult?.({
+            channel_id: view.id,
+            channel_label: label,
+            role: roleByChannelId.get(view.id) || 'cash',
+            status: adapterResult.status,
+            message: adapterResult.message || '',
+            retrieved_at: adapterResult.retrievedAt,
+            latency_ms: adapterResult.latencyMs,
+            error_code: adapterResult.errorCode || '',
+            retries: 0,
+            upstream_declared_rows: adapterResult.metadata?.declared_rows ?? adapterResult.metadata?.advertised_rates,
+            upstream_received_rows: adapterResult.metadata?.received_rows ?? adapterResult.metadata?.rate_blocks,
+            upstream_truncated: adapterResult.metadata?.upstream_truncated === true,
+            identity_lookup: view.id === 'flybest'
+              ? (() => {
+                  const identity = adapterResult.metadata?.sabre_identity;
+                  return identity && typeof identity === 'object'
+                    ? String((identity as Record<string, unknown>).source || 'none')
+                    : 'none';
+                })()
+              : '',
+            metadata_safe: adapterResult.metadata || {},
+          });
+        } catch { /* diagnostics only */ }
+        const prepared = summarizeHotelOffers(adapterResult, input.roomKeyword);
         if (view.id === 'directrate' && prepared.result.status === 'ok') {
           const resolvedCode = prepared.result.metadata?.hotel_code;
           if (typeof resolvedCode === 'string' && resolvedCode.trim()) resolvedDirectrateHotelCode = resolvedCode.trim();
@@ -2496,7 +2818,11 @@ export async function runTravelHotelComparison(
           message: prepared.result.status === 'error' ? (prepared.result.errorCode || 'QUERY_FAILED') : '',
         });
         observationRecorded = true;
-        return prepared;
+        return {
+          ...prepared,
+          sourceTraceId: context.trace?.traceId || '',
+          sourceRetrievedAt: prepared.result.retrievedAt,
+        };
       };
       let prepared: Awaited<ReturnType<typeof loadPrepared>>;
       if (cacheConfig) {
@@ -2523,6 +2849,16 @@ export async function runTravelHotelComparison(
       if (cacheHit) cacheHits.push(view.id);
       else cacheMisses.push(view.id);
       cacheRecorded = true;
+      try {
+        context.trace?.channelResult?.({
+          channel_id: view.id,
+          channel_label: label,
+          role: roleByChannelId.get(view.id) || 'cash',
+          cache_hit: cacheHit,
+          ...(cacheHit ? { cache_source_trace_id: (prepared as any).sourceTraceId || '' } : {}),
+          requested: !cacheHit,
+        });
+      } catch { /* diagnostics only */ }
       const result: AdapterResult<TravelOffer> = prepared.result;
       const matchSummary = prepared.stats;
       const sandboxHit = result.metadata?.sandbox === true || result.offers.some(offer => offer.isSandbox === true);
@@ -2538,6 +2874,68 @@ export async function runTravelHotelComparison(
               allowCommission: customerPointsView,
             }))
             .filter((offer): offer is ComparisonOffer => offer !== null);
+      try {
+        const internalBySource = new Map<string, ComparisonOffer>();
+        for (const offer of allInternalOffers) {
+          if (offer.source_row_id) internalBySource.set(offer.source_row_id, offer);
+          if (offer.offer_id) internalBySource.set(offer.offer_id, offer);
+        }
+        const customerByOfferId = new Map<string, ComparisonOffer>();
+        for (const offer of allCustomerOffers) {
+          if (offer.offer_id) customerByOfferId.set(offer.offer_id, offer);
+        }
+        const groupKeys = new Map<string, ComparisonOffer>();
+        prepared.allOffers.forEach((rawOffer, index) => {
+          const rawId = rawOffer.sourceRowId
+            || travelOfferId(view.id, rawOffer, idSalt);
+          const internal = internalBySource.get(rawId) || internalBySource.get(travelOfferId(view.id, rawOffer, idSalt));
+          const customer = internal?.offer_id ? customerByOfferId.get(internal.offer_id) : undefined;
+          const reasons: string[] = [];
+          if (rawOffer.parseStatus === 'pending') reasons.push(...(rawOffer.parseReasons || ['parse_pending']));
+          if (rawOffer.parseStatus === 'unknown' || rawOffer.parseStatus === 'unbookable') reasons.push('not_quote_safe');
+          if (sandboxHit && !allowSandboxTest) reasons.push('sandbox_or_test_credentials');
+          if (!internal) reasons.push('internal_projection_rejected');
+          if (!customer && !sandboxHit) {
+            if (view.id === 'flybest' && rawOffer.priceKind !== 'perks') reasons.push('role_hidden_price_kind');
+            else if (rawOffer.priceKind === 'points') reasons.push(customerPointsView ? 'customer_projection_rejected' : 'role_hidden_points');
+            else if (rawOffer.priceKind === 'reference_text') reasons.push('non_quote_reference');
+            else if (rawOffer.priceKind !== 'cash' && rawOffer.priceKind !== 'perks') reasons.push('role_hidden_price_kind');
+            else if (!rawOffer.currency) reasons.push('missing_currency');
+            else if (!(Number(rawOffer.totalPrice) > 0) && !(Number(rawOffer.pricePerNight) > 0)) reasons.push('missing_positive_amount');
+          }
+          const group = String(internal?.price_kind || rawOffer.priceKind) + '|' + String(rawOffer.roomName || '') + '|' + String(rawOffer.ratePlanName || '');
+          const current = groupKeys.get(group);
+          const groupRepresentative = !current || (Number(rawOffer.totalPrice) || Infinity) < (Number(current.total_price) || Infinity);
+          if (groupRepresentative) groupKeys.set(group, internal || { price_kind: (rawOffer.priceKind === 'cash' ? 'cash' : 'perks') as ComparisonOffer['price_kind'], total_price: rawOffer.totalPrice });
+          context.trace?.offer?.({
+            source_row_id: rawOffer.sourceRowId || rawId,
+            raw_index: rawOffer.rawIndex ?? index,
+            channel_id: view.id,
+            offer_id: internal?.offer_id,
+            customer_offer_id: customer?.offer_id,
+            price_kind: rawOffer.priceKind,
+            parse_status: rawOffer.parseStatus || 'parsed',
+            parse_reasons: rawOffer.parseReasons || [],
+            field_basis: rawOffer.fieldBasis,
+            classification: rawOffer.priceKind === 'perks' ? 'advisor_perks' : rawOffer.priceKind === 'cash' ? 'public_cash' : rawOffer.priceKind,
+            visibility_internal: Boolean(internal),
+            visibility_customer: Boolean(customer),
+            filter_reasons: Array.from(new Set(reasons)),
+            group_key: group,
+            group_representative: groupRepresentative,
+            page: Math.floor(index / 20) + 1,
+            currency: rawOffer.currency,
+            total_price: rawOffer.totalPrice,
+            price_per_night: rawOffer.pricePerNight,
+            tax_included: rawOffer.taxIncluded,
+            room_name: rawOffer.roomName,
+            rate_plan_name: rawOffer.ratePlanName,
+            meal_plan: rawOffer.mealPlan,
+            cancellation_summary: rawOffer.cancellationPolicy,
+            benefits_summary: (rawOffer.perks || []).join('、').slice(0, 500),
+          });
+        });
+      } catch { /* diagnostics only */ }
       if (sandboxHit && !allowSandboxTest) {
         const row: HotelComparisonRow = {
           row_id: rowId,
@@ -2551,7 +2949,7 @@ export async function runTravelHotelComparison(
           ...(customerView ? {} : { latency_ms: result.latencyMs, error_code: 'SANDBOX_BLOCKED' }),
           ...(customerView ? {} : { cache_hit: cacheHit }),
           offers: [],
-          match_summary: matchSummary,
+          match_summary: customerView ? customerVisibleMatchSummary(matchSummary, []) : matchSummary,
         };
         rows.push(row);
         settled = true;
@@ -2580,7 +2978,7 @@ export async function runTravelHotelComparison(
           message: customerRowMessage(status, result.offers.length > 0),
           retrieved_at: result.retrievedAt,
           offers: customerOffers,
-          match_summary: matchSummary,
+          match_summary: customerVisibleMatchSummary(matchSummary, customerOffers),
         };
         rows.push(row);
         settled = true;
@@ -2613,7 +3011,6 @@ export async function runTravelHotelComparison(
       await emitProgress({ type: 'channel_result', row_id: rowId, row });
       if (!sandboxHit) {
         for (const customerOffer of customerOffers) {
-          if (customerQuotes.length >= 16) break;
           if (!customerOffer.currency || !(customerOffer.total_price && customerOffer.total_price > 0) || !(customerOffer.price_per_night && customerOffer.price_per_night > 0)) continue;
           customerQuotes.push({
             ...(customerOffer.offer_id ? { offer_id: customerOffer.offer_id } : {}),
@@ -2692,7 +3089,7 @@ export async function runTravelHotelComparison(
   await Promise.allSettled(tasks);
   if (!customerView && resolvedDirectrateHotelCode) queryView.directrate_hotel_code = resolvedDirectrateHotelCode;
   if (planning) planning.cache = { hits: cacheHits, misses: cacheMisses };
-  if (context.observe && observations.length) {
+  if (context.observe && observations.length && !context.offlineReplay) {
     try { await context.observe(observations); } catch { /* telemetry never blocks a price result */ }
   }
   const order = new Map(views.map((view, index) => [view.id, index]));
@@ -2790,7 +3187,13 @@ export async function runTravelHotelComparison(
     read_only: true,
     notes: customerView ? customerNotes : internalNotes,
     ...(customerView ? { customer_sanitized: true } : { customer_quotes: customerQuotes }),
+    ...(context.trace?.traceId ? { trace_id: context.trace.traceId } : {}),
   };
+  if (context.trace?.complete) {
+    try {
+      await context.trace.complete(result, { status: 'completed' });
+    } catch { /* diagnostics must never block a quote */ }
+  }
   return result;
 }
 
@@ -3541,6 +3944,23 @@ export async function loadTravelComparisonRuntime(
                 perksEligibility: normalizeEligibility(row.perks_eligibility),
                 eligibilityVerifiedAt: typeof row.eligibility_verified_at === 'string' ? row.eligibility_verified_at : undefined,
                 profileVerifiedAt: typeof row.profile_verified_at === 'string' ? row.profile_verified_at : undefined,
+                matchKey: typeof row.match_key === 'string' ? row.match_key : undefined,
+                countryCode: typeof row.country_code === 'string' && row.country_code.trim() ? row.country_code.trim() : undefined,
+                sabreIdentityStatus: ['unverified', 'verified', 'pending_confirmation', 'suspended'].includes(String(row.sabre_identity_status))
+                  ? String(row.sabre_identity_status) as ConfirmedHotelProfile['sabreIdentityStatus']
+                  : undefined,
+                sabreIdentitySource: typeof row.sabre_identity_source === 'string' && row.sabre_identity_source.trim()
+                  ? row.sabre_identity_source.trim()
+                  : undefined,
+                sabreIdentityAid: typeof row.sabre_identity_aid === 'string' && row.sabre_identity_aid.trim()
+                  ? row.sabre_identity_aid.trim()
+                  : undefined,
+                sabreVerifiedAt: typeof row.sabre_verified_at === 'string' ? row.sabre_verified_at : undefined,
+                sabreValidationNote: typeof row.sabre_validation_note === 'string' && row.sabre_validation_note.trim()
+                  ? row.sabre_validation_note.trim()
+                  : undefined,
+                sabreManualLock: row.sabre_manual_lock === true,
+                identityVersion: Number.isFinite(Number(row.identity_version)) ? Math.trunc(Number(row.identity_version)) : undefined,
               }))
           .filter((row: ConfirmedHotelProfile) => Boolean(row.hotelName));
       }

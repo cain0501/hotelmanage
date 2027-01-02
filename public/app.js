@@ -34,7 +34,7 @@ const dashboardCoreModule = globalThis.HotelOperationsDashboardCore;
 if (!dashboardCoreModule) throw new Error('工作台计算模块未加载');
 const ensureVendor = name => vendorLoader.ensure(name);
 const viewRender = viewRenderModule.createViewRenderScheduler({
-  renderers:{hotels:hotels.render,home:journal.renderHome,calendar:journal.renderCalendar,dashboard:renderDashboard,orders:renderOrders,ledger:renderLedger,quality:renderQuality,otherIncome:renderOtherIncome},
+  renderers:{hotels:hotels.render,home:journal.renderHome,calendar:journal.renderCalendar,dashboard:renderDashboard,orders:renderOrders,ledger:renderLedger,quality:renderQuality,otherIncome:renderOtherIncome,travelDiagnostics:travelDiagnostics.render},
   getActiveView:()=>activeView,
 });
 let cloudDataCommitRevision=0;
@@ -456,7 +456,7 @@ async function saveAssistantContext(next={}){
 function currentBusinessContext(){
   if(!assistantBusinessContextEnabled)return null;
   const view=activeView;
-  const viewLabel={home:'工作台',calendar:'入住日历',orders:'订单中心',ledger:'资金流水',dashboard:'经营报表',hotels:'酒店资料库',otherIncome:'其它收入',quality:'数据待办',ai:'AI 工作台',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置'}[view]||view;
+  const viewLabel={home:'工作台',calendar:'入住日历',orders:'订单中心',ledger:'资金流水',dashboard:'经营报表',hotels:'酒店资料库',otherIncome:'其它收入',quality:'数据待办',ai:'AI 工作台',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置',travelDiagnostics:'AI 查询诊断'}[view]||view;
   const context={view,view_label:viewLabel};
   if(canFeature('orders.view')){
     const order=selectedOrderId?orders.find(item=>item.id===selectedOrderId):null;
@@ -891,7 +891,7 @@ let currentFeatures = new Set();
 let adminUsers = [];
 let selectedAdminUserId = null;
 
-const featureForView = { hotels:'orders.view', home:'dashboard.view', calendar:'orders.view', dashboard:'dashboard.view', orders:'orders.view', ledger:'ledger.view', otherIncome:'other_income.manage', quality:'quality.view', ai:'ai.use', knowledge:'knowledge.read', memory:'ai.use', settings:'settings.manage', admin:'users.manage' };
+const featureForView = { hotels:'orders.view', home:'dashboard.view', calendar:'orders.view', dashboard:'dashboard.view', orders:'orders.view', ledger:'ledger.view', otherIncome:'other_income.manage', quality:'quality.view', ai:'ai.use', knowledge:'knowledge.read', memory:'ai.use', settings:'settings.manage', admin:'users.manage', travelDiagnostics:'admin.diagnostics' };
 const canFeature = feature => currentProfile?.role === 'admin' || (currentProfile?.account_status === 'approved' && currentFeatures.has(feature));
 const featureText = status => ({pending:'待审核', approved:'已通过', rejected:'已拒绝', suspended:'已暂停'})[status] || status || '未知';
 const accountRoleLabel = role => role === 'admin' ? '管理员' : role === 'vip' ? 'VIP' : '普通用户';
@@ -1884,7 +1884,7 @@ function showView(view){
   document.querySelectorAll('.dashboard-only').forEach(el=>el.classList.toggle('hidden',view!=='dashboard'));
   document.querySelectorAll('.order-toolbar-only').forEach(el=>el.classList.toggle('hidden',view!=='orders'));
   document.querySelectorAll('.ai-topbar-only').forEach(el=>el.classList.toggle('hidden',view!=='ai'));
-  const titles={hotels:'酒店资料库',home:'工作台',calendar:'入住日历',dashboard:'经营报表',orders:'订单中心',ledger:'资金流水',otherIncome:'其它收入',quality:'数据待办',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置'};
+  const titles={hotels:'酒店资料库',home:'工作台',calendar:'入住日历',dashboard:'经营报表',orders:'订单中心',ledger:'资金流水',otherIncome:'其它收入',quality:'数据待办',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置',travelDiagnostics:'AI 查询诊断'};
   const currentConversation=assistantConversations.find(item=>item.id===assistantConversationId);
   const viewTitle=byId('viewTitle');
   const nextViewTitle=view==='ai'?(currentConversation?assistantConversationLabel(currentConversation):'AI 工作台'):(titles[view]||'AI 工作台');

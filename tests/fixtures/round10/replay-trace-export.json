@@ -1,0 +1,751 @@
+{
+  "data": {
+    "trace": {
+      "trace_id": "trq-synthetic-round10-0001",
+      "user_id": "f0000000-0000-4000-8000-000000000010",
+      "conversation_id": "synthetic-conversation",
+      "run_id": null,
+      "tool_name": "compare_travel_hotels",
+      "entry": "direct",
+      "schema_version": 1,
+      "status": "completed",
+      "started_at": "2027-01-02T00:00:00.000Z",
+      "completed_at": "2027-01-02T00:00:00.012Z",
+      "duration_ms": 12,
+      "query": {
+        "hotel_name": "Synthetic Grand Hotel",
+        "hotel_name_en": "Synthetic Grand Hotel",
+        "city": "Testville",
+        "country": "JP",
+        "check_in": "2027-03-10",
+        "check_out": "2027-03-12",
+        "nights": 2,
+        "rooms": 1,
+        "adults_per_room": 2,
+        "children": 0,
+        "child_ages": [],
+        "currency": "USD",
+        "channels_mode": "requested",
+        "requested_channels": [
+          "flybest"
+        ],
+        "room_keyword": null
+      },
+      "permission_snapshot": {
+        "role": "internal",
+        "customer_view": false,
+        "customer_points_view": false,
+        "travel_raw_price": true,
+        "admin_diagnostics": true
+      },
+      "config_snapshot": {
+        "settings_ready": true,
+        "channels": [
+          {
+            "id": "rollinggo",
+            "label": "奢隐主渠道",
+            "enabled": false,
+            "state": "missing_authorization",
+            "is_default": false,
+            "is_helper": false,
+            "available": false
+          },
+          {
+            "id": "trivago",
+            "label": "公开住宿价渠道一",
+            "enabled": false,
+            "state": "disabled",
+            "is_default": false,
+            "is_helper": false,
+            "available": true
+          },
+          {
+            "id": "mytour",
+            "label": "权益价渠道一",
+            "enabled": false,
+            "state": "disabled",
+            "is_default": false,
+            "is_helper": true,
+            "available": true
+          },
+          {
+            "id": "flybest",
+            "label": "权益价渠道二",
+            "enabled": true,
+            "state": "available",
+            "is_default": true,
+            "is_helper": false,
+            "available": true
+          },
+          {
+            "id": "directrate",
+            "label": "积分渠道",
+            "enabled": false,
+            "state": "missing_credentials",
+            "is_default": false,
+            "is_helper": false,
+            "available": false
+          },
+          {
+            "id": "ctrip",
+            "label": "独立授权渠道一",
+            "enabled": false,
+            "state": "missing_credentials",
+            "is_default": false,
+            "is_helper": false,
+            "available": false
+          },
+          {
+            "id": "kiwi",
+            "label": "机票渠道",
+            "enabled": false,
+            "state": "disabled",
+            "is_default": false,
+            "is_helper": false,
+            "available": true
+          },
+          {
+            "id": "viator",
+            "label": "活动渠道",
+            "enabled": false,
+            "state": "disabled",
+            "is_default": false,
+            "is_helper": false,
+            "available": true
+          }
+        ],
+        "effective_views": [
+          {
+            "id": "rollinggo",
+            "label": "奢隐主渠道",
+            "kind": "hotel",
+            "state": "missing_authorization",
+            "enabled": false,
+            "defaultEnabled": true,
+            "testMayCharge": false,
+            "requirement": "TRAVEL_PROVIDER=rollinggo 与服务端 ROLLINGGO_API_KEY；仅只读参考价",
+            "reason": "服务端实时查询配置未完整设置（缺凭据或提供方名称），不会返回模拟价格。",
+            "commissionRule": "",
+            "adapterImplemented": true,
+            "interfaceConfirmed": true,
+            "credentialsConfigured": false,
+            "blockers": [
+              "credentials"
+            ],
+            "serviceName": "道旅 RollingGo",
+            "capabilities": [
+              "hotel_search",
+              "hotel_static",
+              "hotel_tags",
+              "hotel_rates"
+            ],
+            "pricingNature": "channel_reference",
+            "credentialKind": "api_key",
+            "credentialEnvNames": [
+              "ROLLINGGO_API_KEY"
+            ],
+            "docsUrl": "https://docs.rollinggo.store/zh/guides/redirect-mode",
+            "setupUrl": "https://docs.rollinggo.store/zh/guides/redirect-mode",
+            "isHelper": false,
+            "isDefault": false,
+            "sandbox": false,
+            "available": false,
+            "connection": "missing_authorization",
+            "lastTest": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "lastQuery": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "quota": null,
+            "authExpiresAt": null,
+            "authExpiry": {
+              "status": "unknown",
+              "daysRemaining": null,
+              "message": "供应商未提供可读取的有效期"
+            },
+            "updatedAt": null,
+            "manageable": false
+          },
+          {
+            "id": "trivago",
+            "label": "公开住宿价渠道一",
+            "kind": "hotel",
+            "state": "disabled",
+            "enabled": false,
+            "defaultEnabled": true,
+            "testMayCharge": false,
+            "requirement": "免 Key 的官方 MCP 接口；按酒店名查询公开住宿价",
+            "reason": "管理员已在渠道管理中停用。公开住宿价只读适配器已实现；价格可能不含税或随广告商变化，需核对页面。",
+            "commissionRule": "",
+            "adapterImplemented": true,
+            "interfaceConfirmed": true,
+            "credentialsConfigured": true,
+            "blockers": [],
+            "serviceName": "Trivago",
+            "capabilities": [
+              "hotel_public_price"
+            ],
+            "pricingNature": "public_price",
+            "credentialKind": "none",
+            "credentialEnvNames": [],
+            "docsUrl": "https://mcp.trivago.com/mcp",
+            "setupUrl": "https://mcp.trivago.com/mcp",
+            "isHelper": false,
+            "isDefault": false,
+            "sandbox": false,
+            "available": true,
+            "connection": "disabled",
+            "lastTest": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "lastQuery": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "quota": null,
+            "authExpiresAt": null,
+            "authExpiry": {
+              "status": "unknown",
+              "daysRemaining": null,
+              "message": "供应商未提供可读取的有效期"
+            },
+            "updatedAt": null,
+            "manageable": true
+          },
+          {
+            "id": "mytour",
+            "label": "权益价渠道一",
+            "kind": "hotel",
+            "state": "disabled",
+            "enabled": false,
+            "defaultEnabled": true,
+            "testMayCharge": false,
+            "requirement": "免 Key 的 SVAMI MCP；只解析酒店身份和 GDS 代码，不报价",
+            "reason": "管理员已在渠道管理中停用。酒店身份解析适配器已实现；只作为权益价查询的辅助步骤，不参与价格排序。",
+            "commissionRule": "",
+            "adapterImplemented": true,
+            "interfaceConfirmed": true,
+            "credentialsConfigured": true,
+            "blockers": [],
+            "serviceName": "SVAMI / MyTour",
+            "capabilities": [
+              "hotel_identity"
+            ],
+            "pricingNature": "identity_only",
+            "credentialKind": "none",
+            "credentialEnvNames": [],
+            "docsUrl": "https://mytour.travel/mcp",
+            "setupUrl": "https://mytour.travel/mcp",
+            "isHelper": true,
+            "isDefault": false,
+            "sandbox": false,
+            "available": true,
+            "connection": "disabled",
+            "lastTest": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "lastQuery": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "quota": null,
+            "authExpiresAt": null,
+            "authExpiry": {
+              "status": "unknown",
+              "daysRemaining": null,
+              "message": "供应商未提供可读取的有效期"
+            },
+            "updatedAt": null,
+            "manageable": true
+          },
+          {
+            "id": "flybest",
+            "label": "权益价渠道二",
+            "kind": "hotel",
+            "state": "available",
+            "enabled": true,
+            "defaultEnabled": false,
+            "testMayCharge": false,
+            "requirement": "FlyBest 的 OAuth 邮箱授权；只查权益价，当前按单间入住人数查询，不在该处下单",
+            "reason": "已配置授权凭据。仅提供权益价查询，不会提交预订或支付房费。",
+            "commissionRule": "",
+            "adapterImplemented": true,
+            "interfaceConfirmed": true,
+            "credentialsConfigured": true,
+            "blockers": [],
+            "serviceName": "FlyBest",
+            "capabilities": [
+              "hotel_perks"
+            ],
+            "pricingNature": "perks_rate",
+            "credentialKind": "oauth",
+            "credentialEnvNames": [
+              "FLYBEST_ACCESS_TOKEN"
+            ],
+            "docsUrl": "https://ai.flybest.org/mcp",
+            "setupUrl": "https://ai.flybest.org/mcp",
+            "isHelper": false,
+            "isDefault": true,
+            "sandbox": false,
+            "available": true,
+            "connection": "configured_untested",
+            "lastTest": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "lastQuery": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "quota": null,
+            "authExpiresAt": null,
+            "authExpiry": {
+              "status": "unknown",
+              "daysRemaining": null,
+              "message": "供应商未提供可读取的有效期"
+            },
+            "updatedAt": null,
+            "manageable": true
+          },
+          {
+            "id": "directrate",
+            "label": "积分渠道",
+            "kind": "hotel",
+            "state": "missing_credentials",
+            "enabled": false,
+            "defaultEnabled": false,
+            "testMayCharge": false,
+            "requirement": "Directrate 服务端密钥 DIRECTRATE_API_KEY；需提供酒店集团/代码，积分房查询会消耗额度",
+            "reason": "积分房只读适配器已实现；需提供酒店集团/代码才能查价，查询会消耗额度，免费额度按供应商规则。",
+            "commissionRule": "",
+            "adapterImplemented": true,
+            "interfaceConfirmed": true,
+            "credentialsConfigured": false,
+            "blockers": [
+              "credentials"
+            ],
+            "serviceName": "Directrate",
+            "capabilities": [
+              "hotel_award"
+            ],
+            "pricingNature": "points_award",
+            "credentialKind": "api_key",
+            "credentialEnvNames": [
+              "DIRECTRATE_API_KEY"
+            ],
+            "docsUrl": "https://directrate.dev/docs/mcp",
+            "setupUrl": "https://directrate.dev/dashboard/keys",
+            "isHelper": false,
+            "isDefault": false,
+            "sandbox": false,
+            "available": false,
+            "connection": "missing_credentials",
+            "lastTest": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "lastQuery": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "quota": null,
+            "authExpiresAt": null,
+            "authExpiry": {
+              "status": "unknown",
+              "daysRemaining": null,
+              "message": "供应商未提供可读取的有效期"
+            },
+            "updatedAt": null,
+            "manageable": false
+          },
+          {
+            "id": "ctrip",
+            "label": "独立授权渠道一",
+            "kind": "hotel",
+            "state": "missing_credentials",
+            "enabled": false,
+            "defaultEnabled": false,
+            "testMayCharge": true,
+            "requirement": "携程问道 Bearer Token，配置名 CTRIP_WENDAO_TOKEN；返回自然语言摘要",
+            "reason": "问道只读适配器已实现；结果是自然语言摘要，不是结构化房型报价，精确条件需到携程页面核对。",
+            "commissionRule": "",
+            "adapterImplemented": true,
+            "interfaceConfirmed": true,
+            "credentialsConfigured": false,
+            "blockers": [
+              "credentials"
+            ],
+            "serviceName": "携程问道",
+            "capabilities": [
+              "hotel_nl_reference"
+            ],
+            "pricingNature": "natural_language_reference",
+            "credentialKind": "token",
+            "credentialEnvNames": [
+              "CTRIP_WENDAO_TOKEN"
+            ],
+            "docsUrl": "https://wendao-skill-prod.ctrip.com/skill/query",
+            "setupUrl": "https://ctrip.com/wendao/openclaw",
+            "isHelper": false,
+            "isDefault": false,
+            "sandbox": false,
+            "available": false,
+            "connection": "missing_credentials",
+            "lastTest": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "lastQuery": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "quota": null,
+            "authExpiresAt": null,
+            "authExpiry": {
+              "status": "unknown",
+              "daysRemaining": null,
+              "message": "供应商未提供可读取的有效期"
+            },
+            "updatedAt": null,
+            "manageable": false
+          },
+          {
+            "id": "kiwi",
+            "label": "机票渠道",
+            "kind": "flight",
+            "state": "disabled",
+            "enabled": false,
+            "defaultEnabled": true,
+            "testMayCharge": false,
+            "requirement": "免 Key 的 Kiwi MCP；仅查询机票，不修改或预订",
+            "reason": "管理员已在渠道管理中停用。机票只读适配器已实现；仅用于明确机票需求，不加入普通酒店询价。",
+            "commissionRule": "",
+            "adapterImplemented": true,
+            "interfaceConfirmed": true,
+            "credentialsConfigured": true,
+            "blockers": [],
+            "serviceName": "Kiwi",
+            "capabilities": [
+              "flight_search"
+            ],
+            "pricingNature": "public_price",
+            "credentialKind": "none",
+            "credentialEnvNames": [],
+            "docsUrl": "https://mcp.kiwi.com",
+            "setupUrl": "https://mcp.kiwi.com",
+            "isHelper": false,
+            "isDefault": false,
+            "sandbox": false,
+            "available": true,
+            "connection": "disabled",
+            "lastTest": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "lastQuery": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "quota": null,
+            "authExpiresAt": null,
+            "authExpiry": {
+              "status": "unknown",
+              "daysRemaining": null,
+              "message": "供应商未提供可读取的有效期"
+            },
+            "updatedAt": null,
+            "manageable": true
+          },
+          {
+            "id": "viator",
+            "label": "活动渠道",
+            "kind": "activity",
+            "state": "disabled",
+            "enabled": false,
+            "defaultEnabled": true,
+            "testMayCharge": false,
+            "requirement": "免 Key 的 Viator MCP；仅用于明确活动需求",
+            "reason": "管理员已在渠道管理中停用。活动只读适配器已实现；仅用于明确玩乐体验需求，不加入普通酒店询价。",
+            "commissionRule": "",
+            "adapterImplemented": true,
+            "interfaceConfirmed": true,
+            "credentialsConfigured": true,
+            "blockers": [],
+            "serviceName": "Viator",
+            "capabilities": [
+              "activity_search"
+            ],
+            "pricingNature": "public_price",
+            "credentialKind": "none",
+            "credentialEnvNames": [],
+            "docsUrl": "https://exp-app-mcp.prod.ep.viator.com/mcp",
+            "setupUrl": "https://www.viator.com/",
+            "isHelper": false,
+            "isDefault": false,
+            "sandbox": false,
+            "available": true,
+            "connection": "disabled",
+            "lastTest": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "lastQuery": {
+              "status": "never",
+              "message": "",
+              "latencyMs": null,
+              "checkedAt": null,
+              "successAt": null
+            },
+            "quota": null,
+            "authExpiresAt": null,
+            "authExpiry": {
+              "status": "unknown",
+              "daysRemaining": null,
+              "message": "供应商未提供可读取的有效期"
+            },
+            "updatedAt": null,
+            "manageable": true
+          }
+        ],
+        "currency_rates": null,
+        "mytour_helper_available": false,
+        "profile_identity": {
+          "chain_code": "ZZ",
+          "hotel_code": "00123",
+          "sabre_state": "valid",
+          "identity_status": "verified",
+          "source": "synthetic_fixture"
+        }
+      },
+      "decision": {
+        "channels_mode": "requested",
+        "requested_channels": [
+          "flybest"
+        ],
+        "effective_selected_channels": [
+          {
+            "channel_id": "flybest",
+            "role": "benefits",
+            "selection": "explicit_request"
+          }
+        ],
+        "helpers": [],
+        "skipped": [],
+        "identity_match_source": "confirmed_hotel_profile"
+      },
+      "result_summary": {
+        "row_summaries": [
+          {
+            "row_id": "row_synthetic_flybest",
+            "channel_id": "flybest",
+            "channel_label": "权益价渠道二",
+            "status": "ok",
+            "message": "",
+            "retrieved_at": "2027-01-02T00:00:00.000Z",
+            "offer_count": 1,
+            "match_summary": {
+              "total_offers": 1,
+              "matched_offers": 1,
+              "returned_offers": 1,
+              "room_type_count": 1,
+              "matched_room_type_count": 1,
+              "returned_room_count": 1,
+              "truncated": false,
+              "page_size": 20,
+              "first_page_visible": 1
+            }
+          }
+        ]
+      },
+      "events": [],
+      "sample_allowed": true,
+      "sample_storage": "retained_redacted",
+      "samples": {
+        "flybest": {
+          "channelId": "flybest",
+          "status": "ok",
+          "offers": [
+            {
+              "priceKind": "perks",
+              "currency": "USD",
+              "pricePerNight": 500,
+              "totalPrice": 500,
+              "totalIsEstimate": false,
+              "priceBasis": "perks_rate",
+              "pretaxRoomTotal": 480,
+              "pretaxCurrency": "USD",
+              "commissionKnown": false,
+              "flyBestEstimateRate": 8,
+              "perks": [
+                "每日双人早餐",
+                "$100 消费额度"
+              ],
+              "taxIncluded": true,
+              "roomName": "Deluxe King",
+              "ratePlanName": "VIRTUOSO",
+              "bedType": "1 张特大床（King·大床）",
+              "mealPlan": "含早",
+              "mealAmount": 2,
+              "cancellationPolicy": "取消条款未注明",
+              "refundable": null,
+              "inventoryStatus": "unknown",
+              "isOnRequest": null,
+              "priceNote": "FlyBest 顾问权益价；方案：VIRTUOSO",
+              "hotelName": "Synthetic Grand Hotel",
+              "sourceRowId": "fbrow_a4c9457c8724b248",
+              "rawIndex": 0,
+              "parseStatus": "parsed",
+              "fieldBasis": {
+                "amount": "priceLine",
+                "currency": "priceLine",
+                "taxBasis": "priceLine",
+                "roomName": "roomLine",
+                "mealPlan": "mealOrDescription",
+                "cancellation": "unverified",
+                "benefits": "benefitsLine"
+              }
+            }
+          ],
+          "retrievedAt": "2027-01-02T00:00:00.000Z",
+          "latencyMs": 12,
+          "metadata": {
+            "parse_mode": "text_rates",
+            "advisor_rates": 1,
+            "public_rates": 0,
+            "declared_rows": 1,
+            "received_rows": 1,
+            "missing_rows": 0
+          }
+        }
+      },
+      "retention_until": "2027-04-02T00:00:00.000Z",
+      "sample_retention_until": "2027-01-09T00:00:00.000Z",
+      "anomaly": false,
+      "warning": null
+    },
+    "channels": [
+      {
+        "trace_id": "trq-synthetic-round10-0001",
+        "channel_id": "flybest",
+        "channel_label": "权益价渠道二",
+        "role": "benefits",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-02T00:00:00.000Z",
+        "latency_ms": 12,
+        "error_code": "",
+        "cache_hit": false,
+        "cache_source_trace_id": "",
+        "requested": true,
+        "selection": "explicit_request",
+        "enabled": true,
+        "state": "available",
+        "retries": 0,
+        "upstream_declared_rows": 1,
+        "upstream_received_rows": 1,
+        "upstream_truncated": false,
+        "identity_lookup": "profile+flybest_response",
+        "metadata_safe": {}
+      }
+    ],
+    "offers": [
+      {
+        "trace_id": "trq-synthetic-round10-0001",
+        "order_index": 0,
+        "source_row_id": "fbrow_a4c9457c8724b248",
+        "raw_index": 0,
+        "channel_id": "flybest",
+        "offer_id": "offer_8bfbab4bd3e915ed",
+        "customer_offer_id": "offer_8bfbab4bd3e915ed",
+        "price_kind": "perks",
+        "parse_status": "parsed",
+        "parse_reasons": [],
+        "field_basis": {
+          "amount": "priceLine",
+          "currency": "priceLine",
+          "taxBasis": "priceLine",
+          "roomName": "roomLine",
+          "mealPlan": "mealOrDescription",
+          "cancellation": "unverified",
+          "benefits": "benefitsLine"
+        },
+        "classification": "advisor_perks",
+        "visibility_internal": true,
+        "visibility_customer": true,
+        "filter_reasons": [],
+        "group_key": "perks|Deluxe King|VIRTUOSO",
+        "group_representative": true,
+        "page": 1,
+        "model_referenced": false,
+        "display_status": "unknown",
+        "currency": "USD",
+        "total_price": 500,
+        "price_per_night": 250,
+        "tax_included": true,
+        "room_name": "Deluxe King",
+        "rate_plan_name": "VIRTUOSO",
+        "meal_plan": "含早",
+        "cancellation_summary": "取消条款未注明",
+        "benefits_summary": "每日双人早餐、$100 消费额度"
+      }
+    ],
+    "displays": [],
+    "alerts": [],
+    "retention": {
+      "metadata_until": "2027-04-02T00:00:00.000Z",
+      "sample_until": "2027-01-09T00:00:00.000Z",
+      "sample_storage": "retained_redacted"
+    },
+    "generatedAt": "2027-01-02T00:00:00.012Z"
+  }
+}

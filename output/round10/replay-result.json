@@ -1,0 +1,229 @@
+{
+  "trace_id": "trq-synthetic-round10-0001",
+  "replayed_at": "2027-01-02T00:00:00.012Z",
+  "role": "internal",
+  "offline": true,
+  "external_requests": 0,
+  "limitations": [],
+  "diff": {
+    "channel_differences": [
+      {
+        "index": 0,
+        "channel_id": "flybest",
+        "channel_label": "权益价渠道二",
+        "before_status": "ok",
+        "after_status": "ok",
+        "before_count": 1,
+        "after_count": 1,
+        "added": [],
+        "removed": [],
+        "changed": []
+      }
+    ],
+    "summary": {
+      "added": 0,
+      "removed": 0,
+      "changed": 0,
+      "before_rows": 1,
+      "after_rows": 1,
+      "before_offers": 1,
+      "after_offers": 1
+    }
+  },
+  "result": {
+    "kind": "hotel_channel_comparison",
+    "query": {
+      "hotel_name": "Synthetic Grand Hotel",
+      "hotel_name_en": "Synthetic Grand Hotel",
+      "city": "Testville",
+      "country": "JP",
+      "check_in": "2027-03-10",
+      "check_out": "2027-03-12",
+      "nights": 2,
+      "rooms": 1,
+      "adults_per_room": 2,
+      "children": 0,
+      "child_ages": [],
+      "currency": "USD",
+      "channels_mode": "requested",
+      "requested_channels": [
+        "flybest"
+      ],
+      "room_keyword": null
+    },
+    "retrieved_at": "2027-01-02T00:00:00.012Z",
+    "rows": [
+      {
+        "row_id": "row_5251e6d0a5230395",
+        "channel_id": "flybest",
+        "channel_label": "权益价渠道二",
+        "status": "ok",
+        "message": "",
+        "retrieved_at": "2027-01-02T00:00:00.000Z",
+        "latency_ms": 12,
+        "offers": [
+          {
+            "offer_id": "offer_1ae2284dfcb86a4e",
+            "price_kind": "perks",
+            "currency": "USD",
+            "price_basis": "perks_rate",
+            "price_per_night": 250,
+            "total_price": 500,
+            "price_per_room_per_night": 250,
+            "price_all_rooms_per_night": 250,
+            "total_is_estimate": false,
+            "tax_included": true,
+            "room_name": "Deluxe King",
+            "rate_plan_name": "VIRTUOSO",
+            "bed_type": "1 张特大床（King·大床）",
+            "bed_class": "king",
+            "meal_plan": "含早",
+            "breakfast_count": 2,
+            "cancel_policy": "取消条款未注明",
+            "refundable": null,
+            "cancellation_class": "unknown",
+            "perks": [
+              "每日双人早餐",
+              "$100 消费额度"
+            ],
+            "inventory_status": "unknown",
+            "inventory_remaining": null,
+            "is_on_request": null,
+            "is_sandbox": false,
+            "commission_estimate_percent": 8,
+            "commission_pretax_total": 480,
+            "commission_estimate": 38.4,
+            "commission_estimate_currency": "USD",
+            "commission_estimate_note": "预计佣金按全程税前房费 USD 480 × 8% 预估，不是平台承诺或已到账。",
+            "price_note": "权益价渠道 顾问权益价；方案：VIRTUOSO",
+            "commission_known": false,
+            "hotel_name": "Synthetic Grand Hotel",
+            "source_row_id": "fbrow_a4c9457c8724b248",
+            "raw_index": 0,
+            "parse_status": "parsed"
+          }
+        ],
+        "match_summary": {
+          "total_offers": 1,
+          "matched_offers": 1,
+          "returned_offers": 1,
+          "room_type_count": 1,
+          "matched_room_type_count": 1,
+          "returned_room_count": 1,
+          "truncated": false,
+          "keyword": null,
+          "keyword_matched": null,
+          "fallback_used": false,
+          "page_size": 20,
+          "first_page_visible": 1
+        },
+        "cache_hit": false
+      }
+    ],
+    "comparable_groups": [],
+    "reference_groups": [],
+    "planning": {
+      "mode": "requested",
+      "requested_channels": [
+        "flybest"
+      ],
+      "hotel": {
+        "name": "Synthetic Grand Hotel",
+        "city": "Testville",
+        "points_eligibility": "unknown",
+        "perks_eligibility": "unknown",
+        "profile_source": "none"
+      },
+      "selected": [
+        {
+          "channel_id": "flybest",
+          "channel_label": "权益价渠道二",
+          "role": "benefits",
+          "selection": "explicit_request"
+        }
+      ],
+      "helpers": [],
+      "skipped": [
+        {
+          "channel_id": "rollinggo",
+          "channel_label": "奢隐主渠道",
+          "role": "cash",
+          "reason_code": "disabled",
+          "reason": "服务端实时查询配置未完整设置（缺凭据或提供方名称），不会返回模拟价格。"
+        },
+        {
+          "channel_id": "trivago",
+          "channel_label": "公开住宿价渠道一",
+          "role": "cash",
+          "reason_code": "disabled",
+          "reason": "管理员已在渠道管理中停用。公开住宿价只读适配器已实现；价格可能不含税或随广告商变化，需核对页面。"
+        },
+        {
+          "channel_id": "directrate",
+          "channel_label": "积分渠道",
+          "role": "points",
+          "reason_code": "not_requested",
+          "reason": "未点名该渠道，默认查询未自动加入。"
+        },
+        {
+          "channel_id": "ctrip",
+          "channel_label": "独立授权渠道一",
+          "role": "cash",
+          "reason_code": "disabled",
+          "reason": "问道只读适配器已实现；结果是自然语言摘要，不是结构化房型报价，精确条件需到携程页面核对。"
+        },
+        {
+          "channel_id": "mytour",
+          "channel_label": "权益价渠道一",
+          "role": "helper",
+          "reason_code": "disabled",
+          "reason": "管理员已在渠道管理中停用。酒店身份解析适配器已实现；只作为权益价查询的辅助步骤，不参与价格排序。"
+        }
+      ],
+      "cache": {
+        "hits": [],
+        "misses": [
+          "flybest"
+        ]
+      }
+    },
+    "customer_pricing": false,
+    "read_only": true,
+    "notes": [
+      "只读参考价：不锁价、不预订、不支付，也不写入订单、GMV、成本或收款。",
+      "内部净价、公开零售价、渠道参考价、含权益售价和积分价值分别标明，不混排为同口径最低价。",
+      "只有“可直接比较的条件组”里酒店、日期、人数/间数、币种、价格口径、房型、床型、早餐份数、税费、权益及取消扣款条件完全一致时才比较最低价。",
+      "参考比较（reference_groups）只用于并列参考，不是严格最低价；未知税费、库存和需人工确认的条件会单独标记。",
+      "沙盒、无房、库存未确认、需人工确认、关键条件未知和非现金估值不进入最低价；显式指定的渠道仍保留说明行，不会静默省略。"
+    ],
+    "customer_quotes": [
+      {
+        "offer_id": "offer_1ae2284dfcb86a4e",
+        "hotel_name": "Synthetic Grand Hotel",
+        "room_name": "Deluxe King",
+        "check_in": "2027-03-10",
+        "check_out": "2027-03-12",
+        "nights": 2,
+        "rooms": 1,
+        "currency": "USD",
+        "average_price": 250,
+        "customer_total_price": 500,
+        "customer_average_price": 250,
+        "meal_plan": "含早",
+        "cancel_policy": "取消条款未注明",
+        "retrieved_at": "2027-01-02T00:00:00.000Z",
+        "inventory_status": "unknown",
+        "inventory_remaining": null,
+        "is_on_request": null,
+        "price_nature": "customer_reference",
+        "cost_basis_available": false,
+        "price_locked": true,
+        "channel_label": "高端权益价",
+        "perks": [
+          "每日双人早餐",
+          "$100 消费额度"
+        ]
+      }
+    ]
+  }
+}

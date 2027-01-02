@@ -358,8 +358,9 @@
     <link rel="stylesheet" href="data-pages.css?v=20261230-117" />
     <link rel="stylesheet" href="journal.css?v=125" />
     <link rel="stylesheet" href="travel-channels.css?v=20261231-105" />
+    <link rel="stylesheet" href="travel-diagnostics.css?v=20270102-1645" />
     <link rel="stylesheet" href="exchange-rates.css?v=20270101-2110" />
-    <link rel="stylesheet" href="round8-quote-ui.css?v=20270101-2134" />
+    <link rel="stylesheet" href="round8-quote-ui.css?v=20270102-1645" />
     <link rel="stylesheet" href="round8-price-table.css?v=20270101-2233" />
     <link rel="stylesheet" href="ui-polish.css?v=20270101-1840" />
 </head>
@@ -493,6 +494,7 @@
           <button class="nav-item" data-view="knowledge"><svg class="nav-svg" aria-hidden="true"><use href="#icon-knowledge"></use></svg><span class="nav-label">专业知识库</span></button>
           <button class="nav-item" data-view="memory"><svg class="nav-svg" aria-hidden="true"><use href="#icon-memory"></use></svg><span class="nav-label">AI 记忆</span></button>
           <button class="nav-item" data-view="settings"><svg class="nav-svg" aria-hidden="true"><use href="#icon-settings"></use></svg><span class="nav-label">设置</span></button>
+          <button class="nav-item admin-only" data-view="travelDiagnostics" hidden><svg class="nav-svg" aria-hidden="true"><use href="#icon-spark"></use></svg><span class="nav-label">AI 查询诊断</span></button>
           <button class="nav-item admin-only" data-view="admin" hidden><svg class="nav-svg" aria-hidden="true"><use href="#icon-memory"></use></svg><span class="nav-label">用户管理</span></button>
           <div class="sidebar-note">
           <span class="pulse"></span>
@@ -914,6 +916,10 @@
             <section class="panel admin-permission-panel" id="adminPermissionPanel" hidden><div class="panel-head"><div><p class="eyebrow">FEATURE ACCESS</p><h2 id="adminPermissionTitle">功能权限</h2></div><button class="button quiet" id="closeAdminPermission" type="button">关闭</button></div><div id="adminPermissionList" class="admin-permission-list"></div><div class="ai-entry-actions"><span id="adminPermissionStatus" class="ai-status"></span><button class="button primary" id="saveAdminPermissions" type="button">保存权限</button></div></section>
           </section>
 
+          <section class="view" id="travelDiagnosticsView">
+            <div class="section-heading"><div><p class="eyebrow">TRAVEL DIAGNOSTICS</p><h2>AI 查询诊断</h2></div></div>
+          </section>
+
           <section class="view memory-view" id="memoryView">
            <div class="section-heading"><div><p class="eyebrow">AI MEMORY</p><h2>AI 记忆</h2><p>只保存你明确确认过的业务规则和个人偏好；普通聊天不会自动写入长期记忆。</p></div><span class="knowledge-page-mark">◎</span></div>
            <div class="memory-layout">
@@ -1145,12 +1151,13 @@
 <script src="hotels.js?v=123"></script>
 <script src="operations.js?v=121"></script>
 <script src="journal.js?v=122"></script>
-<script src="app.js?v=20270102-0036"></script>
+<script src="travel-diagnostics.js?v=20270102-1645"></script>
+<script src="app.js?v=20270102-1645"></script>
 <script src="travel-channels.js?v=20270102-0101"></script>
 <script src="exchange-rates.js?v=20270101-2110"></script>
-    <script src="round8-quote-model.js?v=20270102-0101"></script>
+    <script src="round8-quote-model.js?v=20270102-1645"></script>
     <script src="round8-quote-stream.js?v=20261231-140"></script>
-    <script src="round8-quote-ui.js?v=20270102-0101"></script>
+    <script src="round8-quote-ui.js?v=20270102-1645"></script>
     <script src="dusk-motion.js?v=20261230-117"></script>
   </body>
 </html>

@@ -150,10 +150,68 @@ function installFakeBackend(config) {
     return builder;
   }
   const session = { access_token: 'round8-test-token', refresh_token: 'round8-test-refresh', expires_at: 9999999999, user: { id: config.userId, email: config.email, aud: 'authenticated', role: 'authenticated' } };
+  const diagTraceList = [{
+    trace_id: 'trq-ui-round10-0001', user_id: config.userId, conversation_id: 'conv-diag', entry: 'direct',
+    status: 'completed', started_at: '2027-01-02T00:00:00.000Z', completed_at: '2027-01-02T00:00:00.123Z',
+    duration_ms: 123, query: { hotel_name: 'Synthetic Grand Hotel', city: 'Testville', check_in: '2027-03-10', check_out: '2027-03-12' },
+    permission_snapshot: { role: 'admin', customer_view: false }, decision: { identity_match_source: 'confirmed_hotel_profile' },
+    result_summary: { row_summaries: [{ channel_id: 'flybest', channel_label: '权益价渠道二', status: 'ok', offer_count: 1 }], offer_sources: 1 },
+    anomaly: true, sample_allowed: true, sample_storage: 'retained_redacted', tool_name: 'compare_travel_hotels',
+  }];
+  const diagOffers = [{
+    trace_id: 'trq-ui-round10-0001', channel_id: 'flybest', channel_label: '权益价渠道二',
+    source_row_id: 'fbrow_fixture_0001', raw_index: 0, offer_id: 'offer_fixture_0001', customer_offer_id: 'offer_fixture_0001',
+    price_kind: 'perks', parse_status: 'parsed', parse_reasons: [], field_basis: { amount: 'priceLine', taxBasis: 'priceLine' },
+    classification: 'advisor_perks', visibility_internal: true, visibility_customer: true, filter_reasons: [],
+    group_key: 'perks|Deluxe King|VIRTUOSO', group_representative: true, page: 1, model_referenced: true,
+    display_status: 'unknown', currency: 'USD', total_price: 500, price_per_night: 250, tax_included: true,
+    room_name: 'Deluxe King', rate_plan_name: 'VIRTUOSO', meal_plan: '含早', cancellation_summary: '取消条款未注明',
+    benefits_summary: '每日双人早餐、$100 消费额度',
+  }];
+  const diagTrace = {
+    ...diagTraceList[0],
+    retention_until: '2027-04-02T00:00:00.000Z', sample_retention_until: '2027-01-09T00:00:00.000Z',
+    parent_trace_id: null, model_referenced_offer_ids: ['offer_fixture_0001'],
+    events: [{ at: '2027-01-02T00:00:00.010Z', kind: 'model_tool_call', payload: { tool_name: 'compare_travel_hotels' } }],
+  };
+  const diagChannels = [{
+    trace_id: 'trq-ui-round10-0001', channel_id: 'flybest', channel_label: '权益价渠道二', role: 'benefits',
+    status: 'ok', message: '', cache_hit: false, requested: true, latency_ms: 123,
+    upstream_declared_rows: 1, upstream_received_rows: 1, upstream_truncated: false, identity_lookup: 'profile+flybest_response',
+  }];
+  const diagIdentity = [{
+    user_id: config.userId, match_key: '["testville","synthetic grand hotel"]', city: 'Testville',
+    hotel_name: 'Synthetic Grand Hotel', hotel_name_en: 'Synthetic Grand Hotel', owner_email: config.email,
+    chain_code: 'ZZ', hotel_code: '00123', sabre_code: 'ZZ 00123', directrate_hotel_code: '', loyalty_program: '',
+    provider_id: 'synthetic-provider', points_eligibility: 'unknown', perks_eligibility: 'confirmed',
+    sabre_identity_status: 'verified', sabre_identity_source: 'mytour+flybest_response', sabre_identity_aid: 'AI-SYNTH',
+    sabre_verified_at: '2027-01-02T00:00:00.000Z', sabre_validation_note: '', sabre_manual_lock: false, identity_version: 1,
+  }];
+  const diagReplayResult = {
+    kind: 'hotel_channel_comparison', customer_pricing: false, read_only: true,
+    query: { hotel_name: 'Synthetic Grand Hotel', city: 'Testville', check_in: '2027-03-10', check_out: '2027-03-12' },
+    retrieved_at: '2027-01-02T00:00:00.000Z', notes: [], comparable_groups: [], reference_groups: [],
+    rows: [{ row_id: 'row_fixture', channel_id: 'flybest', channel_label: '权益价渠道二', status: 'ok', retrieved_at: '2027-01-02T00:00:00.000Z', offers: [{ offer_id: 'offer_fixture_0001', source_row_id: 'fbrow_fixture_0001', price_kind: 'perks', currency: 'USD', total_price: 500, room_name: 'Deluxe King' }] }],
+  };
   window.supabase = { createClient: () => ({
     auth: { getSession: async () => ({ data: { session }, error: null }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }), signOut: async () => ({ error: null }) },
     from: table => query(table),
-    functions: { invoke: async () => ({ data: { hotels: [] }, error: null }) },
+    functions: { invoke: async (name, options = {}) => {
+      if (name !== 'admin-travel-diagnostics') return { data: { hotels: [] }, error: null };
+      const body = options.body || {};
+      const payload = (() => {
+        if (body.action === 'list_traces') return { traces: diagTraceList, total: 1, limit: 100, offset: 0, generatedAt: '2027-01-02T00:00:00.000Z' };
+        if (body.action === 'get_trace' || body.action === 'export_trace') return { trace: diagTrace, channels: diagChannels, offers: diagOffers, displays: [], alerts: [], retention: { metadata_until: diagTrace.retention_until, sample_until: diagTrace.sample_retention_until, sample_storage: diagTrace.sample_storage }, generatedAt: '2027-01-02T00:00:00.000Z' };
+        if (body.action === 'list_identities') return { identities: diagIdentity, retentionPermissionConfigured: true };
+        if (body.action === 'identity_history') return { history: [{ changed_at: '2027-01-02T00:00:00.000Z', change_type: 'verified_saved', previous_chain_code: '', previous_hotel_code: '', new_chain_code: 'ZZ', new_hotel_code: '00123', new_status: 'verified', source: 'mytour+flybest_response', note: '', trace_id: 'trq-ui-round10-0001' }] };
+        if (body.action === 'replay_trace') return { trace_id: 'trq-ui-round10-0001', replayable: true, fixed_at: '2027-01-02T00:00:00.123Z', result: diagReplayResult, diff: { summary: { added: 0, removed: 0, changed: 0, before_rows: 1, after_rows: 1, before_offers: 1, after_offers: 1 }, channel_differences: [] }, limitations: [], original_available: true, note: '离线重放未发送供应商/模型请求，未写订单、渠道统计、缓存或酒店身份资料。' };
+        if (body.action === 'identity_action') return { saved: true, action: `admin_${body.operation || 'lock'}`, reason: `admin_${body.operation || 'lock'}` };
+        if (body.action === 'save_replay_sample') return { id: 'sample-fixture' };
+        if (body.action === 'cleanup') return { cleared_samples: 0, deleted_traces: 0 };
+        return { trace_id: body.trace_id || '', deleted: true };
+      })();
+      return { data: { data: payload }, error: null };
+    } },
     channel: () => { const channel = { on() { return channel; }, subscribe() { return channel; } }; return channel; },
     removeChannel: async () => ({ error: null }),
   }) };
@@ -1879,8 +1937,8 @@ async function scenarioPriceTableOfferPaging() {
     assert.match(await textOf(page, '.r8-result-meta'), /4 个渠道 · 29 个方案 · 9 个房型/);
     const more = block.locator('.r8-rate-more');
     assert.equal(await more.count(), 1);
-    assert.match(normalize(await more.innerText()), /展开其余 15 个方案/);
-    assert.match(normalize(await more.innerText()), /当前共 25 个方案 · 6 个房型 · 最多展示 20 个方案/);
+    assert.match(normalize(await more.innerText()), /展开其余 20 个方案/);
+    assert.match(normalize(await more.innerText()), /当前共 25 个方案 · 6 个房型 · 已展示 5 个 · 每次加载 20 个/);
     assert.equal(await block.locator('.r8-rate-row').count(), 5, 'RollingGo shows five offers by default');
     assert.equal(await block.locator('.r8-rate-row').filter({ hasText: 'Garden Suite' }).count(), 0, 'offers beyond the first five are not rendered before expansion');
     assert.equal(await block.locator('.r8-rate-row').filter({ hasText: 'Executive King Room' }).count(), 1, 'the fifth offer is visible by default');
@@ -1893,14 +1951,23 @@ async function scenarioPriceTableOfferPaging() {
       const rolling = document.querySelector('.r8-rate-block[aria-label="道旅 RollingGo 报价"]');
       return rolling && rolling.querySelectorAll('.r8-rate-row').length === 20;
     });
-    assert.equal(await block.locator('.r8-rate-row').count(), 20, 'expanding is capped at twenty offers');
-    assert.equal(await block.locator('.r8-rate-row').filter({ hasText: 'Garden Suite' }).count() > 0, true, 'expanding reveals the remaining offers up to the cap');
-    assert.equal(await block.locator('[data-r8-offer-id="offer_rate_paging_garden_extra_16"]').count(), 0, 'offers beyond the twenty-offer cap stay hidden');
-    assert.match(normalize(await block.locator('.r8-rate-more').innerText()), /收起其余方案/);
+    assert.equal(await block.locator('.r8-rate-row').count(), 20, 'the first page shows twenty offers');
+    assert.equal(await block.locator('.r8-rate-row').filter({ hasText: 'Garden Suite' }).count() > 0, true, 'expanding reveals the first full page');
+    assert.equal(await block.locator('[data-r8-offer-id="offer_rate_paging_garden_extra_16"]').count(), 0, 'offers beyond the first page stay behind “load more”');
+    assert.match(normalize(await block.locator('.r8-rate-more').innerText()), /加载更多方案（剩余 5 个）/);
     assert.equal(await block.locator('.r8-rate-more').getAttribute('aria-expanded'), 'true');
     assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'expanding offers never calls the backend');
     await scrollPanelTo(page, '.r8-rate-meta', 'start');
     await shot(page, '16b-desktop-rate-table-room-paging-expanded.png');
+    await block.locator('.r8-rate-more').click();
+    await page.waitForFunction(() => {
+      const rolling = document.querySelector('.r8-rate-block[aria-label="道旅 RollingGo 报价"]');
+      return rolling && rolling.querySelectorAll('.r8-rate-row').length === 25;
+    });
+    assert.equal(await block.locator('[data-r8-offer-id="offer_rate_paging_garden_extra_16"]').count(), 1, 'the later page is reachable without a permanent cap');
+    assert.match(normalize(await block.locator('.r8-rate-more').innerText()), /收起其余方案/);
+    assert.equal(await page.evaluate(() => window.__r8Net.calls.length), 0, 'loading later offers never calls the backend');
+    await shot(page, '16c-desktop-rate-table-room-paging-loaded-all.png');
   } finally {
     await app.context.close();
   }
@@ -2276,6 +2343,51 @@ async function scenarioProtectedTravelHistory() {
   assertNoPageErrors(app, 'protected travel history');
 }
 
+async function scenarioRound10Diagnostics() {
+  for (const viewport of [
+    { name: 'desktop', width: 1440, height: 1000 },
+    { name: 'mobile', width: 390, height: 825 },
+  ]) {
+    const app = await openApp({
+      viewport: { width: viewport.width, height: viewport.height },
+      features: INTERNAL_FEATURES,
+      profileRole: 'admin',
+      conversations: [],
+      messages: [],
+    });
+    try {
+      const { page } = app;
+      assert.equal(await page.evaluate(() => document.querySelector('[data-view="travelDiagnostics"]')?.hidden === false), true, 'the admin menu exposes AI 查询诊断');
+      await page.evaluate(() => showView('travelDiagnostics'));
+      await page.waitForFunction(() => document.querySelectorAll('.td-trace-row').length === 1);
+      assert.equal(await page.locator('#travelDiagnosticsView').isVisible(), true);
+      await page.locator('[data-td-open]').first().click();
+      await page.waitForFunction(() => document.querySelector('.td-offer-scroll tbody')?.innerText.includes('fbrow_fixture_0001'));
+      const detail = normalize(await page.locator('#tdDetail').innerText());
+      assert.match(detail, /Deluxe King/);
+      assert.match(detail, /未知（无回执）/, 'server-sent rows without a client receipt are labelled unknown');
+      assert.match(detail, /已引用/, 'model citation state is visible');
+      assert.match(detail, /字段依据/);
+      assert.match(normalize(await page.locator('#tdIdentityList').innerText()), /Synthetic Grand Hotel/);
+      assert.match(normalize(await page.locator('#tdIdentityList').innerText()), /verified/);
+      await page.locator('#tdReplay').click();
+      await page.waitForSelector('.td-replay');
+      const replayText = normalize(await page.locator('.td-replay').innerText());
+      assert.match(replayText, /离线重放/);
+      assert.match(replayText, /before_offers 1/);
+      assert.match(replayText, /after_offers 1/);
+      const overflow = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, width: window.innerWidth }));
+      assert.equal(overflow.scroll <= overflow.width + 1, true, `${viewport.name}: diagnostics view has no horizontal root overflow`);
+      await mkdir(resolve(root, 'output/round10'), { recursive: true });
+      await page.waitForTimeout(120);
+      await page.screenshot({ path: resolve(root, `output/round10/diagnostics-${viewport.name}.png`) });
+    } finally {
+      await app.context.close();
+    }
+    assertNoPageErrors(app, `round 10 diagnostics ${viewport.name}`);
+  }
+}
+
 async function runRound8BrowserSuite() {
   await scenarioInternalDesktop();
   console.log('[round8-ui] internal desktop scenario passed');
@@ -2298,7 +2410,7 @@ async function runRound8BrowserSuite() {
   await scenarioSyntheticEdges();
   console.log('[round8-ui] strict/reference, commission, sandbox, failure and single-offer edge cases passed');
   await scenarioPriceTableOfferPaging();
-  console.log('[round8-ui] price table offer paging shows five offers per channel by default and expands to a twenty-offer cap');
+  console.log('[round8-ui] price table offer paging shows five offers per channel by default, expands to a 20-offer page and loads the remaining rows on demand');
   await scenarioSingleChannelRefresh();
   console.log('[round8-ui] single-channel refresh updates only the target and keeps stale results on failure');
   await scenarioConversationTravelContext();
@@ -2309,6 +2421,8 @@ async function runRound8BrowserSuite() {
   console.log('[round8-ui] protected no-tool replies stay out of model history/summary and hide on downgrade');
   await scenarioConcurrencyAndFallback();
   console.log('[round8-ui] A/B concurrency, conversation switch, unsupported-mode fallback and server-error scenario passed');
+  await scenarioRound10Diagnostics();
+  console.log('[round10-ui] admin diagnostics desktop/mobile timeline, row provenance and offline replay scenario passed');
 }
 
 let exitCode = 0;

@@ -210,7 +210,10 @@ const ratesText = [
         assert.equal(args.with_perks, true);
         assert.equal(args.perks_top_n, 10);
         assert.equal(args.negotiated_only, false);
-        return textPayload(ratesText);
+        // Reuse the same rate fixture for Park Hyatt, but make the supplier
+        // header describe the requested hotel code. Round 10 verifies this
+        // header against the requested pair before allowing identity writeback.
+        return textPayload(ratesText.replace('6 rates for hotel 324222', '6 rates for hotel 326781'));
       },
     },
   });

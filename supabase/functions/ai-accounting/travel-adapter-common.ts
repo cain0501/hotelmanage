@@ -83,6 +83,21 @@ export type TravelOffer = {
   /** Kept out of model prompts by the travel result sanitizer. */
   bookingUrl?: string;
   rawDetails?: Record<string, unknown>;
+  /**
+   * Round 10: stable identifier of the actual supplier row this offer was
+   * parsed from. It is derived from the original row position + normalized
+   * fields, never from price or room alone. Replaying the same sample keeps
+   * the same id.
+   */
+  sourceRowId?: string;
+  /** Original zero-based row/block index in the supplier response. */
+  rawIndex?: number;
+  /** Parsing outcome; only parsed offers may enter customer quotes. */
+  parseStatus?: 'parsed' | 'pending' | 'unbookable' | 'unknown';
+  /** Stable reasons for pending/unbookable/unknown rows. */
+  parseReasons?: string[];
+  /** Field-level evidence labels (for example taxIncluded=priceLine). */
+  fieldBasis?: Record<string, string>;
 };
 
 export type AdapterResult<T = TravelOffer> = {

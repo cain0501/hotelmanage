@@ -19,6 +19,9 @@
     "supabase/functions/ai-accounting/travel-channel-probe.ts",
     "supabase/functions/ai-accounting/travel-channel-oauth.ts",
     "supabase/functions/ai-accounting/travel-channel-token-store.ts",
+    "supabase/functions/ai-accounting/travel-sabre-identity.ts",
+    "supabase/functions/ai-accounting/travel-sabre-store.ts",
+    "supabase/functions/ai-accounting/travel-diagnostics.ts",
     "supabase/functions/ai-accounting/travel-adapter-common.ts",
     "supabase/functions/ai-accounting/travel-keyless-providers.ts",
     "supabase/functions/ai-accounting/travel-keyed-providers.ts",
@@ -29,6 +32,7 @@
     "supabase/functions/ai-accounting/travel-identity.ts",
     "supabase/functions/ai-accounting/travel-query-cache.ts",
     "supabase/functions/ai-accounting/travel-quote-stream.ts",
+    "supabase/functions/admin-travel-diagnostics/handler.ts",
     "supabase/functions/ai-accounting/mcp-http-client.ts",
     "supabase/functions/ai-accounting/rollinggo-provider.ts"
   ]

@@ -86,6 +86,12 @@ export function createTravelQuoteStream(
             }));
           }
         } catch {
+          try {
+            await context.trace?.complete?.(null, {
+              status: 'error',
+              warning: { query_error: true },
+            });
+          } catch { /* diagnostics only */ }
           if (!closed && !cancelled) {
             writeEvent(withBase({
               type: 'query_error',
@@ -101,6 +107,10 @@ export function createTravelQuoteStream(
       // Stop launching new channel tasks. Already-issued supplier requests may
       // still complete and be billed; the final snapshot is not re-queried.
       abort.abort();
+      void Promise.resolve(context.trace?.complete?.(null, {
+        status: 'cancelled',
+        warning: { client_cancelled: true },
+      })).catch(() => {});
       cancelled = true;
       if (heartbeat) clearInterval(heartbeat);
       heartbeat = undefined;
