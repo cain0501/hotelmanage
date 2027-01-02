@@ -171,6 +171,12 @@ function installChatTestNetwork() {
     try { body = JSON.parse(String(init?.body || '{}')); } catch {}
     if (body.mode === 'chat') {
       state.chatCalls.push(body);
+      if (state.holdReply) {
+        await new Promise((resolve, reject) => {
+          state.release = resolve;
+          init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+        });
+      }
       return new Response(JSON.stringify({ data: { answer: '已收到，本页只使用脱敏夹具。' }, tool_calls: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     return new Response(JSON.stringify({ error: 'Unsupported mode' }), { status: 400, headers: { 'content-type': 'application/json' } });
@@ -507,6 +513,45 @@ async function conversationScenario({ name, viewport, hasTouch = false, totalCon
 }
 
 // Desktop / tablet hotel recommendation scenarios.
+// Hold the answer so the processing state cannot disappear before measurement.
+async function composerScenario(viewport) {
+  const { page, context, pageErrors } = await openApp({
+    viewport, conversations: [conversation('conv-compose', '输入框', 10)],
+  });
+  try {
+    const height = async () => (await page.locator('#aiEntryBody').boundingBox()).height;
+    const initial = await height();
+    await page.evaluate(() => { window.__r9Net.holdReply = true; });
+    await page.fill('#aiAccountingText', '酒店：纽约测试酒店\n日期：1 月 11 日至 14 日\n入住人数：2 人');
+    await page.click('#aiParseButton');
+    await page.waitForSelector('#aiStopButton:visible');
+    const pending = await height();
+    const sendWhileBusy = await page.isVisible('#aiParseButton');
+    await page.click('#aiStopButton');
+    await page.waitForSelector('#aiRetryButton:visible');
+    const stopped = await height();
+    assert.ok(await page.isVisible('#aiParseButton'));
+    await page.click('#aiRetryButton');
+    await page.waitForFunction(() => window.__r9Net.chatCalls.length === 2);
+    const retrying = await height();
+    await page.evaluate(() => window.__r9Net.release());
+    await page.waitForSelector('#aiParseButton:enabled');
+    const done = await height();
+    console.log(viewport.width, { initial, pending, stopped, retrying, done });
+    assert.deepEqual([pending, stopped, retrying, done], Array(4).fill(initial));
+    assert.equal(sendWhileBusy, false);
+    assert.equal(await page.isVisible('#aiRetryButton'), false);
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+if (after) {
+  await composerScenario({width:1440,height:900});
+  await composerScenario({width:360,height:640});
+}
+
 await hotelScenario({ name: 'desktop-1366-single', viewport: { width: 1366, height: 825 }, hotels: [syntheticHotel(1)] });
 await hotelScenario({ name: 'desktop-1440-two', viewport: { width: 1440, height: 1000 }, hotels: [syntheticHotel(1), syntheticHotel(2)] });
 await hotelScenario({ name: 'desktop-1440-many', viewport: { width: 1440, height: 1000 }, hotels: [syntheticHotel(1), syntheticHotel(2), syntheticHotel(3), syntheticHotel(4), syntheticHotel(5, { brokenImage: true })] });

@@ -12,17 +12,24 @@
 #appShell #aiView #aiEntryBody{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:end;gap:0 6px;width:min(820px,calc(100% - 36px));margin:8px auto 18px;padding:10px;border:1px solid #dbd6cc;border-radius:22px;background:white;box-shadow:0 4px 18px #3027140c;max-height:48%;overflow:auto}
 #appShell #aiView #aiEntryBody:focus-within{border-color:#9f885e;box-shadow:0 0 0 3px #b5904c15}
 #appShell #aiEntryBody > .ai-entry-actions,#appShell #aiEntryBody .ai-composer-actions{display:contents}
-#appShell #aiEntryBody :is(#assistantBusinessContext,#assistantMaterialBox,#aiAccountingStatus){grid-column:1/-1;grid-row:auto}
+#appShell #aiEntryBody :is(#assistantBusinessContext,#assistantMaterialBox){grid-column:1/-1;grid-row:auto}
 #appShell #aiEntryBody #assistantMaterialBox{max-height:23vh;overflow:auto}
-#appShell #aiEntryBody #aiAccountingStatus{order:1;text-align:left;max-height:4em;overflow:auto}
-#appShell #aiEntryBody #aiAccountingStatus:empty{display:none}
+#appShell #aiView #aiAccountingStatus{flex:none;align-self:center;width:min(796px,calc(100% - 40px));max-height:4em;overflow:auto;overflow-wrap:anywhere;font-size:12px;line-height:1.5}
+#appShell #aiView #aiAccountingStatus:empty,
+#appShell #aiView.reading #aiAccountingStatus,
+#appShell #aiView:not(.rate-results):has(#assistantActiveProcess):has(#aiStopButton:not([hidden])) #aiAccountingStatus:not(.error){display:none}
 #appShell #aiEntryBody #aiAccountingText{grid-column:2;order:2;min-height:36px;resize:none;margin:0;padding:6px 2px;background:none;border:0;box-shadow:none;font:16px/24px var(--font-body)}
 #appShell #aiEntryBody :is(#aiParseButton,#toggleAssistantMaterials,.ai-run-control){order:2;min-width:36px;width:36px;height:36px;padding:0;border:0;border-radius:50%;margin:0}
 #appShell #aiEntryBody #toggleAssistantMaterials{grid-column:1;order:1;background:#f5f3ee;color:#655e52;font-size:0;gap:0}
 #appShell #aiEntryBody #toggleAssistantMaterials svg{width:18px;height:18px}
-#appShell #aiEntryBody #aiParseButton{grid-column:3;background:#183f39;color:white;font-size:0}
+#appShell #aiEntryBody #aiParseButton{grid-column:-2;background:#183f39;color:white;font-size:0}
 #appShell #aiEntryBody #aiParseButton:after{content:"↑";font:22px/1 Arial;position:static;transform:none;background:none}
-#appShell #aiEntryBody .ai-run-control:not([hidden]){order:0;grid-column:1/-1;border-radius:9px;width:auto;height:30px;justify-self:end;padding-inline:10px}
+/* Send and stop share the last column. Retry appears alongside send. */
+#appShell #aiEntryBody:has(#aiStopButton:not([hidden])) :is(#aiParseButton,#aiRetryButton){display:none}
+#appShell #aiEntryBody #aiStopButton:not([hidden]){position:relative;display:grid;place-items:center;grid-column:-2;background:#183f39;color:white;font-size:0;gap:0}
+#appShell #aiEntryBody #aiStopButton::after{content:"";position:absolute;inset:0;margin:auto;display:block;width:12px;height:12px;border-radius:2px;background:currentColor;transform:none}
+#appShell #aiView #aiEntryBody:has(#aiRetryButton:not([hidden])):has(#aiStopButton[hidden]){grid-template-columns:auto minmax(0,1fr) auto auto}
+#appShell #aiEntryBody #aiRetryButton:not([hidden]){grid-column:3;width:auto;padding:0 10px;background:#f5f3ee;color:#564732;font-size:13px;border-radius:18px}
 #appShell #aiEntryBody [hidden]{display:none!important}
 #aiView #toggleReading{display:none}
 #appShell #aiView.reading #toggleReading{display:block;align-self:center;flex:none;height:36px}
