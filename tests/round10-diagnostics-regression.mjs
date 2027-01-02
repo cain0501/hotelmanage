@@ -211,6 +211,29 @@ try {
   assert.equal(metadataOffer.rows[0].total_price, null);
   assert.equal(metadataOffer.rows[0].group_key, '');
 
+  // A diagnostic storage outage must not block or alter a valid quote.
+  const failingTrace = new TravelTraceRecorder({
+    adminClient: { from() { throw new Error('simulated diagnostics outage'); } },
+    userId: customerId,
+    entry: 'direct',
+    customerView: false,
+    sampleAllowed: false,
+    traceId: 'trq-diagnostics-write-failure',
+  });
+  const quoteWithDiagnosticsOutage = await runTravelHotelComparison(request, {
+    env,
+    rows: settingRows,
+    settingsReady: true,
+    fetchImpl: fly.fetchImpl,
+    confirmedHotelProfiles: [{
+      hotelName: 'Park Hyatt Kyoto', hotelNameEn: 'Park Hyatt Kyoto', city: 'Kyoto', aliases: ['京都柏悦酒店'],
+      chainCode: 'HY', hotelCode: '00781', sabreCode: 'HY 00781', sabreIdentityStatus: 'verified',
+    }],
+    trace: failingTrace,
+  });
+  assert.equal(quoteWithDiagnosticsOutage.rows[0].status, 'ok');
+  assert.equal(quoteWithDiagnosticsOutage.rows[0].offers.length, 1);
+
   const actor = { id: adminId };
   const adminAudit = () => db.query(`select action, details from public.admin_audit_logs order by created_at desc`);
   const makeUserClient = () => {
