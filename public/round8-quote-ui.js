@@ -1567,6 +1567,7 @@
     if (title) title.textContent = ui.formSource === 'refresh' ? '重新查询报价' : '酒店查价';
     if (submit) submit.textContent = ui.formSource === 'refresh' ? '确认查价' : '开始查价';
     sheet.hidden = false;
+    if (activeView !== 'rates') showView('rates');
     sheet.setAttribute('data-r8-open', 'true');
     const composer = byId('aiAccountingText');
     if (options.clearComposer && composer) {
@@ -1577,14 +1578,15 @@
     const firstEmpty = focusOrder.find(id => !field(id).value) || 'round8QuoteHotel';
     setTimeout(() => {
       const node = field(firstEmpty);
-      node?.focus?.();
-      sheet.scrollIntoView?.({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+      if (!sheet.hidden && !matchMedia('(pointer: coarse)').matches) node?.focus?.();
+      if (!sheet.hidden) window.scrollTo(0, 0);
     }, 0);
     return true;
   }
-  function closeQuoteForm() {
+  function closeQuoteForm(returnToChat = true) {
     const sheet = byId('round8QuoteSheet');
     if (!sheet) return;
+    const wasOpen = !sheet.hidden;
     sheet.hidden = true;
     sheet.removeAttribute('data-r8-open');
     resetFormInvalid();
@@ -1593,7 +1595,10 @@
     ui.formTrigger = null;
     ui.formSource = 'form';
     ui.formExtraQuery = null;
-    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    if (wasOpen && returnToChat && activeView === 'rates' && feature('ai.use')) {
+      showView(byId('ratesView').dataset.previous || 'ai');
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    }
   }
   function readQuoteForm() {
     const rooms = Number(fieldValue('round8QuoteRooms'));
@@ -1649,7 +1654,7 @@
     const query = cleanQueryPayload(validation.query);
     const userText = quoteUserText(query);
     const source = ui.formSource;
-    closeQuoteForm();
+    showView('ratesResults');
     // City is never asked from the user. A resolved city (for example from an
     // existing result/refresh) can still use the direct SSE quote. For a new
     // search the AI model resolves city + hotel identity from the natural
@@ -1659,7 +1664,7 @@
         try { await saveAssistantMessage('user', userText, {}, conversationId, currentUser.id); } catch {}
       }
       if (typeof runAssistantChat === 'function') {
-        await runAssistantChat(userText, '', {
+        await runAssistantChat(userText, '', { rateSearch: true,
           conversationId,
           userId: currentUser.id,
           epoch: typeof sessionEpoch !== 'undefined' ? sessionEpoch : 0,
@@ -2204,7 +2209,7 @@
           cleanupLive(live);
           setAppStatus('直接询价接口暂未上线，已切换为 AI 对话查价。');
           if (typeof runAssistantChat === 'function') {
-            await runAssistantChat(userText, '', { conversationId, userId, epoch });
+            await runAssistantChat(userText, '', { rateSearch: true, conversationId, userId, epoch });
           } else {
             setAppStatus(message, 'error');
           }
@@ -2413,22 +2418,6 @@
   function onDocumentClick(event) {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
-    const hotelAsk = target.closest('[data-ask="hotel"]');
-    const hotelPrompt = target.closest('[data-prompt]');
-    if (hotelAsk || (hotelPrompt && /帮我比较酒店|酒店比价|酒店查价/.test(hotelPrompt.dataset.prompt || ''))) {
-      if (feature('ai.use')) {
-        setTimeout(() => {
-          const composer = byId('aiAccountingText');
-          openQuoteForm({ hintsText: composer?.value || '', clearComposer: true, trigger: target });
-        }, 0);
-      }
-      return;
-    }
-    if (target.closest('#round8QuoteEntry')) {
-      const composer = byId('aiAccountingText');
-      openQuoteForm({ hintsText: composer?.value || '', clearComposer: Boolean(composer?.value?.trim()), trigger: target });
-      return;
-    }
     if (target.closest('#round8QuoteSheetClose') || target.closest('#round8QuoteFormCancel')) { closeQuoteForm(); return; }
     const candidate = target.closest('[data-r8-select-hotel]');
     if (candidate) { event.preventDefault(); handleHotelCandidateClick(candidate.dataset.r8SelectHotel || ''); return; }
@@ -2526,7 +2515,7 @@
     ui.messageState.clear();
     ui.lastQuoteTrigger = null;
     removeNewQuoteNotice();
-    closeQuoteForm();
+    closeQuoteForm(false);
     closeImageDialog();
     // clearSessionScopedState() hides the shell but does not repaint the
     // thread. Drop the rendered quote DOM so a signed-out or switched account
@@ -2542,7 +2531,7 @@
     ui.messageRegistry.clear();
     ui.messageState.clear();
     removeNewQuoteNotice();
-    closeQuoteForm();
+    closeQuoteForm(false);
     closeImageDialog();
     try {
       if (typeof travelQuote !== 'undefined' && travelQuote) {

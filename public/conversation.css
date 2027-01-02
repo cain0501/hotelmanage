@@ -1,0 +1,92 @@
+/* The thread owns scrolling. The composer occupies one row unless expanded. */
+#appShell #aiView .ai-chat-pane{position:relative;overflow:hidden;background:#fffefa}
+#appShell #aiView :is(#journalPrompts,.ai-examples){display:none}
+#appShell #aiView #assistantConversation{flex:1 1 0;min-height:0;scroll-behavior:auto;overscroll-behavior:contain;padding-block:18px;scroll-padding-block:12px}
+#aiView #assistantConversation .assistant-thread-inner{max-width:840px;margin:0 auto}
+#aiView #assistantConversation .assistant-thread-inner:has(.assistant-has-travel){max-width:1240px}
+#aiView #assistantConversation .assistant-message.assistant{background:transparent;border:0;box-shadow:none;padding-inline:0;font-size:15px;line-height:1.8}
+#aiView #assistantConversation .assistant-message.user{width:fit-content;max-width:88%;margin-left:auto;border:0;background:#f2efe8;border-radius:18px;padding:11px 16px}
+#aiView #assistantConversation .assistant-message.empty{text-align:center;margin:12vh auto 0;border:none;background:none;color:#726c62}
+#aiView #assistantConversation .empty strong{display:block;font:600 24px/1.6 var(--serif);color:var(--ink);margin-bottom:6px}
+#appShell #aiView #aiChatResults:not(:has(> :not([hidden]))){display:none}
+#appShell #aiView #aiEntryBody{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:end;gap:0 6px;width:min(820px,calc(100% - 36px));margin:8px auto 18px;padding:10px;border:1px solid #dbd6cc;border-radius:22px;background:white;box-shadow:0 4px 18px #3027140c;max-height:48%;overflow:auto}
+#appShell #aiView #aiEntryBody:focus-within{border-color:#9f885e;box-shadow:0 0 0 3px #b5904c15}
+#appShell #aiEntryBody > .ai-entry-actions,#appShell #aiEntryBody .ai-composer-actions{display:contents}
+#appShell #aiEntryBody :is(#assistantBusinessContext,#assistantMaterialBox,#aiAccountingStatus){grid-column:1/-1;grid-row:auto}
+#appShell #aiEntryBody #assistantMaterialBox{max-height:23vh;overflow:auto}
+#appShell #aiEntryBody #aiAccountingStatus{order:1;text-align:left;max-height:4em;overflow:auto}
+#appShell #aiEntryBody #aiAccountingStatus:empty{display:none}
+#appShell #aiEntryBody #aiAccountingText{grid-column:2;order:2;min-height:36px;resize:none;margin:0;padding:6px 2px;background:none;border:0;box-shadow:none;font:16px/24px var(--font-body)}
+#appShell #aiEntryBody :is(#aiParseButton,#toggleAssistantMaterials,.ai-run-control){order:2;min-width:36px;width:36px;height:36px;padding:0;border:0;border-radius:50%;margin:0}
+#appShell #aiEntryBody #toggleAssistantMaterials{grid-column:1;order:1;background:#f5f3ee;color:#655e52;font-size:0;gap:0}
+#appShell #aiEntryBody #toggleAssistantMaterials svg{width:18px;height:18px}
+#appShell #aiEntryBody #aiParseButton{grid-column:3;background:#183f39;color:white;font-size:0}
+#appShell #aiEntryBody #aiParseButton:after{content:"↑";font:22px/1 Arial;position:static;transform:none;background:none}
+#appShell #aiEntryBody .ai-run-control:not([hidden]){order:0;grid-column:1/-1;border-radius:9px;width:auto;height:30px;justify-self:end;padding-inline:10px}
+#appShell #aiEntryBody [hidden]{display:none!important}
+#aiView #toggleReading{display:none}
+#appShell #aiView.reading #toggleReading{display:block;align-self:center;flex:none;height:36px}
+#appShell #aiView.reading,#appShell #aiView.rate-results{flex-direction:column}
+#appShell #aiView.reading{position:fixed;inset:0;z-index:500;width:100%;height:100dvh;max-height:none;border:0;border-radius:0;padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom)}
+#appShell:has(#aiView.reading) .journal-bar,
+#appShell #aiView.reading :is(.assistant-sidebar,#aiEntryBody,#aiChatResults,#journalChatBar),
+#appShell #aiView.rate-results :is(.assistant-sidebar,#toggleReading,#aiEntryBody > :not(.ai-entry-actions),#aiAccountingText,#aiParseButton,#toggleAssistantMaterials,#aiChatResults),
+#appShell:has(#aiView.rate-results) .topbar,#rateResultBar{display:none}
+#appShell #aiView.rate-results #aiEntryBody{display:flex;align-items:center;margin:0 auto;border:none;box-shadow:none;padding:4px 8px}
+#appShell #aiView.rate-results #rateResultBar{display:flex;align-items:center;gap:14px;padding:12px;border-bottom:1px solid var(--line)}
+#rateResultBar strong{margin-right:auto}
+#rateResultBar button,#toggleReading{font:500 13px var(--font-body);border:0;background:none;color:var(--gold);cursor:pointer}
+#ratesView #round8QuoteSheet{width:min(100%,940px);margin:4vh auto}
+#ratesView .r8-quote-form{padding:clamp(16px,3vw,40px);gap:26px;background:#fffefa}
+#ratesView .r8-sheet-title{font-size:26px}
+#ratesView :is(.r8-sheet-copy,.r8-sheet-field,.r8-form-status){font-size:13px}
+#ratesView .r8-sheet-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 14px}
+#ratesView .r8-sheet-field :is(input,select),#ratesView .r8-button{height:44px;font-size:15px;border-radius:9px}
+#ratesView .r8-button{padding-inline:24px}
+@media(max-width:950px){
+  #appShell #aiView .assistant-sidebar{flex-direction:row;align-items:center;justify-content:space-between;padding:3px 12px;height:44px}
+  #appShell #aiView .assistant-sidebar :is(.assistant-sidebar-head,.assistant-history-toggle){margin:0;width:auto;padding:0}
+  #appShell #aiView .assistant-sidebar-head>span{display:none}
+  #appShell #aiView #toggleReading{display:block;align-self:center;flex:none;height:36px}
+  #appShell #aiView.active:not(.reading,.rate-results) #toggleReading{position:absolute;top:4px;left:50%;transform:translateX(-50%)}
+  #appShell #aiView.active:not(.reading,.rate-results){position:relative}
+  #appShell #aiView #aiEntryBody{width:calc(100% - 16px);margin:5px auto 8px;padding:6px;border-radius:24px}
+  #appShell #aiView #assistantConversation{padding:10px}
+  body:has(#aiView.active) #appShell[data-page=ai] .topbar{display:flex;flex-direction:row;align-items:center;min-height:40px;height:40px;flex:0 0 40px;margin:0;padding:0 10px}
+  #appShell[data-page=ai] .topbar .ai-topbar-only:not(.hidden){display:flex;flex-direction:row;align-items:center;gap:8px}
+  #appShell[data-page=ai] .topbar #viewTitle{font-size:16px}
+  #ratesView #round8QuoteSheet{margin:8px auto 80px}
+  #ratesView .r8-sheet-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  #ratesView .r8-sheet-field :is(input,select){font-size:16px;min-width:0}
+}
+#appShell[data-page=rates] :is(.topbar,#askJournal),body:has(#aiView.rate-results) #appShell[data-page=ai] .topbar{display:none}
+#appShell #aiView #aiEntryBody #toggleAssistantMaterials{display:grid;place-items:center}
+#appShell #aiView #aiEntryBody #toggleAssistantMaterials svg{width:19px;height:19px;margin:0}
+#appShell #aiView.rate-results #aiEntryBody #toggleAssistantMaterials{display:none}
+#appShell #aiView #assistantConversation{background:#fffefa}
+#appShell #aiView #assistantConversation .assistant-message{font-size:15px}
+#appShell #aiView .ai-chat-pane{min-width:0}
+#appShell #aiView #assistantConversation .r8-hero:has(.is-placeholder,.is-broken){grid-template-columns:64px minmax(0,1fr)}
+.r8-hero-media .r8-hotel-photo:is(.is-placeholder,.is-broken){height:64px;min-height:0}
+.r8-hero-media :is(.is-placeholder,.is-broken) .r8-photo-fallback i{display:none}
+.r8-hero-media .r8-photo-fallback>span{max-width:4em;font:11px/1.4 var(--font-body);text-align:center}
+@container r8quote (max-width:720px){
+  #appShell #aiView #assistantConversation .r8-hero{position:relative;display:block;padding:12px}
+  #aiView .r8-hero-media{position:absolute;top:12px;left:12px;width:48px}
+  #aiView .r8-hero-media .r8-hotel-photo{width:48px;height:48px;min-height:0}
+  #aiView .r8-photo-fallback i{width:32px;height:32px;font-size:17px}
+  #aiView .r8-hero-title-block{padding-left:58px;min-height:48px}
+  #aiView .r8-hero-top{gap:4px}
+  #aiView .r8-hero-copy{gap:5px}
+  #aiView .r8-hotel-name{font-size:17px}
+}
+@media(max-width:760px){
+  #ratesView .r8-quote-form{gap:16px}
+  #ratesView .r8-sheet-field:has(#round8QuoteCurrency),#ratesView .r8-sheet-field:has(#round8QuoteRoomKeyword){grid-column:span 1}
+  #appShell .main-nav :is(.nav-item,#journalToggle){min-width:0;font-size:clamp(10px,2.95vw,12px)}
+}
+@media(max-height:500px) and (max-width:950px){
+  body:has(#aiView.active #aiAccountingText:focus) #appShell :is(.journal-bar,.topbar,.assistant-sidebar){display:none}
+  body:has(#aiView.active #aiAccountingText:focus) #appShell[data-page=ai] .main-content{height:100dvh}
+  #appShell #aiView:has(#aiAccountingText:focus) #toggleReading{display:none}
+}

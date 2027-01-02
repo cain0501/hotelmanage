@@ -22,6 +22,9 @@ const journal = (() => {
     el('journalLogo').disabled = !canFeature('dashboard.view');
   }
   function reset() {
+    priorRateMessages.clear();
+    setReadingMode(false);
+    el('aiView').classList.remove('rate-results');
     hotels.reset();
     operations.reset();
     selected = first = lastDate = undefined;
@@ -177,7 +180,7 @@ const journal = (() => {
       otherIncome:['登记收入','我想登记一笔其它收入，日期和金额是'],
       quality:['排查缺漏','如何核对订单中缺少的成本和收款信息？'],
     };
-    const choices=[ideas[view]||ideas.home,['酒店比价','帮我比较酒店，目的地、日期和人数是'],['预订草稿','新增订单。请先为我整理一份酒店预订草稿，信息如下']];
+    const choices=[ideas[view]||ideas.home,['预订草稿','新增订单。请先为我整理一份酒店预订草稿，信息如下']];
     el('journalPrompts').innerHTML=choices.map(([label,text])=>button(label,'data-prompt="'+safe(text)+'"')).join('');
   }
   function ask(kind) {
@@ -226,6 +229,7 @@ const journal = (() => {
     const d=b.dataset;
     if(['journalToggle','journalAccount'].includes(b.id)) menu(el('journalMenu').hidden);
     if(b.id==='closeJournalChat') el('aiView').classList.remove('journal-docked');
+    if(d.ask==='hotel'){showView('rates');return;}
     if(b.id==='askJournal'||d.ask) ask(d.ask);
     if(d.prompt && canFeature('ai.use')){
       const input=el('aiAccountingText');

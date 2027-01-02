@@ -800,6 +800,16 @@ async function scenarioMobilePoints() {
   try {
     await page.waitForSelector('.r8-quote-board');
     await page.waitForFunction(() => document.querySelectorAll('.r8-rate-row').length >= 5);
+    const thread = page.locator('#assistantConversation');
+    assert.ok((await thread.boundingBox()).height > 500);
+    await page.click('#toggleReading');
+    assert.ok((await thread.boundingBox()).height > 760);
+    assert.equal(await page.locator('#aiEntryBody').isVisible(), false);
+    await thread.evaluate(el => el.scrollTo({top:el.scrollHeight,behavior:'instant'}));
+    assert.ok(await thread.evaluate(el => el.scrollTop > 0 && el.scrollHeight-el.scrollTop-el.clientHeight < 2));
+    await thread.evaluate(el => el.scrollTo({top:0,behavior:'instant'}));
+    await page.click('#toggleReading');
+    assert.equal(await page.locator('#aiAccountingText').isVisible(), true);
     const boardText = normalize(await textOf(page, '.r8-quote-board'));
     assert.match(boardText, /The St\. Regis Guangzhou/);
     assert.match(boardText, /内部参考/);
@@ -1047,6 +1057,8 @@ async function scenarioMobile360Live() {
     assert.equal(await page.locator('.assistant-message.empty').count(), 1);
     await page.locator('#round8QuoteEntry').click();
     await page.waitForSelector('#round8QuoteSheet:not([hidden])');
+    assert.equal(await page.locator('#aiView').isVisible(), false);
+    assert.equal(await page.locator('#ratesView').isVisible(), true);
     assert.equal(normalize(await page.locator('#round8QuoteSheetTitle').innerText()), '酒店查价');
     assert.equal(await page.locator('#round8QuoteCurrency').inputValue(), 'CNY', 'currency must never default silently to an unknown code');
     assert.equal(await page.locator('#round8QuoteCity').getAttribute('type'), 'hidden', 'city is an internal value, not a user field');
@@ -1596,6 +1608,7 @@ async function scenarioCityInferenceThroughAi() {
   });
   const { page } = app;
   try {
+    await page.fill('#aiAccountingText','未发送的消息');
     await page.locator('#round8QuoteEntry').click();
     await page.waitForSelector('#round8QuoteSheet:not([hidden])');
     assert.equal(await page.locator('#round8QuoteCity').getAttribute('type'), 'hidden');
@@ -1607,6 +1620,9 @@ async function scenarioCityInferenceThroughAi() {
     await page.locator('#round8QuoteFormSubmit').click();
     await page.waitForFunction(() => window.__r8Net.chatCalls.length === 1);
     await page.waitForFunction(() => document.getElementById('aiAccountingStatus')?.textContent.includes('回答完成'));
+    assert.equal(await page.locator('#aiAccountingText').isVisible(), false);
+    assert.equal(await page.locator('#aiAccountingText').inputValue(), '未发送的消息');
+    assert.equal(await page.locator('#rateResultBar').isVisible(), true);
     const modes = await page.evaluate(() => window.__r8Net.calls.map(call => call.mode));
     assert.deepEqual(modes, ['chat'], 'a new search without city must let the AI resolve hotel/city, not call travel_quote with a blank city');
     const chatCall = await page.evaluate(() => window.__r8Net.chatCalls[0]);
