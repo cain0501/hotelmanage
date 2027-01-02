@@ -143,7 +143,7 @@ assert.equal(customerHidden(protectedNoToolMessage), true, 'a no-tool reply that
 assert.equal(rawHidden(protectedNoToolMessage), false, 'a raw-price account may still view its own protected reply on the current page; persistence is redacted by the database trigger');
 
 const indexHtml = await readFile(resolve(root, 'public/index.html'), 'utf8');
-assert.match(indexHtml, /app\.js\?v=20270102-0036/, 'the new customer UI must load a fresh client bundle');
+assert.match(indexHtml, /app\.js\?v=20270102-1642/, 'the new customer UI must load a fresh client bundle');
 const duskCss = await readFile(resolve(root, 'public/dusk.css'), 'utf8');
 assert.match(duskCss, /\.travel-book-btn\.is-disabled/, 'the disabled customer control needs a non-clickable visual state');
 

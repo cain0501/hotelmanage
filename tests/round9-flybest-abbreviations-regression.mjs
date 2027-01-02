@@ -87,5 +87,5 @@ assert.match(uiSource, /const meal = \/\^含早\/\.test\(breakfast\)/, 'the tabl
 const priceCss = readFileSync(new URL('../public/round8-price-table.css', import.meta.url), 'utf8');
 assert.match(priceCss, /\.r8-rate-table \.r8-rate-bed \{/, 'the bed tag needs a stable inline style');
 const indexHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-assert.match(indexHtml, /round8-quote-ui\.js\?v=20270102-0101/);
+assert.match(indexHtml, /round8-quote-ui\.js\?v=20270102-1642/);
 assert.match(indexHtml, /round8-price-table\.css\?v=20270101-2233/);

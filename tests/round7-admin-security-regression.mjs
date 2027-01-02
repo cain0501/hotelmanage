@@ -106,7 +106,7 @@ assert.match(uiHtml, /id="aiChannelPanel"[^>]*class="[^"]*admin-only|class="[^"]
 assert.match(uiHtml, /id="aiChannelPanel"[^>]*hidden/, 'the panel must start hidden');
 assert.match(uiHtml, /travel-channels\.js\?v=20270102-0101/, 'the channel manager script must be versioned');
 assert.match(uiHtml, /travel-channels\.css\?v=20261231-105/, 'the channel manager stylesheet must be versioned');
-assert.match(uiHtml, /app\.js\?v=20270102-0036/, 'app.js version must be current');
+assert.match(uiHtml, /app\.js\?v=20270102-1642/, 'app.js version must be current');
 assert.match(frontend, /currentProfile\?\.role==='admin'/, 'the UI must check the admin role');
 assert.match(frontend, /hostname!=='ai\.flybest\.org'/, 'OAuth windows must be restricted to the official FlyBest host');
 assert.match(frontend, /data-channel-copy-secret/, 'secret configuration should allow copying only the Secret name');

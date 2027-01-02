@@ -1885,14 +1885,25 @@ byId('toggleReading').addEventListener('click',()=>setReadingMode(!byId('aiView'
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&!document.querySelector('dialog[open]'))setReadingMode(false);
 });
-function showView(view){
+function prepareRateNavigation(view){
   setReadingMode(false);
   if(view==='rates' && activeView!=='rates')byId('ratesView').dataset.previous=activeView==='ratesResults'?'ai':activeView;
   if(activeView==='rates' && view!=='rates')window.Round8QuoteEntry?.closeForm(false);
   const results=view==='ratesResults';
   byId('aiView').classList.toggle('rate-results',results);
   priorRateMessages=results?new Set(assistantMessages.map(m=>m.id)):new Set();
-
+  return results;
+}
+function updateWorkspaceTitle(view){
+  const titles={rates:'酒店查价',ratesResults:'查价结果',hotels:'酒店资料库',home:'工作台',calendar:'入住日历',dashboard:'经营报表',orders:'订单中心',ledger:'资金流水',otherIncome:'其它收入',quality:'数据待办',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置'};
+  const currentConversation=assistantConversations.find(item=>item.id===assistantConversationId);
+  const viewTitle=byId('viewTitle');
+  const nextViewTitle=view==='ai'?(currentConversation?assistantConversationLabel(currentConversation):'AI 工作台'):(titles[view]||'AI 工作台');
+  if(viewTitle){viewTitle.textContent=nextViewTitle;viewTitle.title=nextViewTitle;}
+  byId('viewEyebrow').textContent=view==='ai'?'AI 工作台 / 当前会话':'奢隐旅业工作台';
+}
+function showView(view){
+  const results=prepareRateNavigation(view);
   const previousView=activeView;
   if(previousView!==view&&view!=='ai')selectedOrderId=null;
   mountWorkspacePages();
@@ -1903,12 +1914,7 @@ function showView(view){
   document.querySelectorAll('.dashboard-only').forEach(el=>el.classList.toggle('hidden',view!=='dashboard'));
   document.querySelectorAll('.order-toolbar-only').forEach(el=>el.classList.toggle('hidden',view!=='orders'));
   document.querySelectorAll('.ai-topbar-only').forEach(el=>el.classList.toggle('hidden',view!=='ai'));
-  const titles={rates:'酒店查价',ratesResults:'查价结果',hotels:'酒店资料库',home:'工作台',calendar:'入住日历',dashboard:'经营报表',orders:'订单中心',ledger:'资金流水',otherIncome:'其它收入',quality:'数据待办',knowledge:'专业知识库',memory:'AI 记忆',settings:'设置'};
-  const currentConversation=assistantConversations.find(item=>item.id===assistantConversationId);
-  const viewTitle=byId('viewTitle');
-  const nextViewTitle=view==='ai'?(currentConversation?assistantConversationLabel(currentConversation):'AI 工作台'):(titles[view]||'AI 工作台');
-  if(viewTitle){viewTitle.textContent=nextViewTitle;viewTitle.title=nextViewTitle;}
-  byId('viewEyebrow').textContent=view==='ai'?'AI 工作台 / 当前会话':'奢隐旅业工作台';
+  updateWorkspaceTitle(view);
   if(view==='rates' && byId('round8QuoteSheet').hidden)window.Round8QuoteEntry?.openForm();
   if(results || previousView==='ratesResults')renderAssistantConversation();
   if(view==='ai'){renderAssistantConversationHistory();syncAiComposerHeight();}
@@ -3230,7 +3236,8 @@ function renderAssistantDraftArtifact(artifact){
 }
 function renderAssistantConversation(){
   const panel=byId('assistantConversation');if(!panel)return;
-  const messages=assistantMessages.filter(message=>!priorRateMessages.has(message.id)&&!assistantMessageHiddenFromTravelPricing(message));
+  const visibleMessages=assistantMessages.filter(message=>!assistantMessageHiddenFromTravelPricing(message));
+  const messages=priorRateMessages.size?visibleMessages.filter(message=>!priorRateMessages.has(message.id)):visibleMessages;
   const messageHtml=messages.length?messages.map(message=>{
     const metadata=assistantMessageMetadata(message),analysis=metadata.analysis;
     const directQuote=message.role==='assistant'&&metadata.direct_travel_quote===true;

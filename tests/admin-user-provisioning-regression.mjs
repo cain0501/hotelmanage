@@ -72,6 +72,6 @@ assert.match(appSource, /account_created:'直接开通账号'/, 'the audit table
 assert.match(appSource, /account_tier_updated:'调整账号等级'/, 'the audit table must label tier changes');
 assert.match(appSource, /function updateAdminUserRole/, 'the admin UI must expose tier changes');
 assert.match(appSource, /byId\('adminCreateUserForm'\)\.addEventListener\('submit'/, 'the creation form must submit without reloading the page');
-assert.match(htmlSource, /app\.js\?v=20270102-0036/, 'the new admin UI must load a fresh client bundle');
+assert.match(htmlSource, /app\.js\?v=20270102-1642/, 'the new admin UI must load a fresh client bundle');
 
 console.log('Admin user provisioning regression tests passed');
